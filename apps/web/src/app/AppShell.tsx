@@ -1,0 +1,419 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+
+import { ApiErrorAlert } from "../components/ApiErrorAlert";
+import { Button } from "../components/Button";
+import { ThemeToggle } from "../components/ThemeToggle";
+import { cn } from "../lib/cn";
+import { plannedModules } from "./navigation";
+import { useAuthSession } from "./useAuthSession";
+import { useLogout } from "./useLogout";
+
+const MOBILE_LAYOUT_QUERY = "(max-width: 960px)";
+
+const administrationLinks = [
+  { to: "/administration/memberships", label: "Memberships" },
+  { to: "/administration/invitations", label: "Invitations" },
+  { to: "/administration/roles", label: "Roles" },
+  { to: "/administration/audit-events", label: "Audit events" },
+] as const;
+
+function pageLabelForPath(pathname: string): string {
+  if (pathname.startsWith("/administration/memberships")) {
+    return "Memberships";
+  }
+  if (pathname.startsWith("/administration/invitations")) {
+    return "Invitations";
+  }
+  if (pathname === "/invitations/accept") {
+    return "Accept invitation";
+  }
+  if (pathname.startsWith("/administration/roles")) {
+    return "Roles";
+  }
+  if (pathname.startsWith("/administration/audit-events")) {
+    return "Audit events";
+  }
+  if (pathname.startsWith("/administration")) {
+    return "Administration";
+  }
+  if (pathname === "/login") {
+    return "Sign in";
+  }
+  return "Foundation";
+}
+
+function subscribeToMobileLayout(onChange: () => void): () => void {
+  if (typeof window.matchMedia !== "function") {
+    return () => undefined;
+  }
+  const media = window.matchMedia(MOBILE_LAYOUT_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function getIsMobileLayout(): boolean {
+  return typeof window.matchMedia !== "function" || window.matchMedia(MOBILE_LAYOUT_QUERY).matches;
+}
+
+function BrandMark() {
+  return (
+    <svg
+      className="brand-mark"
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="2.5" y="2.5" width="35" height="35" rx="10" fill="currentColor" opacity="0.12" />
+      <path
+        d="M20 7.5 31 12v7.6c0 6.4-4.4 11.2-11 13.4-6.6-2.2-11-7-11-13.4V12L20 7.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="m15.5 20.2 3.1 3.1 6.1-6.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function OverviewIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+function MembersIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5" />
+      <path d="M16 5.5a3 3 0 0 1 0 5.8M17.5 14.8c1.7.5 2.8 1.9 3 4.2" />
+    </svg>
+  );
+}
+
+function InvitationsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+      <path d="M17 16.5h4M19 14.5v4" />
+    </svg>
+  );
+}
+
+function RolesIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.4-7 9.2-4.2-1.8-7-5-7-9.2V6l7-2.5Z" />
+      <path d="m9 12 2.1 2.1 4-4" />
+    </svg>
+  );
+}
+
+function AuditIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M6 3.5h9l3 3V20.5H6V3.5Z" />
+      <path d="M14.5 3.5v3.5H18M9 11h6M9 14.5h6M9 18h4" />
+    </svg>
+  );
+}
+
+const administrationIcons = {
+  "/administration/memberships": MembersIcon,
+  "/administration/invitations": InvitationsIcon,
+  "/administration/roles": RolesIcon,
+  "/administration/audit-events": AuditIcon,
+} as const;
+
+function MenuIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {open ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+    </svg>
+  );
+}
+
+export function AppShell() {
+  const location = useLocation();
+  const { data: session, unauthenticated } = useAuthSession();
+  const { logout, isPending: signingOut, error: logoutError, reset: resetLogout } = useLogout();
+  const isLoginPage = location.pathname === "/login";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const isMobileLayout = useSyncExternalStore(subscribeToMobileLayout, getIsMobileLayout);
+  const drawerOpen = menuOpen && isMobileLayout;
+
+  useEffect(() => {
+    if (!drawerOpen) {
+      return;
+    }
+
+    const sidebar = sidebarRef.current;
+    const menuButton = menuButtonRef.current;
+    const firstLink = sidebar?.querySelector<HTMLElement>("a");
+    firstLink?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (menuButton && document.contains(menuButton)) {
+        menuButton.focus();
+      }
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!menuOpen || typeof window.matchMedia !== "function") {
+      return;
+    }
+
+    const media = window.matchMedia(MOBILE_LAYOUT_QUERY);
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (!event.matches) {
+        setMenuOpen(false);
+      }
+    };
+    media.addEventListener("change", closeOnDesktop);
+    return () => media.removeEventListener("change", closeOnDesktop);
+  }, [menuOpen]);
+
+  const closeMenu = () => setMenuOpen(false);
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content" inert={drawerOpen ? true : undefined}>
+        Skip to main content
+      </a>
+
+      <aside
+        ref={sidebarRef}
+        id="primary-navigation"
+        className={cn("sidebar", drawerOpen && "is-open")}
+        aria-label="Primary navigation"
+      >
+        <div className="sidebar-brand">
+          <BrandMark />
+          <div>
+            <p className="brand-name">GRC Nexus</p>
+            <p className="brand-subtitle">Governance workspace</p>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav" aria-label="Workspace modules">
+          <p className="nav-section-label">Workspace</p>
+          <ul className="nav-list">
+            <li>
+              <NavLink
+                to="/"
+                end
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <OverviewIcon />
+                </span>
+                <span>Overview</span>
+              </NavLink>
+            </li>
+          </ul>
+
+          <p className="nav-section-label nav-section-spaced">Administration</p>
+          <ul className="nav-list" aria-label="Administration">
+            {administrationLinks.map((link) => {
+              const Icon = administrationIcons[link.to];
+              return (
+                <li key={link.to}>
+                  <NavLink
+                    to={link.to}
+                    className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                    onClick={closeMenu}
+                  >
+                    <span className="nav-icon">
+                      <Icon />
+                    </span>
+                    <span>{link.label}</span>
+                  </NavLink>
+                </li>
+              );
+            })}
+          </ul>
+
+          <p className="nav-section-label nav-section-spaced">Planned modules</p>
+          <ul className="nav-list" aria-label="Planned modules">
+            {plannedModules.map((module) => (
+              <li key={module.label}>
+                <span className="nav-planned" title={module.description}>
+                  <span>{module.label}</span>
+                  <span className="planned-badge">Planned</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <div className="sidebar-footer">
+          <p className="sidebar-footer-title">Foundation build</p>
+          <p className="sidebar-footer-text">
+            Synthetic data only. Not approved for production use.
+          </p>
+        </div>
+      </aside>
+
+      {drawerOpen ? (
+        <button
+          type="button"
+          className="sidebar-scrim"
+          aria-label="Close navigation overlay"
+          tabIndex={-1}
+          onClick={closeMenu}
+        />
+      ) : null}
+
+      <div className="shell-column" inert={drawerOpen ? true : undefined}>
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className="menu-button"
+              aria-controls="primary-navigation"
+              aria-expanded={drawerOpen}
+              aria-label={drawerOpen ? "Close navigation" : "Open navigation"}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <MenuIcon open={drawerOpen} />
+            </button>
+            <div className="topbar-context">
+              <span className="topbar-eyebrow">GRC Nexus</span>
+              <span className="topbar-separator" aria-hidden="true">
+                /
+              </span>
+              <span className="topbar-page">{pageLabelForPath(location.pathname)}</span>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            {!isLoginPage && session ? (
+              <>
+                <span className="topbar-user" title={session.user.email}>
+                  {session.user.display_name}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={signingOut || !session.csrf_token}
+                  onClick={() => logout(session.csrf_token)}
+                >
+                  {signingOut ? "Signing out..." : "Sign out"}
+                </Button>
+              </>
+            ) : null}
+            {!isLoginPage && !session && unauthenticated ? (
+              <Link className="btn btn-secondary btn-sm" to="/login">
+                Sign in
+              </Link>
+            ) : null}
+            <ThemeToggle />
+          </div>
+        </header>
+
+        {logoutError ? (
+          <div className="shell-notice">
+            <ApiErrorAlert title="Sign out failed" error={logoutError} />
+            <Button variant="secondary" size="sm" onClick={resetLogout}>
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+
+        <main id="main-content" className="main-content" tabIndex={-1}>
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
