@@ -1,0 +1,320 @@
+# GRC Nexus
+
+GRC Nexus is a multi-tenant enterprise governance, risk and compliance workspace. It connects
+requirements, controls, risks, evidence, audits and corrective actions in one system of record.
+
+This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
+foundation** and minimal frontend tenant administration screens. Phase 1 adds organizations,
+users and memberships, roles and permissions, tenant context, PostgreSQL row-level security
+(RLS), audit events, OIDC login with PKCE, and server-managed sessions with CSRF protection.
+The administration screens cover memberships, invitations, roles and audit events. A minimal
+frontend OIDC sign-in and sign-out flow is available at `/login`, and invitation acceptance is
+available at `/invitations/accept`. Email delivery is not part of this build.
+
+> **Important:** Use synthetic demo data only. This build is not production-ready and makes no
+> claim of certification, legal compliance or security approval.
+
+## Current status
+
+Phase 0 delivers:
+
+- One repository with a React + TypeScript + Vite frontend and a Python + FastAPI backend.
+- PostgreSQL 17, SQLAlchemy 2.x and Alembic migrations.
+- Validated configuration with a guard against development authentication outside local/test.
+- Structured JSON logs, request IDs, consistent error responses, CORS allowlists and security
+  headers.
+- Liveness and readiness endpoints, plus generated OpenAPI documentation.
+- A responsive application shell with light and dark themes, accessible focus styles and clearly
+  labelled planned modules.
+- A Docker Compose stack with PostgreSQL, API and web, plus a CI workflow.
+
+Phase 1 backend delivers:
+
+- Tenant organization records with profile read and update endpoints.
+- Users, organization memberships and membership status management.
+- Tenant-scoped roles and the permission catalog. Default roles are Organization Administrator,
+  Auditor and Member.
+- Permission checks on every protected operation, including blocking grants or assignments of
+  permissions the caller does not possess.
+- Tenant-scoped user invitations with hashed single-use tokens, expiry, create/list/resend/revoke
+  endpoints, role permission checks and invitation lifecycle audit events. Invitation acceptance
+  is bound to OIDC login and requires a verified identity-provider email that matches the
+  invitation. Email delivery is not implemented.
+- Tenant context derived from an active membership. The organization ID in the path is checked
+  before tenant-local database settings are applied.
+- PostgreSQL RLS on all tenant-owned tables, enforced for a non-owner application database role.
+- OIDC authorization code flow with PKCE, provider discovery and JWKS caching, strict ID token
+  validation (signature, algorithm, issuer, audience, expiry, nonce and subject), single-use login
+  transactions and secure HttpOnly session cookies. Access tokens are not stored in the browser.
+- Server-managed sessions with a stored token hash, CSRF protection on unsafe cookie-authenticated
+  requests, idle and absolute timeouts, logout and account-deactivation revocation, and
+  authentication audit events. `AUTH_MODE=dev` remains limited to `local` and `test`; `oidc`
+  fails closed on missing configuration or validation failures.
+- Append-only, tenant-scoped audit events for organization updates, membership changes, role
+  changes and invitation creation, resend, acceptance, revocation and expiry. Platform
+  authentication events are append-only and restricted to authentication actions. The
+  application role has only `SELECT` and `INSERT` on `audit_events`.
+- An idempotent synthetic seed with two isolated demo tenants: `synthetic-acme` and
+  `synthetic-globex`.
+- Unit and PostgreSQL integration tests, including two-tenant API isolation, RLS behavior with
+  pooled connections, RBAC, privilege-escalation denials and append-only audit checks.
+
+The frontend includes minimal Phase 1 administration screens at `/administration/memberships`,
+`/administration/invitations`, `/administration/roles` and `/administration/audit-events`. In
+local `AUTH_MODE=dev`, choose a seeded subject in the Development identity selector on those
+screens to send `X-Dev-User`. The selector stores only the synthetic subject in
+`sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
+flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
+sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
+local dev identity selector cannot accept invitations. Phases 2–6 are planned. See
+[docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+
+## Quick start with Docker Compose
+
+Requirements: Docker Desktop or Docker Engine with Compose v2, and free ports 5432, 8000 and 8080
+on `127.0.0.1`.
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+docker compose ps
+```
+
+Open:
+
+- Web application: <http://127.0.0.1:8080>
+- Tenant administration: <http://127.0.0.1:8080/administration/memberships>
+- Invitations: <http://127.0.0.1:8080/administration/invitations>
+- Sign in: <http://127.0.0.1:8080/login>
+- API liveness: <http://127.0.0.1:8000/api/v1/health/live>
+- API readiness: <http://127.0.0.1:8000/api/v1/health/ready>
+- Swagger UI: <http://127.0.0.1:8000/api/docs>
+
+The local values in `.env.example` are non-secret demo placeholders. A one-shot `migrate` service
+runs migrations, bootstraps the limited `grc_nexus_app` database role and runs the idempotent
+synthetic seed before the API starts. Only `migrate` receives the owner database URL. The API
+container receives only the limited application role URL and checks at startup that its role is
+not a superuser, cannot bypass RLS and does not own tenant tables. Compose uses `AUTH_MODE=dev`,
+which is allowed only in local/test.
+
+In the local Compose stack, open the administration screen and choose a Development identity
+such as `dev-acme-admin` or `dev-globex-admin`.
+
+Try the seeded tenant API with the development identity header:
+
+```bash
+curl -H "X-Dev-User: dev-acme-admin" http://127.0.0.1:8000/api/v1/organizations
+curl -H "X-Dev-User: dev-globex-admin" http://127.0.0.1:8000/api/v1/organizations
+```
+
+Each user sees only their own organization. Stop the stack with `docker compose down`. Add `-v`
+only if you want to delete the local database volume.
+
+The API docs are on the API port. The web container proxies only `/api/v1/*` and serves the built
+frontend under a strict Content Security Policy.
+
+For detailed setup, configuration and troubleshooting, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Local development without app containers
+
+Start PostgreSQL with `docker compose up -d db`, then run migrations, role bootstrap, seed and the
+API:
+
+```bash
+cp .env.example .env
+cd apps/api
+uv sync
+uv run alembic upgrade head
+uv run python -m app.db_bootstrap
+uv run python -m app.seed
+uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+`DATABASE_ADMIN_URL` is the database owner URL. Migrations, role bootstrap and seeding use it.
+`DATABASE_URL` is the limited application role URL used by the API.
+
+In a second terminal, run the frontend:
+
+```bash
+cd apps/web
+npm ci
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. Vite proxies `/api` to `http://127.0.0.1:8000`.
+
+## Checks
+
+Backend, from `apps/api`:
+
+```bash
+uv sync
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy app
+uv run bandit -c pyproject.toml -r app -q
+uv run pytest -m "not integration"
+uv run pip-audit
+```
+
+PostgreSQL integration tests need a dedicated test database. They run migrations, create a
+non-owner test application role, reset tables per test and drop the schema inside that database.
+Do not point them at a database you want to keep. The test database owner must be allowed to run
+migrations and create roles:
+
+```bash
+TEST_DATABASE_URL="postgresql+asyncpg://grc_nexus:local_demo_only_change_me@127.0.0.1:5432/grc_nexus_test" \
+  uv run pytest -m integration
+```
+
+Create the empty `grc_nexus_test` database first, for example:
+
+```bash
+docker compose exec db createdb -U grc_nexus grc_nexus_test
+```
+
+Frontend, from `apps/web`:
+
+```bash
+npm ci
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm audit --omit=dev --audit-level=high
+```
+
+The CI workflow at `.github/workflows/ci.yml` runs these checks with a dedicated PostgreSQL
+service. It runs the invitation OIDC browser smoke test, builds and smoke-tests the Compose stack,
+checks tenant separation with the dev header, and scans Git history with Gitleaks.
+
+### Local OIDC invitation browser smoke test
+
+The browser smoke test starts a synthetic OIDC provider, a temporary dev API, an OIDC API and
+Vite on free local ports. It creates a fresh synthetic invitation, accepts it through the real
+`/invitations/accept` page, and checks the signed-in session, organization visibility and accepted
+invitation status.
+
+Use the local PostgreSQL database from `.env` (`DATABASE_URL` and `DATABASE_ADMIN_URL`). The script
+runs migrations, role bootstrap and seed before the browser flow. Install Chromium for Playwright
+once, then run:
+
+```bash
+cd apps/web
+npx playwright install chromium
+npm run smoke:invitation-oidc
+```
+
+Set `SMOKE_HEADED=1` to watch the browser. Each run creates unique synthetic smoke data in the
+local database.
+
+## Project structure
+
+```text
+.
+├── apps/
+│   ├── api/                 FastAPI app, Alembic migrations and backend tests
+│   └── web/                 React app, design system and frontend tests
+├── docs/
+│   ├── decisions/           Architecture decision records
+│   └── ...                  Product, architecture, security and operations guides
+├── .github/workflows/ci.yml CI checks
+├── compose.yaml             Local PostgreSQL, API and web services
+├── .env.example             Local-only configuration placeholders
+└── README.md
+```
+
+Backend modules live under `apps/api/app/modules/`. Phase 1 adds `organizations`, `identity` and
+`audit` modules plus shared tenant, permission, audit and bootstrap code under `app/core/` and
+`app/`.
+
+## Security baseline
+
+- Tenant-owned access is checked by the backend and enforced by PostgreSQL RLS. The API uses a
+  non-owner, non-superuser, `NOBYPASSRLS` application role and refuses to start with a role that
+  bypasses RLS or owns tenant tables. The frontend is never the security boundary.
+- RLS tenant settings are transaction-local (`app.tenant_id`, `app.user_id`) and do not persist
+  across pooled connections. Tenant context policies take priority over the user's organization
+  list policies, so a multi-organization user sees only the active tenant inside tenant routes.
+- Configuration rejects `AUTH_MODE=dev` outside `local` and `test`, and rejects incomplete OIDC
+  configuration. Outside `local`/`test`, OIDC issuer and redirect URLs require HTTPS and session
+  cookies require `SESSION_COOKIE_SECURE=true`.
+- `AUTH_MODE=disabled` rejects protected requests. `AUTH_MODE=oidc` validates state, PKCE, issuer,
+  audience, signature, expiry, nonce and redirect configuration and fails closed on validation or
+  provider failures (HTTP 401 or 503).
+- Session cookies are HttpOnly and SameSite=Lax; only token hashes are stored in PostgreSQL.
+  Unsafe cookie-authenticated requests require `X-CSRF-Token`. Session idle and absolute timeouts,
+  logout and account deactivation revoke sessions.
+- Configuration rejects wildcard or malformed CORS origins and non-PostgreSQL database URLs.
+- API errors use one envelope without stack traces, exception text or echoed inputs.
+- Logs use allowlisted fields and safe stack frames. Request IDs are validated before use.
+- RBAC prevents self-suspension, self role changes and edits that remove permissions the caller
+  does not hold. Callers cannot change permissions of a role assigned to their own membership.
+- Invitations store only a SHA-256 hash of a single-use, expiring token. The raw token is returned
+  once on creation or resend, is in the acceptance link's URL fragment rather than its query
+  string, and is sent to the invitation-login endpoint in a JSON body. It is never stored in
+  browser storage. Only a verified identity-provider email matching a pending invitation can
+  accept it. Invitation creation, resend, acceptance, revocation and expiry are audited.
+- Audit events are append-only for the application role and tenant-scoped by RLS. The database
+  checks that the actor user and actor membership match.
+- The API container runs as a non-root user. Dependencies and container base images are pinned by
+  lockfiles or tags.
+- Secrets and attachment folders are ignored by Git. `.env.example` holds local placeholders only.
+
+Phase 1 has minimal frontend login, logout, invitation management, invitation acceptance and
+administration screens, but no email delivery, file storage or configured production identity
+provider onboarding. Do not expose this build to real data.
+
+## Synthetic data
+
+`python -m app.seed` is idempotent and refuses to run outside `local` and `test`. It records the
+Phase 0 `foundation-scaffold` seed and adds a second synthetic manifest with:
+
+| Organization slug | Users (development subjects) | Default roles |
+| --- | --- | --- |
+| `synthetic-acme` | `dev-acme-admin`, `dev-acme-member`, `dev-acme-auditor` | Organization Administrator, Member, Auditor |
+| `synthetic-globex` | `dev-globex-admin`, `dev-globex-member` | Organization Administrator, Member |
+
+All emails use synthetic `.test` addresses. The development identity seam accepts `X-Dev-User`
+with a synthetic subject only when `AUTH_MODE=dev` in local/test. Do not load real employee,
+customer, supplier or infrastructure data.
+
+## Known limitations
+
+- Minimal frontend OIDC login, logout and invitation screens exist. Email delivery of invitation
+  links is not implemented; an administrator copies the one-time link. The OIDC and invitation
+  flows are tested with a synthetic provider; connect a real provider only in an approved
+  environment.
+- Tenant administration screens cover memberships, invitations, roles and audit events only.
+  Other business modules remain non-interactive and marked “Planned”.
+- Authentication endpoints do not yet have distributed rate limiting or real identity-provider
+  configuration examples for each deployment profile.
+- No control, risk, evidence, audit, action or document modules yet.
+- No MinIO, Redis, background worker or exports yet. They arrive when a phase needs them.
+- Container image scanning is part of the Phase 7 release hardening job, not Phase 1 CI.
+- The local profile has no TLS terminator. HSTS is enabled only for staging and production
+  configuration.
+- A restore drill has not been performed. See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
+
+## Documentation
+
+- [Product Requirements](docs/PRD.md)
+- [Technical Architecture](docs/ARCHITECTURE.md)
+- [Database Schema](docs/DATABASE_SCHEMA.md)
+- [Security Model](docs/SECURITY_MODEL.md)
+- [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
+- [Threat Model](docs/THREAT_MODEL.md)
+- [Deployment Guide](docs/DEPLOYMENT.md)
+- [Backup and Restore](docs/BACKUP_RESTORE.md)
+- [API Guide](docs/API.md)
+
+Architecture decisions:
+
+- [ADR-001: Modular monolith](docs/decisions/ADR-001-modular-monolith.md)
+- [ADR-002: Shared database with RLS](docs/decisions/ADR-002-shared-database-rls.md)
+- [ADR-003: OIDC identity seam](docs/decisions/ADR-003-oidc-identity.md)
+- [ADR-004: Private object storage](docs/decisions/ADR-004-private-object-storage.md)
+- [ADR-005: AI provider abstraction](docs/decisions/ADR-005-ai-provider-abstraction.md)
+- [ADR-006: Deployment profiles](docs/decisions/ADR-006-deployment-profiles.md)
+- [ADR-007: Domain model conflict resolutions](docs/decisions/ADR-007-domain-model-resolutions.md)

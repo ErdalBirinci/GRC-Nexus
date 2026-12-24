@@ -1,0 +1,180 @@
+"""Append-only tenant audit events."""
+
+import re
+import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from enum import StrEnum
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.base import Base
+from app.core.tenant_context import TenantContext
+
+_METADATA_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+class AuditAction(StrEnum):
+    ORGANIZATION_UPDATED = "organization.updated"
+    MEMBERSHIP_STATUS_CHANGED = "membership.status_changed"
+    MEMBERSHIP_ROLES_CHANGED = "membership.roles_changed"
+    ROLE_CREATED = "role.created"
+    ROLE_UPDATED = "role.updated"
+    INVITATION_CREATED = "invitation.created"
+    INVITATION_RESENT = "invitation.resent"
+    INVITATION_ACCEPTED = "invitation.accepted"
+    INVITATION_REVOKED = "invitation.revoked"
+    INVITATION_EXPIRED = "invitation.expired"
+    AUTH_LOGIN_SUCCEEDED = "auth.login_succeeded"
+    AUTH_LOGIN_FAILED = "auth.login_failed"
+    AUTH_LOGOUT = "auth.logout"
+
+
+_PLATFORM_AUTH_ACTIONS = frozenset(
+    {
+        AuditAction.AUTH_LOGIN_SUCCEEDED,
+        AuditAction.AUTH_LOGIN_FAILED,
+        AuditAction.AUTH_LOGOUT,
+    }
+)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "jsonb_typeof(safe_metadata) = 'object'",
+            name="safe_metadata_object",
+        ),
+        CheckConstraint(
+            "(actor_membership_id IS NULL OR actor_user_id IS NOT NULL) "
+            "AND (tenant_id IS NULL OR (actor_user_id IS NOT NULL "
+            "AND actor_membership_id IS NOT NULL))",
+            name="actor_pair_valid",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "actor_membership_id", "actor_user_id"],
+            [
+                "organization_memberships.tenant_id",
+                "organization_memberships.id",
+                "organization_memberships.user_id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_audit_events_tenant_actor_membership_user",
+        ),
+        Index("ix_audit_events_tenant_occurred_at", "tenant_id", "occurred_at"),
+        Index("ix_audit_events_tenant_entity", "tenant_id", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("organizations.id", ondelete="RESTRICT", name="fk_audit_events_tenant_id"),
+        nullable=True,
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_audit_events_actor_user_id"),
+        nullable=True,
+    )
+    actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    safe_metadata: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    integrity_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+def validate_audit_metadata(metadata: Mapping[str, object] | None) -> dict[str, object]:
+    if not metadata:
+        return {}
+    clean: dict[str, object] = {}
+    for key, value in metadata.items():
+        if not _METADATA_KEY_PATTERN.fullmatch(key):
+            raise ValueError("Audit metadata keys must be lower snake_case.")
+        if isinstance(value, str):
+            if len(value) > 500:
+                raise ValueError("Audit metadata strings must be at most 500 characters.")
+        elif isinstance(value, list):
+            if len(value) > 50 or not all(
+                isinstance(item, str) and len(item) <= 200 for item in value
+            ):
+                raise ValueError("Audit metadata lists must contain up to 50 short strings.")
+        elif value is not None and not isinstance(value, (bool, int, float)):
+            raise ValueError("Audit metadata values must be simple scalar values or string lists.")
+        clean[key] = value
+    return clean
+
+
+async def record_audit_event(
+    session: AsyncSession,
+    *,
+    context: TenantContext,
+    action: AuditAction,
+    entity_type: str,
+    entity_id: uuid.UUID | None,
+    metadata: Mapping[str, object] | None = None,
+) -> AuditEvent:
+    event = AuditEvent(
+        tenant_id=context.organization_id,
+        actor_user_id=context.user.id,
+        actor_membership_id=context.membership_id,
+        action=action.value,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        request_id=context.request_id,
+        safe_metadata=validate_audit_metadata(metadata),
+    )
+    session.add(event)
+    await session.flush()
+    return event
+
+
+async def record_platform_audit_event(
+    session: AsyncSession,
+    *,
+    action: AuditAction,
+    actor_user_id: uuid.UUID | None,
+    entity_type: str,
+    entity_id: uuid.UUID | None = None,
+    request_id: str | None = None,
+    source_ip: str | None = None,
+    metadata: Mapping[str, object] | None = None,
+) -> AuditEvent:
+    if action not in _PLATFORM_AUTH_ACTIONS:
+        raise ValueError("Platform audit events are limited to authentication actions.")
+    event = AuditEvent(
+        tenant_id=None,
+        actor_user_id=actor_user_id,
+        actor_membership_id=None,
+        action=action.value,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        occurred_at=datetime.now(UTC),
+        request_id=request_id,
+        source_ip=source_ip,
+        safe_metadata=validate_audit_metadata(metadata),
+    )
+    session.add(event)
+    await session.flush()
+    return event

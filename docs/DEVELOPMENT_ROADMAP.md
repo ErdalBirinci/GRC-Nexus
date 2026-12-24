@@ -1,0 +1,274 @@
+# GRC Nexus — Development Roadmap & Acceptance Plan
+
+**Version:** 1.0  
+**Delivery strategy:** Incremental vertical slices  
+**Initial target:** Working Enterprise MVP using synthetic data  
+**Team assumption:** One primary builder using Freebuff with human review and testing
+
+## 1. Delivery philosophy
+
+Build working, testable capabilities in sequence. Do not generate the entire product in one pass.
+
+Each phase must produce:
+- Working application functionality.
+- Database migrations.
+- Automated tests.
+- Updated documentation.
+- A demonstrable user workflow.
+- No unresolved critical security regression.
+
+A feature is not complete because a screen exists. It is complete only when the UI, API, persistence, authorization, validation and tests work together.
+
+## 2. Phase 0 — Product foundation
+
+**Goal:** Establish a reproducible development environment and architecture.
+
+Deliverables:
+- Repository and directory structure.
+- React/TypeScript frontend.
+- FastAPI backend.
+- PostgreSQL and migrations.
+- Docker Compose local environment.
+- Environment configuration and `.env.example`.
+- Logging and health endpoints.
+- API OpenAPI documentation.
+- Design system and navigation shell.
+- Architecture decision records.
+- Synthetic seed strategy.
+- CI workflow for lint, type-check and tests.
+
+Acceptance criteria:
+- A new developer can start the system using documented commands.
+- Services report healthy status.
+- Database migrations run from an empty database.
+- No secret is required to run the synthetic local demo.
+- Frontend can call backend health endpoint.
+- CI runs successfully.
+
+## 3. Phase 1 — Enterprise foundation
+
+**Goal:** Establish tenant-aware identity, authorization and core records.
+
+Deliverables:
+- Organization and membership model.
+- OIDC integration seam.
+- Development-only local identity mode.
+- Role and permission model.
+- Tenant context middleware/dependency.
+- PostgreSQL RLS policies.
+- Tenant-aware repositories.
+- Audit event service.
+- Organization administration screens.
+- User and role administration screens.
+- Security test fixtures for two tenants.
+
+Acceptance criteria:
+- Users can only access organizations where they have membership.
+- API permissions are enforced server-side.
+- Cross-tenant access attempts fail.
+- Role changes are audited.
+- Production configuration rejects development authentication.
+- RLS and application authorization tests pass.
+
+## 4. Phase 2 — ISMS and control management
+
+**Goal:** Manage frameworks, requirements, controls and assessments.
+
+Deliverables:
+- Framework and requirement catalog.
+- Version/source/license metadata.
+- Control register and detail view.
+- Control ownership.
+- Control-to-requirement mapping.
+- Control assessment workflow.
+- SoA view/export.
+- Control status history.
+
+Acceptance criteria:
+- A user can create a control and assign an owner.
+- A control can map to multiple requirements with rationale and review status.
+- Assessment changes are persisted and audited.
+- Not Assessed is distinct from Implemented.
+- Framework source/version is visible.
+- No unlicensed standard text is seeded.
+
+## 5. Phase 3 — Risk management
+
+**Goal:** Create a traceable enterprise risk workflow.
+
+Deliverables:
+- Risk register.
+- Risk detail and history.
+- Risk categories.
+- Asset register.
+- Risk-to-asset and risk-to-control links.
+- Configurable scoring model baseline.
+- Treatment plans.
+- Risk acceptance approval workflow.
+- Risk dashboard widgets.
+
+Acceptance criteria:
+- Risk scoring is deterministic and documented.
+- Inherent and residual values are stored separately.
+- Risk acceptance requires permission, rationale and approval.
+- Risk changes create audit events.
+- Risk lists and exports are tenant- and permission-scoped.
+
+## 6. Phase 4 — Evidence and document management
+
+**Goal:** Securely manage evidence and controlled document metadata.
+
+Deliverables:
+- S3-compatible storage adapter.
+- Local MinIO development profile.
+- Evidence metadata and version records.
+- Upload validation.
+- Private download flow.
+- Evidence review workflow.
+- Evidence-to-control/requirement links.
+- Document register and version metadata.
+- Review due dates and expiry indicators.
+
+Acceptance criteria:
+- Files are not publicly accessible.
+- Unauthorized users cannot download files by guessing IDs or object keys.
+- Upload size/type validation works.
+- Replacing evidence creates a new version.
+- File actions are audited.
+- Tenant isolation is tested at metadata and object-storage layers.
+
+## 7. Phase 5 — Audit and action management
+
+**Goal:** Connect control testing, findings and remediation.
+
+Deliverables:
+- Audit plans and records.
+- Audit scope and criteria.
+- Audit-control relationships.
+- Audit test records.
+- Findings with severity and ownership.
+- Corrective action workflow.
+- Action center and due-date views.
+- Closure review.
+
+Acceptance criteria:
+- An audit can test selected controls.
+- Tests can reference evidence.
+- Findings can create corrective actions.
+- Action owners can update progress and attach evidence.
+- Finding closure requires appropriate authorization.
+- Audit and finding lifecycle changes are audited.
+
+## 8. Phase 6 — Executive dashboard and reporting
+
+**Goal:** Provide reliable management visibility.
+
+Deliverables:
+- Executive dashboard.
+- My Work / Action Center.
+- Risk, control, evidence and audit summaries.
+- Overdue and upcoming items.
+- Recent activity feed.
+- Filters and drill-downs.
+- CSV exports.
+- Selected PDF reports if feasible.
+- Metric definitions page or tooltip.
+
+Acceptance criteria:
+- Every KPI is calculated from persisted data.
+- Each KPI links to the records behind it.
+- Demo data is clearly labeled.
+- Unknown and Not Assessed are not counted as compliant.
+- Exports apply the same tenant and permission constraints as the UI.
+- Dashboard handles empty tenant data gracefully.
+
+## 9. Phase 7 — Product hardening and release candidate
+
+**Goal:** Prepare an internally reviewable release candidate, not an unapproved production deployment.
+
+Deliverables:
+- End-to-end test suite.
+- Security regression suite.
+- Dependency and container scanning.
+- Backup and restore runbook.
+- Deployment profiles.
+- Operational monitoring baseline.
+- User and administrator documentation.
+- Known limitations register.
+- Release notes and versioning.
+- Accessibility review.
+
+Acceptance criteria:
+- Clean install and upgrade are tested.
+- Backup restore is demonstrated.
+- No critical/high known security defect remains untriaged.
+- Tenant isolation tests pass.
+- Core user journeys pass E2E tests.
+- Deployment guide is reproducible.
+- Production rollout remains gated on organizational approval.
+
+## 10. Future roadmap (not MVP commitments)
+
+### Compliance Intelligence
+- Expanded ISO 27001 and ISO 42001 support.
+- GDPR and NIS2 obligation management.
+- SOC 2 mapping.
+- Cross-framework mapping review workflow.
+- Regulatory source/version monitoring.
+
+### Specialized governance
+- Privacy: RoPA, DPIA, retention and data subject request workflows.
+- AI Governance: AI inventory, use cases, risk classification, oversight and lifecycle.
+- Cloud Security: cloud asset/control governance and configuration assessment integrations.
+- Vendor Risk: supplier inventory, questionnaires and reassessment.
+- Incident and business continuity management.
+- Customer Security Assurance and trust portal.
+
+### AI Copilot
+- Permission-aware retrieval.
+- Document summarization and analysis.
+- Evidence gap suggestions.
+- Risk assessment drafting.
+- Questionnaire answer drafting.
+- Management report drafting.
+- Human approval and provenance tracking.
+
+### Productization
+- Customer self-service onboarding.
+- Tenant provisioning.
+- Licensing and subscription management.
+- Dedicated tenant deployments.
+- Customer-managed deployment profile.
+- Integration marketplace or connector framework.
+- Multilingual UI.
+
+## 11. Suggested sprint sequence
+
+A sprint is assumed to be one focused development iteration; actual duration depends on builder throughput and review.
+
+| Sprint | Focus | Demonstrable outcome |
+|---|---|---|
+| 0 | Foundation | Local app and CI working |
+| 1 | Identity/tenancy | Two isolated demo tenants |
+| 2 | RBAC/admin | User, role and permission workflows |
+| 3 | Framework/control | Working control register |
+| 4 | Assessments/mapping | Control assessments and requirement mappings |
+| 5 | Risk | Risk register and treatment |
+| 6 | Evidence | Secure upload, review and download |
+| 7 | Audit/actions | Audit findings and remediation |
+| 8 | Dashboard/reporting | Data-driven executive view |
+| 9 | Hardening | Security tests, restore and release candidate |
+
+## 12. Definition of Done
+
+A feature is done only when:
+- Requirements and acceptance criteria are met.
+- UI is connected to real API endpoints.
+- Data persists correctly.
+- Tenant and permission checks are implemented.
+- Validation and error states exist.
+- Audit events are emitted where required.
+- Unit/integration/E2E tests are added at the appropriate level.
+- No secrets or real customer data are introduced.
+- Documentation is updated.
+- Feature is reviewed using synthetic data.

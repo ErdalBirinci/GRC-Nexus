@@ -1,0 +1,17 @@
+# Normalize text files to LF in the repository and in working trees.
+* text=auto eol=lf
+
+# Shell entrypoints must stay LF-only so Linux containers can run them.
+*.sh text eol=lf
+
+# Files that must never be normalized as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.gz binary

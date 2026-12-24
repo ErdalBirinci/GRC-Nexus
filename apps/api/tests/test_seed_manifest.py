@@ -1,0 +1,39 @@
+import hashlib
+
+import pytest
+
+from app.seed import (
+    FOUNDATION_SEED,
+    PHASE1_DEMO_SEED,
+    SeedConflictError,
+    SeedManifest,
+    run_seed,
+)
+
+
+def test_foundation_seed_checksum_stays_compatible() -> None:
+    expected = hashlib.sha256(
+        b'{"name":"foundation-scaffold","records":[],"synthetic_only":true,"version":"phase0.1"}'
+    ).hexdigest()
+
+    assert FOUNDATION_SEED.checksum == expected
+
+
+def test_phase1_seed_checksum_covers_seed_records() -> None:
+    assert PHASE1_DEMO_SEED.records
+    changed = SeedManifest(
+        name=PHASE1_DEMO_SEED.name,
+        version=PHASE1_DEMO_SEED.version,
+        synthetic_only=True,
+        records=PHASE1_DEMO_SEED.records[:-1],
+    )
+
+    assert changed.checksum != PHASE1_DEMO_SEED.checksum
+
+
+@pytest.mark.asyncio
+async def test_unknown_seed_manifest_is_rejected() -> None:
+    manifest = SeedManifest(name="unknown-seed", version="1", synthetic_only=True)
+
+    with pytest.raises(SeedConflictError, match="has no applier"):
+        await run_seed(None, manifest)  # type: ignore[arg-type]
