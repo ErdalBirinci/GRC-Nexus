@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,9 +16,14 @@ from app.core.database import (
     create_session_factory,
     verify_runtime_database_role,
 )
+from app.core.email import SmtpEmailSender
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.core.storage import LocalEvidenceStorage
+from app.modules.identity.bounce_inbox import ImapBounceInbox
+from app.modules.identity.bounce_ingestion import BounceIngestionWorker
+from app.modules.identity.invitation_email_worker import InvitationEmailWorker
 from app.modules.identity.oidc import OidcClient
 from app.modules.identity.session import csrf_protection
 
@@ -28,6 +34,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
     engine = create_engine(app_settings)
+    session_factory = create_session_factory(engine)
+    email_sender = SmtpEmailSender(app_settings)
+    invitation_email_worker = InvitationEmailWorker(session_factory, email_sender, app_settings)
+    evidence_storage = LocalEvidenceStorage(app_settings.evidence_storage_path)
+    bounce_inbox = ImapBounceInbox(app_settings) if app_settings.bounce_inbox_host else None
+    bounce_ingestion_worker = (
+        BounceIngestionWorker(session_factory, bounce_inbox, app_settings)
+        if bounce_inbox is not None
+        else None
+    )
     oidc_client: OidcClient | None = None
     if app_settings.auth_mode is AuthMode.OIDC:
         oidc_http_client = httpx.AsyncClient(
@@ -38,10 +54,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        worker_task: asyncio.Task[None] | None = None
+        bounce_task: asyncio.Task[None] | None = None
         try:
             await verify_runtime_database_role(engine)
+            if app_settings.email_worker_enabled:
+                worker_task = asyncio.create_task(
+                    invitation_email_worker.run(), name="invitation-email-worker"
+                )
+            if app_settings.email_worker_enabled and bounce_ingestion_worker is not None:
+                bounce_task = asyncio.create_task(
+                    bounce_ingestion_worker.run(), name="bounce-ingestion-worker"
+                )
             yield
         finally:
+            invitation_email_worker.stop()
+            if bounce_ingestion_worker is not None:
+                bounce_ingestion_worker.stop()
+            if worker_task is not None:
+                await worker_task
+            if bounce_task is not None:
+                await bounce_task
+            if bounce_inbox is not None:
+                await bounce_inbox.aclose()
+            await email_sender.aclose()
             if oidc_client is not None:
                 await oidc_client.aclose()
             await engine.dispose()
@@ -84,12 +120,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "name": "isms",
                 "description": "Framework catalog, controls, mappings, assessments and SoA.",
             },
+            {
+                "name": "evidence",
+                "description": "Private evidence metadata, versions, downloads and reviews.",
+            },
         ],
     )
 
     app.state.settings = app_settings
     app.state.engine = engine
-    app.state.session_factory = create_session_factory(engine)
+    app.state.session_factory = session_factory
+    app.state.email_worker = invitation_email_worker
+    app.state.bounce_ingestion_worker = bounce_ingestion_worker
+    app.state.evidence_storage = evidence_storage
     app.state.oidc_client = oidc_client
     app.state.database_health_checker = lambda: check_database(
         engine, app_settings.database_health_timeout_seconds

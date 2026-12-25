@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 
 import { useAuthSession } from "../../app/useAuthSession";
 import { devIdentityOptions, getDevIdentity, setDevIdentity } from "../../api/devIdentity";
+import { fetchMyPermissions } from "../../api/administration";
 import { fetchOrganizations } from "../../api/organizations";
 import { Alert } from "../../components/Alert";
 import { ApiErrorAlert } from "../../components/ApiErrorAlert";
@@ -12,6 +13,7 @@ import { Card } from "../../components/Card";
 const adminTabs = [
   { to: "memberships", label: "Memberships" },
   { to: "invitations", label: "Invitations" },
+  { to: "failed-addresses", label: "Failed addresses" },
   { to: "roles", label: "Roles" },
   { to: "audit-events", label: "Audit events" },
 ] as const;
@@ -33,6 +35,12 @@ export function AdministrationLayout() {
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
     organizations[0] ??
     null;
+  const permissionsQuery = useQuery({
+    queryKey: ["admin", "my-permissions", currentOrganization?.id],
+    queryFn: () => fetchMyPermissions(currentOrganization?.id ?? ""),
+    enabled: currentOrganization !== null,
+    retry: false,
+  });
   const session = sessionQuery.data;
   const unauthenticated = sessionQuery.unauthenticated;
 
@@ -176,6 +184,7 @@ export function AdministrationLayout() {
             context={{
               organizationId: currentOrganization.id,
               csrfToken: session?.csrf_token ?? null,
+              permissions: permissionsQuery.data ?? null,
             }}
           />
         </>

@@ -6,11 +6,14 @@ import { QueryProvider } from "./app/QueryProvider";
 import { ThemeProvider } from "./app/ThemeProvider";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ControlsPage } from "./pages/ControlsPage";
+import { EvidencePage } from "./pages/EvidencePage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { RisksPage } from "./pages/RisksPage";
 import { AdministrationLayout } from "./pages/administration/AdministrationLayout";
 import { AuditEventsPage } from "./pages/administration/AuditEventsPage";
+import { FailedAddressesPage } from "./pages/administration/FailedAddressesPage";
 import { InvitationsPage } from "./pages/administration/InvitationsPage";
 import { MembershipsPage } from "./pages/administration/MembershipsPage";
 import { RolesPage } from "./pages/administration/RolesPage";
@@ -21,12 +24,15 @@ export function AppRoutes() {
       <Route element={<AppShell />}>
         <Route index element={<OverviewPage />} />
         <Route path="controls" element={<ControlsPage />} />
+        <Route path="risks" element={<RisksPage />} />
+        <Route path="evidence" element={<EvidencePage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="invitations/accept" element={<AcceptInvitationPage />} />
         <Route path="administration" element={<AdministrationLayout />}>
           <Route index element={<Navigate to="memberships" replace />} />
           <Route path="memberships" element={<MembershipsPage />} />
           <Route path="invitations" element={<InvitationsPage />} />
+          <Route path="failed-addresses" element={<FailedAddressesPage />} />
           <Route path="roles" element={<RolesPage />} />
           <Route path="audit-events" element={<AuditEventsPage />} />
         </Route>

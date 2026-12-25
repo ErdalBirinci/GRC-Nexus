@@ -7,6 +7,7 @@ from app.core.config import (
     AppEnvironment,
     AuthMode,
     Settings,
+    SmtpSecurity,
 )
 
 
@@ -15,6 +16,10 @@ def make_settings(**overrides: object) -> Settings:
         "_env_file": None,
         "database_url": "postgresql+asyncpg://grc_nexus:test_only_not_a_secret@db.test:5432/grc_nexus",
     }
+    environment = overrides.get("app_env")
+    if environment in {AppEnvironment.STAGING, AppEnvironment.PRODUCTION}:
+        values["app_public_url"] = "https://app.example.test"
+        values["smtp_security"] = SmtpSecurity.STARTTLS
     values.update(overrides)
     return Settings(**values)  # type: ignore[arg-type]
 
@@ -255,6 +260,110 @@ def test_oidc_secret_is_not_exposed_in_validation_errors() -> None:
                 oidc_client_secret=secret,
                 oidc_redirect_uri="https://app.example.test/callback?x=1",
             )
+        )
+
+    assert secret not in str(exc_info.value)
+    assert secret not in repr(exc_info.value)
+
+
+def test_email_settings_defaults_are_local_mailpit_friendly() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.app_public_url == "http://127.0.0.1:8080"
+    assert settings.email_from == "GRC Nexus <no-reply@grc-nexus.test>"
+    assert settings.smtp_host == "127.0.0.1"
+    assert settings.smtp_port == 1025
+    assert settings.smtp_security is SmtpSecurity.NONE
+
+
+def test_production_email_configuration_requires_https_and_secure_smtp() -> None:
+    with pytest.raises(ValidationError, match="APP_PUBLIC_URL must use https"):
+        make_settings(
+            app_env=AppEnvironment.PRODUCTION,
+            app_public_url="http://app.example.test",
+            smtp_security=SmtpSecurity.STARTTLS,
+        )
+    with pytest.raises(ValidationError, match="SMTP_SECURITY must use starttls or ssl"):
+        make_settings(
+            app_env=AppEnvironment.PRODUCTION,
+            app_public_url="https://app.example.test",
+            smtp_security=SmtpSecurity.NONE,
+        )
+    valid = make_settings(
+        app_env=AppEnvironment.PRODUCTION,
+        app_public_url="https://app.example.test/",
+        smtp_security=SmtpSecurity.SSL,
+    )
+    assert valid.app_public_url == "https://app.example.test"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"app_public_url": "ftp://app.example.test"},
+        {"app_public_url": "https://app.example.test/path?x=1"},
+        {"app_public_url": "https://user:secret@app.example.test"},
+        {"email_from": "GRC Nexus <not-an-email>"},
+        {"email_from": "GRC Nexus <no-reply@grc-nexus.test>\r\nBcc: other@example.test"},
+        {"email_from": ("GRC Nexus <no-reply@grc-nexus.test>, other@example.test")},
+        {"smtp_host": "smtp host"},
+        {"smtp_username": "mailer"},
+        {"smtp_password": "only-password"},
+    ],
+)
+def test_invalid_email_settings_are_rejected(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(**overrides)
+
+
+def test_bounce_webhook_secret_validation() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.bounce_webhook_secret is None
+    assert make_settings(bounce_webhook_secret="   ").bounce_webhook_secret is None
+    with pytest.raises(ValidationError, match="BOUNCE_WEBHOOK_SECRET"):
+        make_settings(bounce_webhook_secret="too-short")
+    valid = make_settings(bounce_webhook_secret="  synthetic-bounce-secret  ")
+    assert valid.bounce_webhook_secret is not None
+    assert valid.bounce_webhook_secret.get_secret_value() == "synthetic-bounce-secret"
+    assert "synthetic-bounce-secret" not in repr(valid)
+
+
+def test_email_worker_settings_defaults_and_validation() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.email_worker_enabled is True
+    assert settings.email_worker_max_attempts == 5
+    assert settings.email_worker_poll_interval_seconds == 1.0
+    assert settings.email_worker_lease_seconds > settings.smtp_timeout_seconds
+    assert settings.invitation_email_rate_limit_max_sends == 5
+    assert settings.invitation_email_rate_limit_window_seconds == 3600
+    assert settings.invitation_resend_cooldown_seconds == 60
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, invitation_email_rate_limit_max_sends=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, invitation_resend_cooldown_seconds=0)
+
+    with pytest.raises(ValidationError, match="EMAIL_WORKER_RETRY_MAX_SECONDS"):
+        Settings(
+            _env_file=None,
+            email_worker_retry_base_seconds=100,
+            email_worker_retry_max_seconds=50,
+        )
+    with pytest.raises(ValidationError, match="EMAIL_WORKER_LEASE_SECONDS"):
+        Settings(
+            _env_file=None,
+            smtp_timeout_seconds=10,
+            email_worker_lease_seconds=10,
+        )
+
+
+def test_smtp_password_is_not_exposed_in_validation_errors() -> None:
+    secret = "SYNTHETIC-SMTP-PASSWORD-MUST-NOT-LEAK"
+    with pytest.raises(ValidationError) as exc_info:
+        make_settings(
+            smtp_username="mailer",
+            smtp_password=secret,
+            email_from="GRC Nexus <not-an-email>",
         )
 
     assert secret not in str(exc_info.value)

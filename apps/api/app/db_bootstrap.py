@@ -27,6 +27,12 @@ TABLE_GRANTS = {
     "membership_roles": "SELECT, INSERT, DELETE",
     "audit_events": "SELECT, INSERT",
     "organization_invitations": "SELECT, INSERT, UPDATE",
+    "failed_email_addresses": "SELECT, INSERT, UPDATE, DELETE",
+    "email_bounce_reports": "SELECT, INSERT, DELETE",
+    "invitation_email_reminders": "SELECT, INSERT, UPDATE, DELETE",
+    "invitation_email_outbox": "SELECT, INSERT, UPDATE",
+    "invitation_email_rate_limits": "SELECT, INSERT, UPDATE, DELETE",
+    "application_metrics": "SELECT, INSERT, UPDATE",
     "oidc_login_transactions": "SELECT, INSERT, UPDATE, DELETE",
     "user_sessions": "SELECT, INSERT, UPDATE",
     "frameworks": "SELECT",
@@ -36,6 +42,13 @@ TABLE_GRANTS = {
     "control_assessments": "SELECT, INSERT",
     "control_status_history": "SELECT, INSERT",
     "soa_entries": "SELECT, INSERT, UPDATE",
+    "risk_categories": "SELECT",
+    "risks": "SELECT, INSERT, UPDATE",
+    "risk_controls": "SELECT, INSERT, UPDATE, DELETE",
+    "risk_treatments": "SELECT, INSERT, UPDATE",
+    "risk_status_history": "SELECT, INSERT",
+    "evidence_items": "SELECT, INSERT, UPDATE",
+    "evidence_versions": "SELECT, INSERT",
 }
 
 

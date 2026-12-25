@@ -9,10 +9,11 @@ import {
   createControl,
   exportSoaCsv,
   fetchControl,
-  fetchControls,
+  fetchControlsPage,
   fetchFrameworks,
   fetchRequirements,
-  fetchSoa,
+  fetchRequirementsPage,
+  fetchSoaPage,
   mappingConfidences,
   mappingReviewStatuses,
   mappingTypes,
@@ -48,6 +49,8 @@ import { Card } from "../components/Card";
 import { StatusBadge } from "../components/StatusBadge";
 
 type BadgeTone = "neutral" | "success" | "warning" | "info";
+
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 const controlStatusLabels: Record<ControlStatus, string> = {
   not_assessed: "Not assessed",
@@ -167,6 +170,55 @@ function downloadBlob(blob: Blob, filename: string) {
   } catch {
     // Download is unavailable in some embedded and test environments.
   }
+}
+
+interface PaginationProps {
+  page: number;
+  pageSize: number;
+  total: number;
+  itemLabel: string;
+  isFetching: boolean;
+  onPageChange: (page: number) => void;
+}
+
+function Pagination({
+  page,
+  pageSize,
+  total,
+  itemLabel,
+  isFetching,
+  onPageChange,
+}: PaginationProps) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(total, page * pageSize);
+  return (
+    <div className="pagination">
+      <p className="pagination-status" aria-live="polite">
+        {total === 0
+          ? `No ${itemLabel} match the current filters.`
+          : `Showing ${rangeStart} to ${rangeEnd} of ${total} ${itemLabel}. Page ${page} of ${totalPages}.`}
+      </p>
+      <div className="table-actions">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page <= 1 || isFetching}
+          onClick={() => onPageChange(page - 1)}
+        >
+          Previous page
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page >= totalPages || isFetching}
+          onClick={() => onPageChange(page + 1)}
+        >
+          Next page
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 interface NewControlFormProps {
@@ -862,6 +914,34 @@ export function ControlsPage() {
   const [createFormKey, setCreateFormKey] = useState(0);
   const [mappingFormKey, setMappingFormKey] = useState(0);
   const [assessmentFormKey, setAssessmentFormKey] = useState(0);
+  const [controlSearchDraft, setControlSearchDraft] = useState("");
+  const [controlStatusDraft, setControlStatusDraft] = useState<ControlStatus | "">("");
+  const [controlOwnerDraft, setControlOwnerDraft] = useState("");
+  const [controlFilters, setControlFilters] = useState<{
+    q: string;
+    implementation_status: ControlStatus | "";
+    owner_membership_id: string;
+  }>({ q: "", implementation_status: "", owner_membership_id: "" });
+  const [controlPage, setControlPage] = useState(1);
+  const [controlPageSize, setControlPageSize] = useState(25);
+  const [requirementSearchDraft, setRequirementSearchDraft] = useState("");
+  const [requirementFrameworkDraft, setRequirementFrameworkDraft] = useState("");
+  const [requirementFilters, setRequirementFilters] = useState({
+    q: "",
+    framework_id: "",
+  });
+  const [requirementPage, setRequirementPage] = useState(1);
+  const [requirementPageSize, setRequirementPageSize] = useState(25);
+  const [soaSearchDraft, setSoaSearchDraft] = useState("");
+  const [soaApplicabilityDraft, setSoaApplicabilityDraft] = useState<SoAApplicability | "">("");
+  const [soaApprovalDraft, setSoaApprovalDraft] = useState<SoAApprovalStatus | "">("");
+  const [soaFilters, setSoaFilters] = useState<{
+    q: string;
+    applicability: SoAApplicability | "";
+    approval_status: SoAApprovalStatus | "";
+  }>({ q: "", applicability: "", approval_status: "" });
+  const [soaPage, setSoaPage] = useState(1);
+  const [soaPageSize, setSoaPageSize] = useState(25);
 
   const sessionQuery = useAuthSession();
   const organizationsQuery = useQuery({
@@ -880,24 +960,83 @@ export function ControlsPage() {
   const csrfToken = session?.csrf_token ?? null;
   const unauthenticated = sessionQuery.unauthenticated;
 
-  const workspaceQuery = useQuery({
-    queryKey: ["isms", "workspace", organizationId],
+  const membershipsQuery = useQuery({
+    queryKey: ["isms", "memberships", organizationId],
     queryFn: async () => {
-      const [frameworks, requirements, controls, soa] = await Promise.all([
-        fetchFrameworks(organizationId),
-        fetchRequirements(organizationId),
-        fetchControls(organizationId),
-        fetchSoa(organizationId),
-      ]);
-      let memberships: Membership[] = [];
       try {
-        memberships = await fetchMemberships(organizationId);
+        return await fetchMemberships(organizationId);
       } catch {
         // Membership data only fills owner selectors; ISMS access does not require user.read.
+        return [] as Membership[];
       }
-      return { frameworks, requirements, controls, soa, memberships };
     },
     enabled: Boolean(organizationId),
+    retry: false,
+  });
+
+  const controlsQuery = useQuery({
+    queryKey: ["isms", "controls", organizationId, controlFilters, controlPage, controlPageSize],
+    queryFn: () =>
+      fetchControlsPage(organizationId, {
+        q: controlFilters.q || undefined,
+        implementation_status: controlFilters.implementation_status || undefined,
+        owner_membership_id: controlFilters.owner_membership_id || undefined,
+        page: controlPage,
+        page_size: controlPageSize,
+      }),
+    enabled: Boolean(organizationId) && activeTab === "controls",
+    placeholderData: (previousData) => previousData,
+    retry: false,
+  });
+
+  const requirementOptionsQuery = useQuery({
+    queryKey: ["isms", "requirements", "options", organizationId],
+    queryFn: () => fetchRequirements(organizationId),
+    enabled: Boolean(organizationId && selectedControlId),
+    retry: false,
+  });
+
+  const frameworksQuery = useQuery({
+    queryKey: ["isms", "frameworks", organizationId],
+    queryFn: () => fetchFrameworks(organizationId),
+    enabled: Boolean(organizationId) && activeTab === "catalog",
+    retry: false,
+  });
+
+  const catalogRequirementsQuery = useQuery({
+    queryKey: [
+      "isms",
+      "requirements",
+      "catalog",
+      organizationId,
+      requirementFilters,
+      requirementPage,
+      requirementPageSize,
+    ],
+    queryFn: () =>
+      fetchRequirementsPage(organizationId, {
+        q: requirementFilters.q || undefined,
+        framework_id: requirementFilters.framework_id || undefined,
+        page: requirementPage,
+        page_size: requirementPageSize,
+      }),
+    enabled: Boolean(organizationId) && activeTab === "catalog",
+    placeholderData: (previousData) => previousData,
+    retry: false,
+  });
+
+  const soaQuery = useQuery({
+    queryKey: ["isms", "soa", organizationId, soaFilters, soaPage, soaPageSize],
+    queryFn: () =>
+      fetchSoaPage(organizationId, {
+        q: soaFilters.q || undefined,
+        applicability: soaFilters.applicability || undefined,
+        approval_status: soaFilters.approval_status || undefined,
+        page: soaPage,
+        page_size: soaPageSize,
+      }),
+    enabled: Boolean(organizationId) && activeTab === "soa",
+    placeholderData: (previousData) => previousData,
     retry: false,
   });
 
@@ -910,10 +1049,13 @@ export function ControlsPage() {
 
   const invalidateIsms = () => {
     void queryClient.invalidateQueries({
-      queryKey: ["isms", "workspace", organizationId],
+      queryKey: ["isms", "controls", organizationId],
     });
     void queryClient.invalidateQueries({
       queryKey: ["isms", "control", organizationId],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["isms", "soa", organizationId],
     });
     void queryClient.invalidateQueries({
       queryKey: ["admin", "audit", organizationId],
@@ -977,12 +1119,30 @@ export function ControlsPage() {
     },
   });
 
+  const resetFiltersAndPages = () => {
+    setControlSearchDraft("");
+    setControlStatusDraft("");
+    setControlOwnerDraft("");
+    setControlFilters({ q: "", implementation_status: "", owner_membership_id: "" });
+    setControlPage(1);
+    setRequirementSearchDraft("");
+    setRequirementFrameworkDraft("");
+    setRequirementFilters({ q: "", framework_id: "" });
+    setRequirementPage(1);
+    setSoaSearchDraft("");
+    setSoaApplicabilityDraft("");
+    setSoaApprovalDraft("");
+    setSoaFilters({ q: "", applicability: "", approval_status: "" });
+    setSoaPage(1);
+  };
+
   const handleIdentityChange = (value: string) => {
     setIdentityState(value);
     setDevIdentity(value || null);
     setSelectedOrganizationId("");
     setSelectedControlId(null);
     setSelectedSoaRequirementId(null);
+    resetFiltersAndPages();
     void queryClient.invalidateQueries({ queryKey: ["isms"] });
   };
 
@@ -990,6 +1150,7 @@ export function ControlsPage() {
     setSelectedOrganizationId(value);
     setSelectedControlId(null);
     setSelectedSoaRequirementId(null);
+    resetFiltersAndPages();
     createControlMutation.reset();
     updateControlMutation.reset();
     mappingMutation.reset();
@@ -998,11 +1159,67 @@ export function ControlsPage() {
     exportMutation.reset();
   };
 
-  const frameworks: Framework[] = workspaceQuery.data?.frameworks ?? [];
-  const requirements: Requirement[] = workspaceQuery.data?.requirements ?? [];
-  const controls = workspaceQuery.data?.controls ?? [];
-  const soa = workspaceQuery.data?.soa ?? [];
-  const memberships: Membership[] = workspaceQuery.data?.memberships ?? [];
+  const applyControlFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setControlFilters({
+      q: controlSearchDraft.trim(),
+      implementation_status: controlStatusDraft,
+      owner_membership_id: controlOwnerDraft,
+    });
+    setControlPage(1);
+  };
+
+  const clearControlFilters = () => {
+    setControlSearchDraft("");
+    setControlStatusDraft("");
+    setControlOwnerDraft("");
+    setControlFilters({ q: "", implementation_status: "", owner_membership_id: "" });
+    setControlPage(1);
+  };
+
+  const applyRequirementFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setRequirementFilters({
+      q: requirementSearchDraft.trim(),
+      framework_id: requirementFrameworkDraft,
+    });
+    setRequirementPage(1);
+  };
+
+  const clearRequirementFilters = () => {
+    setRequirementSearchDraft("");
+    setRequirementFrameworkDraft("");
+    setRequirementFilters({ q: "", framework_id: "" });
+    setRequirementPage(1);
+  };
+
+  const applySoaFilters = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSoaFilters({
+      q: soaSearchDraft.trim(),
+      applicability: soaApplicabilityDraft,
+      approval_status: soaApprovalDraft,
+    });
+    setSoaPage(1);
+  };
+
+  const clearSoaFilters = () => {
+    setSoaSearchDraft("");
+    setSoaApplicabilityDraft("");
+    setSoaApprovalDraft("");
+    setSoaFilters({ q: "", applicability: "", approval_status: "" });
+    setSoaPage(1);
+  };
+
+  const frameworks: Framework[] = frameworksQuery.data ?? [];
+  const requirements: Requirement[] = requirementOptionsQuery.data ?? [];
+  const controls = controlsQuery.data?.items ?? [];
+  const controlTotal = controlsQuery.data?.total ?? 0;
+  const catalogRequirements = catalogRequirementsQuery.data?.items ?? [];
+  const catalogTotal = catalogRequirementsQuery.data?.total ?? 0;
+  const soa = soaQuery.data?.items ?? [];
+  const soaTotal = soaQuery.data?.total ?? 0;
+  const memberships: Membership[] = membershipsQuery.data ?? [];
   const activeSoaItem =
     soa.find((item) => item.requirement.id === selectedSoaRequirementId) ?? soa[0] ?? null;
   const detail = detailQuery.data;
@@ -1138,25 +1355,7 @@ export function ControlsPage() {
             ))}
           </nav>
 
-          {workspaceQuery.isPending ? (
-            <div className="admin-section">
-              <p className="loading-note" role="status">
-                Loading frameworks, controls and SoA entries...
-              </p>
-            </div>
-          ) : null}
-
-          {workspaceQuery.isError ? (
-            <div className="admin-section">
-              <ApiErrorAlert
-                title="ISMS workspace could not be loaded"
-                error={workspaceQuery.error}
-                hint="This screen needs the framework.read and control.read permissions."
-              />
-            </div>
-          ) : null}
-
-          {workspaceQuery.isSuccess && activeTab === "controls" ? (
+          {activeTab === "controls" ? (
             <section className="admin-section" aria-labelledby="controls-heading">
               <div className="admin-section-header">
                 <div>
@@ -1168,112 +1367,247 @@ export function ControlsPage() {
                 </div>
               </div>
 
-              <Card aria-labelledby="create-control-heading">
-                <div className="card-header">
-                  <div>
-                    <p className="card-kicker">New control</p>
-                    <h3 id="create-control-heading" className="card-title">
-                      Create a control
-                    </h3>
-                    <p className="card-description">
-                      Control codes are stored in upper case and must be unique in the organization.
-                    </p>
-                  </div>
-                </div>
-                <div className="card-body">
-                  <NewControlForm
-                    key={createFormKey}
-                    memberships={memberships}
-                    isPending={createControlMutation.isPending}
-                    error={createControlMutation.isError ? createControlMutation.error : null}
-                    onSubmit={(input) => {
-                      createControlMutation.reset();
-                      createControlMutation.mutate(input);
-                    }}
-                  />
-                </div>
-              </Card>
+              {controlsQuery.isPending ? (
+                <p className="loading-note" role="status">
+                  Loading controls...
+                </p>
+              ) : null}
 
-              {controls.length === 0 ? (
-                <p className="empty-state">No controls are registered for this organization.</p>
-              ) : (
-                <div
-                  className="table-wrap"
-                  role="region"
-                  aria-label="Control register table"
-                  tabIndex={0}
-                >
-                  <table className="data-table">
-                    <caption className="sr-only">Organization controls</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Control</th>
-                        <th scope="col">Owner</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">Mappings</th>
-                        <th scope="col">Review date</th>
-                        <th scope="col">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {controls.map((control) => {
-                        const isSelected = selectedControlId === control.id;
-                        return (
-                          <tr key={control.id}>
-                            <td>
-                              <p className="cell-primary">
-                                {control.control_code} — {control.title}
-                              </p>
-                              <p className="cell-subtle">
-                                {[control.control_domain, control.control_type]
-                                  .filter(Boolean)
-                                  .join(" · ") || "No domain or type"}
-                              </p>
-                            </td>
-                            <td>
-                              {control.owner ? (
-                                <>
-                                  <p className="cell-primary">{control.owner.display_name}</p>
-                                  <p className="cell-subtle">{control.owner.email}</p>
-                                </>
-                              ) : (
-                                <span className="cell-subtle">Unassigned</span>
-                              )}
-                            </td>
-                            <td>
-                              <StatusBadge tone={controlStatusTone(control.implementation_status)}>
-                                {controlStatusLabels[control.implementation_status]}
-                              </StatusBadge>
-                            </td>
-                            <td>{control.mapping_count}</td>
-                            <td>{control.review_date ?? "Not set"}</td>
-                            <td>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                aria-expanded={isSelected}
-                                aria-label={
-                                  isSelected
-                                    ? `Close control ${control.control_code}`
-                                    : `Open control ${control.control_code}`
-                                }
-                                onClick={() => {
-                                  updateControlMutation.reset();
-                                  mappingMutation.reset();
-                                  assessmentMutation.reset();
-                                  setSelectedControlId(isSelected ? null : control.id);
-                                }}
-                              >
-                                {isSelected ? "Close" : "Open"}
-                              </Button>
-                            </td>
+              {controlsQuery.isError ? (
+                <ApiErrorAlert
+                  title="Control register could not be loaded"
+                  error={controlsQuery.error}
+                  hint="This screen needs the control.read permission."
+                />
+              ) : null}
+
+              {controlsQuery.isSuccess ? (
+                <>
+                  <Card aria-labelledby="create-control-heading">
+                    <div className="card-header">
+                      <div>
+                        <p className="card-kicker">New control</p>
+                        <h3 id="create-control-heading" className="card-title">
+                          Create a control
+                        </h3>
+                        <p className="card-description">
+                          Control codes are stored in upper case and must be unique in the
+                          organization.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="card-body">
+                      <NewControlForm
+                        key={createFormKey}
+                        memberships={memberships}
+                        isPending={createControlMutation.isPending}
+                        error={createControlMutation.isError ? createControlMutation.error : null}
+                        onSubmit={(input) => {
+                          createControlMutation.reset();
+                          createControlMutation.mutate(input);
+                        }}
+                      />
+                    </div>
+                  </Card>
+
+                  <Card aria-labelledby="control-filters-heading">
+                    <div className="card-header">
+                      <div>
+                        <p className="card-kicker">Search and filter</p>
+                        <h3 id="control-filters-heading" className="card-title">
+                          Find controls
+                        </h3>
+                      </div>
+                    </div>
+                    <div className="card-body">
+                      <form
+                        className="form-grid"
+                        aria-label="Filter controls"
+                        onSubmit={applyControlFilters}
+                      >
+                        <div className="form-row">
+                          <div className="field">
+                            <label htmlFor="control-search">Search controls</label>
+                            <input
+                              id="control-search"
+                              className="input"
+                              value={controlSearchDraft}
+                              maxLength={120}
+                              placeholder="Code, title, domain or type"
+                              onChange={(event) => setControlSearchDraft(event.target.value)}
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor="control-status-filter">Implementation status</label>
+                            <select
+                              id="control-status-filter"
+                              className="select"
+                              value={controlStatusDraft}
+                              onChange={(event) =>
+                                setControlStatusDraft(event.target.value as ControlStatus | "")
+                              }
+                            >
+                              <option value="">All statuses</option>
+                              {controlStatuses.map((status) => (
+                                <option key={status} value={status}>
+                                  {controlStatusLabels[status]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="control-owner-filter">Owner</label>
+                            <select
+                              id="control-owner-filter"
+                              className="select"
+                              value={controlOwnerDraft}
+                              onChange={(event) => setControlOwnerDraft(event.target.value)}
+                            >
+                              <option value="">All owners</option>
+                              {memberships.map((membership) => (
+                                <option key={membership.id} value={membership.id}>
+                                  {membership.display_name} ({membership.email})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="control-page-size">Rows per page</label>
+                            <select
+                              id="control-page-size"
+                              className="select"
+                              value={controlPageSize}
+                              onChange={(event) => {
+                                setControlPageSize(Number(event.target.value));
+                                setControlPage(1);
+                              }}
+                            >
+                              {PAGE_SIZE_OPTIONS.map((size) => (
+                                <option key={size} value={size}>
+                                  {size}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="form-actions">
+                          <Button type="submit" size="sm" disabled={controlsQuery.isFetching}>
+                            Apply filters
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={clearControlFilters}
+                          >
+                            Clear filters
+                          </Button>
+                        </div>
+                      </form>
+                    </div>
+                  </Card>
+
+                  {controls.length === 0 ? (
+                    <p className="empty-state">
+                      {controlFilters.q ||
+                      controlFilters.implementation_status ||
+                      controlFilters.owner_membership_id
+                        ? "No controls match the current filters."
+                        : "No controls are registered for this organization."}
+                    </p>
+                  ) : (
+                    <div
+                      className="table-wrap"
+                      role="region"
+                      aria-label="Control register table"
+                      tabIndex={0}
+                    >
+                      <table className="data-table">
+                        <caption className="sr-only">Organization controls</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Control</th>
+                            <th scope="col">Owner</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Mappings</th>
+                            <th scope="col">Review date</th>
+                            <th scope="col">Actions</th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        </thead>
+                        <tbody>
+                          {controls.map((control) => {
+                            const isSelected = selectedControlId === control.id;
+                            return (
+                              <tr key={control.id}>
+                                <td>
+                                  <p className="cell-primary">
+                                    {control.control_code} — {control.title}
+                                  </p>
+                                  <p className="cell-subtle">
+                                    {[control.control_domain, control.control_type]
+                                      .filter(Boolean)
+                                      .join(" · ") || "No domain or type"}
+                                  </p>
+                                </td>
+                                <td>
+                                  {control.owner ? (
+                                    <>
+                                      <p className="cell-primary">{control.owner.display_name}</p>
+                                      <p className="cell-subtle">{control.owner.email}</p>
+                                    </>
+                                  ) : (
+                                    <span className="cell-subtle">Unassigned</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <StatusBadge
+                                    tone={controlStatusTone(control.implementation_status)}
+                                  >
+                                    {controlStatusLabels[control.implementation_status]}
+                                  </StatusBadge>
+                                </td>
+                                <td>{control.mapping_count}</td>
+                                <td>{control.review_date ?? "Not set"}</td>
+                                <td>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    aria-expanded={isSelected}
+                                    aria-label={
+                                      isSelected
+                                        ? `Close control ${control.control_code}`
+                                        : `Open control ${control.control_code}`
+                                    }
+                                    onClick={() => {
+                                      updateControlMutation.reset();
+                                      mappingMutation.reset();
+                                      assessmentMutation.reset();
+                                      setSelectedControlId(isSelected ? null : control.id);
+                                    }}
+                                  >
+                                    {isSelected ? "Close" : "Open"}
+                                  </Button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {controlTotal > 0 ? (
+                    <Pagination
+                      page={controlPage}
+                      pageSize={controlPageSize}
+                      total={controlTotal}
+                      itemLabel="controls"
+                      isFetching={controlsQuery.isFetching}
+                      onPageChange={setControlPage}
+                    />
+                  ) : null}
+                </>
+              ) : null}
 
               {selectedControlId ? (
                 <Card aria-labelledby="control-detail-heading">
@@ -1542,7 +1876,7 @@ export function ControlsPage() {
             </section>
           ) : null}
 
-          {workspaceQuery.isSuccess && activeTab === "soa" ? (
+          {activeTab === "soa" ? (
             <section className="admin-section" aria-labelledby="soa-heading">
               <div className="admin-section-header">
                 <div>
@@ -1555,7 +1889,7 @@ export function ControlsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={exportMutation.isPending || soa.length === 0}
+                  disabled={exportMutation.isPending || soaTotal === 0}
                   onClick={() => {
                     exportMutation.reset();
                     exportMutation.mutate();
@@ -1569,140 +1903,274 @@ export function ControlsPage() {
                 <ApiErrorAlert title="SoA export failed" error={exportMutation.error} />
               ) : null}
 
-              {soa.length === 0 ? (
-                <p className="empty-state">No SoA entries are available for this organization.</p>
-              ) : (
+              {soaQuery.isPending ? (
+                <p className="loading-note" role="status">
+                  Loading SoA entries...
+                </p>
+              ) : null}
+
+              {soaQuery.isError ? (
+                <ApiErrorAlert
+                  title="Statement of Applicability could not be loaded"
+                  error={soaQuery.error}
+                  hint="This screen needs the control.read permission."
+                />
+              ) : null}
+
+              {soaQuery.isSuccess ? (
                 <>
-                  <Card aria-labelledby="soa-editor-heading">
+                  <Card aria-labelledby="soa-filters-heading">
                     <div className="card-header">
                       <div>
-                        <p className="card-kicker">SoA entry</p>
-                        <h3 id="soa-editor-heading" className="card-title">
-                          Update SoA entry
+                        <p className="card-kicker">Search and filter</p>
+                        <h3 id="soa-filters-heading" className="card-title">
+                          Find SoA entries
                         </h3>
-                        <p className="card-description">
-                          Approved entries need a rationale. Select a row in the table or use the
-                          list below to change the active requirement.
-                        </p>
                       </div>
                     </div>
                     <div className="card-body">
-                      <div className="field">
-                        <label htmlFor="soa-requirement-select">SoA requirement</label>
-                        <select
-                          id="soa-requirement-select"
-                          className="select"
-                          value={activeSoaItem?.requirement.id ?? ""}
-                          onChange={(event) => {
-                            soaMutation.reset();
-                            setSelectedSoaRequirementId(event.target.value);
-                          }}
-                        >
-                          {soa.map((item) => (
-                            <option key={item.requirement.id} value={item.requirement.id}>
-                              {item.requirement.requirement_code} — {item.requirement.title}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {activeSoaItem ? (
-                        <SoAEditForm
-                          key={activeSoaItem.requirement.id}
-                          item={activeSoaItem}
-                          isPending={soaMutation.isPending}
-                          error={soaMutation.isError ? soaMutation.error : null}
-                          onSubmit={(input) => {
-                            soaMutation.reset();
-                            soaMutation.mutate({
-                              requirementId: activeSoaItem.requirement.id,
-                              payload: input,
-                            });
-                          }}
-                        />
-                      ) : null}
+                      <form
+                        className="form-grid"
+                        aria-label="Filter SoA entries"
+                        onSubmit={applySoaFilters}
+                      >
+                        <div className="form-row">
+                          <div className="field">
+                            <label htmlFor="soa-search">Search SoA entries</label>
+                            <input
+                              id="soa-search"
+                              className="input"
+                              value={soaSearchDraft}
+                              maxLength={120}
+                              placeholder="Requirement code, title or text"
+                              onChange={(event) => setSoaSearchDraft(event.target.value)}
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor="soa-applicability-filter">Applicability</label>
+                            <select
+                              id="soa-applicability-filter"
+                              className="select"
+                              value={soaApplicabilityDraft}
+                              onChange={(event) =>
+                                setSoaApplicabilityDraft(
+                                  event.target.value as SoAApplicability | "",
+                                )
+                              }
+                            >
+                              <option value="">All applicability</option>
+                              {soaApplicabilities.map((value) => (
+                                <option key={value} value={value}>
+                                  {applicabilityLabels[value]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="soa-approval-filter">Approval status</label>
+                            <select
+                              id="soa-approval-filter"
+                              className="select"
+                              value={soaApprovalDraft}
+                              onChange={(event) =>
+                                setSoaApprovalDraft(event.target.value as SoAApprovalStatus | "")
+                              }
+                            >
+                              <option value="">All approval statuses</option>
+                              {soaApprovalStatuses.map((value) => (
+                                <option key={value} value={value}>
+                                  {approvalStatusLabels[value]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="soa-page-size">Rows per page</label>
+                            <select
+                              id="soa-page-size"
+                              className="select"
+                              value={soaPageSize}
+                              onChange={(event) => {
+                                setSoaPageSize(Number(event.target.value));
+                                setSoaPage(1);
+                              }}
+                            >
+                              {PAGE_SIZE_OPTIONS.map((size) => (
+                                <option key={size} value={size}>
+                                  {size}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="form-actions">
+                          <Button type="submit" size="sm" disabled={soaQuery.isFetching}>
+                            Apply filters
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={clearSoaFilters}
+                          >
+                            Clear filters
+                          </Button>
+                        </div>
+                      </form>
                     </div>
                   </Card>
 
-                  <div
-                    className="table-wrap"
-                    role="region"
-                    aria-label="Statement of Applicability table"
-                    tabIndex={0}
-                  >
-                    <table className="data-table">
-                      <caption className="sr-only">Statement of Applicability entries</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col">Requirement</th>
-                          <th scope="col">Applicability</th>
-                          <th scope="col">Rationale</th>
-                          <th scope="col">Approval</th>
-                          <th scope="col">Approved by</th>
-                          <th scope="col">Mapped controls</th>
-                          <th scope="col">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {soa.map((item) => (
-                          <tr key={item.requirement.id}>
-                            <td>
-                              <p className="cell-primary">
-                                {item.requirement.requirement_code} — {item.requirement.title}
-                              </p>
-                              <p className="cell-subtle">
-                                {item.requirement.framework_name} (
-                                {item.requirement.framework_version})
-                              </p>
-                            </td>
-                            <td>
-                              <StatusBadge tone={applicabilityTone(item.applicability)}>
-                                {applicabilityLabels[item.applicability]}
-                              </StatusBadge>
-                            </td>
-                            <td>{item.rationale ?? "No rationale"}</td>
-                            <td>
-                              <StatusBadge tone={approvalTone(item.approval_status)}>
-                                {approvalStatusLabels[item.approval_status]}
-                              </StatusBadge>
-                            </td>
-                            <td>{item.approved_by?.display_name ?? "Not approved"}</td>
-                            <td>
-                              {item.mapped_controls.length === 0 ? (
-                                <span className="cell-subtle">No controls</span>
-                              ) : (
-                                <ul className="role-badges">
-                                  {item.mapped_controls.map((control) => (
-                                    <li key={control.id} className="code-chip">
-                                      {control.control_code}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </td>
-                            <td>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                aria-label={`Edit SoA ${item.requirement.requirement_code}`}
-                                onClick={() => {
-                                  soaMutation.reset();
-                                  setSelectedSoaRequirementId(item.requirement.id);
-                                }}
-                              >
-                                Edit
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  {soa.length === 0 ? (
+                    <p className="empty-state">
+                      {soaFilters.q || soaFilters.applicability || soaFilters.approval_status
+                        ? "No SoA entries match the current filters."
+                        : "No SoA entries are available for this organization."}
+                    </p>
+                  ) : (
+                    <>
+                      <Card aria-labelledby="soa-editor-heading">
+                        <div className="card-header">
+                          <div>
+                            <p className="card-kicker">SoA entry</p>
+                            <h3 id="soa-editor-heading" className="card-title">
+                              Update SoA entry
+                            </h3>
+                            <p className="card-description">
+                              Approved entries need a rationale. Select a row in the table or use
+                              the list below to change the active requirement.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="card-body">
+                          <div className="field">
+                            <label htmlFor="soa-requirement-select">SoA requirement</label>
+                            <select
+                              id="soa-requirement-select"
+                              className="select"
+                              value={activeSoaItem?.requirement.id ?? ""}
+                              onChange={(event) => {
+                                soaMutation.reset();
+                                setSelectedSoaRequirementId(event.target.value);
+                              }}
+                            >
+                              {soa.map((item) => (
+                                <option key={item.requirement.id} value={item.requirement.id}>
+                                  {item.requirement.requirement_code} — {item.requirement.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {activeSoaItem ? (
+                            <SoAEditForm
+                              key={activeSoaItem.requirement.id}
+                              item={activeSoaItem}
+                              isPending={soaMutation.isPending}
+                              error={soaMutation.isError ? soaMutation.error : null}
+                              onSubmit={(input) => {
+                                soaMutation.reset();
+                                soaMutation.mutate({
+                                  requirementId: activeSoaItem.requirement.id,
+                                  payload: input,
+                                });
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                      </Card>
+
+                      <div
+                        className="table-wrap"
+                        role="region"
+                        aria-label="Statement of Applicability table"
+                        tabIndex={0}
+                      >
+                        <table className="data-table">
+                          <caption className="sr-only">Statement of Applicability entries</caption>
+                          <thead>
+                            <tr>
+                              <th scope="col">Requirement</th>
+                              <th scope="col">Applicability</th>
+                              <th scope="col">Rationale</th>
+                              <th scope="col">Approval</th>
+                              <th scope="col">Approved by</th>
+                              <th scope="col">Mapped controls</th>
+                              <th scope="col">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {soa.map((item) => (
+                              <tr key={item.requirement.id}>
+                                <td>
+                                  <p className="cell-primary">
+                                    {item.requirement.requirement_code} — {item.requirement.title}
+                                  </p>
+                                  <p className="cell-subtle">
+                                    {item.requirement.framework_name} (
+                                    {item.requirement.framework_version})
+                                  </p>
+                                </td>
+                                <td>
+                                  <StatusBadge tone={applicabilityTone(item.applicability)}>
+                                    {applicabilityLabels[item.applicability]}
+                                  </StatusBadge>
+                                </td>
+                                <td>{item.rationale ?? "No rationale"}</td>
+                                <td>
+                                  <StatusBadge tone={approvalTone(item.approval_status)}>
+                                    {approvalStatusLabels[item.approval_status]}
+                                  </StatusBadge>
+                                </td>
+                                <td>{item.approved_by?.display_name ?? "Not approved"}</td>
+                                <td>
+                                  {item.mapped_controls.length === 0 ? (
+                                    <span className="cell-subtle">No controls</span>
+                                  ) : (
+                                    <ul className="role-badges">
+                                      {item.mapped_controls.map((control) => (
+                                        <li key={control.id} className="code-chip">
+                                          {control.control_code}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </td>
+                                <td>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    aria-label={`Edit SoA ${item.requirement.requirement_code}`}
+                                    onClick={() => {
+                                      soaMutation.reset();
+                                      setSelectedSoaRequirementId(item.requirement.id);
+                                    }}
+                                  >
+                                    Edit
+                                  </Button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+
+                  {soaTotal > 0 ? (
+                    <Pagination
+                      page={soaPage}
+                      pageSize={soaPageSize}
+                      total={soaTotal}
+                      itemLabel="SoA entries"
+                      isFetching={soaQuery.isFetching}
+                      onPageChange={setSoaPage}
+                    />
+                  ) : null}
                 </>
-              )}
+              ) : null}
             </section>
           ) : null}
 
-          {workspaceQuery.isSuccess && activeTab === "catalog" ? (
+          {activeTab === "catalog" ? (
             <section className="admin-section" aria-labelledby="catalog-heading">
               <div className="admin-section-header">
                 <div>
@@ -1714,9 +2182,33 @@ export function ControlsPage() {
                 </div>
               </div>
 
-              {frameworks.length === 0 ? (
+              {frameworksQuery.isPending || catalogRequirementsQuery.isPending ? (
+                <p className="loading-note" role="status">
+                  Loading catalog...
+                </p>
+              ) : null}
+
+              {frameworksQuery.isError ? (
+                <ApiErrorAlert
+                  title="Framework catalog could not be loaded"
+                  error={frameworksQuery.error}
+                  hint="This screen needs the framework.read permission."
+                />
+              ) : null}
+
+              {catalogRequirementsQuery.isError ? (
+                <ApiErrorAlert
+                  title="Requirement catalog could not be loaded"
+                  error={catalogRequirementsQuery.error}
+                  hint="This screen needs the framework.read permission."
+                />
+              ) : null}
+
+              {frameworksQuery.isSuccess && frameworks.length === 0 ? (
                 <p className="empty-state">No frameworks are available in the catalog.</p>
-              ) : (
+              ) : null}
+
+              {frameworksQuery.isSuccess && frameworks.length > 0 ? (
                 <div
                   className="table-wrap"
                   role="region"
@@ -1758,49 +2250,151 @@ export function ControlsPage() {
                     </tbody>
                   </table>
                 </div>
-              )}
+              ) : null}
 
-              {requirements.length === 0 ? (
-                <p className="empty-state">No requirements are available in the catalog.</p>
-              ) : (
-                <div
-                  className="table-wrap"
-                  role="region"
-                  aria-label="Requirement catalog table"
-                  tabIndex={0}
-                >
-                  <table className="data-table">
-                    <caption className="sr-only">Catalog requirements</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Requirement</th>
-                        <th scope="col">Framework</th>
-                        <th scope="col">Summary</th>
-                        <th scope="col">Source reference</th>
-                        <th scope="col">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {requirements.map((requirement) => (
-                        <tr key={requirement.id}>
-                          <td>
-                            <p className="cell-primary">
-                              {requirement.requirement_code} — {requirement.title}
-                            </p>
-                          </td>
-                          <td>
-                            {requirement.framework_code} ({requirement.framework_version})
-                            <p className="cell-subtle">{requirement.framework_name}</p>
-                          </td>
-                          <td>{requirement.description_or_summary}</td>
-                          <td>{requirement.source_reference}</td>
-                          <td>{requirement.status}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {catalogRequirementsQuery.isSuccess ? (
+                <>
+                  <Card aria-labelledby="requirement-filters-heading">
+                    <div className="card-header">
+                      <div>
+                        <p className="card-kicker">Search and filter</p>
+                        <h3 id="requirement-filters-heading" className="card-title">
+                          Find requirements
+                        </h3>
+                      </div>
+                    </div>
+                    <div className="card-body">
+                      <form
+                        className="form-grid"
+                        aria-label="Filter requirements"
+                        onSubmit={applyRequirementFilters}
+                      >
+                        <div className="form-row">
+                          <div className="field">
+                            <label htmlFor="requirement-search">Search requirements</label>
+                            <input
+                              id="requirement-search"
+                              className="input"
+                              value={requirementSearchDraft}
+                              maxLength={120}
+                              placeholder="Requirement code, title or summary"
+                              onChange={(event) => setRequirementSearchDraft(event.target.value)}
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor="requirement-framework-filter">Framework</label>
+                            <select
+                              id="requirement-framework-filter"
+                              className="select"
+                              value={requirementFrameworkDraft}
+                              onChange={(event) => setRequirementFrameworkDraft(event.target.value)}
+                            >
+                              <option value="">All frameworks</option>
+                              {frameworks.map((framework) => (
+                                <option key={framework.id} value={framework.id}>
+                                  {framework.code} — {framework.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="requirement-page-size">Rows per page</label>
+                            <select
+                              id="requirement-page-size"
+                              className="select"
+                              value={requirementPageSize}
+                              onChange={(event) => {
+                                setRequirementPageSize(Number(event.target.value));
+                                setRequirementPage(1);
+                              }}
+                            >
+                              {PAGE_SIZE_OPTIONS.map((size) => (
+                                <option key={size} value={size}>
+                                  {size}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="form-actions">
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={catalogRequirementsQuery.isFetching}
+                          >
+                            Apply filters
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={clearRequirementFilters}
+                          >
+                            Clear filters
+                          </Button>
+                        </div>
+                      </form>
+                    </div>
+                  </Card>
+
+                  {catalogRequirements.length === 0 ? (
+                    <p className="empty-state">
+                      {requirementFilters.q || requirementFilters.framework_id
+                        ? "No requirements match the current filters."
+                        : "No requirements are available in the catalog."}
+                    </p>
+                  ) : (
+                    <div
+                      className="table-wrap"
+                      role="region"
+                      aria-label="Requirement catalog table"
+                      tabIndex={0}
+                    >
+                      <table className="data-table">
+                        <caption className="sr-only">Catalog requirements</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Requirement</th>
+                            <th scope="col">Framework</th>
+                            <th scope="col">Summary</th>
+                            <th scope="col">Source reference</th>
+                            <th scope="col">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {catalogRequirements.map((requirement) => (
+                            <tr key={requirement.id}>
+                              <td>
+                                <p className="cell-primary">
+                                  {requirement.requirement_code} — {requirement.title}
+                                </p>
+                              </td>
+                              <td>
+                                {requirement.framework_code} ({requirement.framework_version})
+                                <p className="cell-subtle">{requirement.framework_name}</p>
+                              </td>
+                              <td>{requirement.description_or_summary}</td>
+                              <td>{requirement.source_reference}</td>
+                              <td>{requirement.status}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {catalogTotal > 0 ? (
+                    <Pagination
+                      page={requirementPage}
+                      pageSize={requirementPageSize}
+                      total={catalogTotal}
+                      itemLabel="requirements"
+                      isFetching={catalogRequirementsQuery.isFetching}
+                      onPageChange={setRequirementPage}
+                    />
+                  ) : null}
+                </>
+              ) : null}
             </section>
           ) : null}
         </>

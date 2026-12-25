@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.config import Settings
+from app.core.database import get_session
 from app.main import create_app
 
 
@@ -57,6 +58,55 @@ async def test_readiness_returns_503_without_leaking_errors(
 
 
 @pytest.mark.asyncio
+async def test_metrics_endpoint_reports_invitation_email_counters(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_session() -> AsyncMock:
+        yield AsyncMock()
+
+    snapshot = {
+        "invitation_email": {
+            "send_total": 2,
+            "sent_total": 2,
+            "resend_total": 0,
+            "cancelled_total": 0,
+            "failed_total": 1,
+            "retry_total": 0,
+            "bounced_total": 0,
+        }
+    }
+    app.dependency_overrides[get_session] = fake_session
+    monkeypatch.setattr("app.api.v1.health.read_metrics", AsyncMock(return_value=snapshot))
+    try:
+        response = await client.get("/api/v1/health/metrics")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert response.status_code == 200
+    assert response.json() == {**snapshot, "alerts": []}
+
+
+@pytest.mark.asyncio
+async def test_bounce_webhook_is_not_found_when_not_configured(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.post(
+        "/api/v1/email/bounces",
+        json={
+            "organization_id": "11111111-1111-4111-8111-111111111111",
+            "invitation_id": "22222222-2222-4222-8222-222222222222",
+            "recipient": "bounce@example.test",
+            "bounce_type": "hard",
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.asyncio
 async def test_openapi_schema_lists_health_endpoints(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/v1/openapi.json")
 
@@ -66,6 +116,7 @@ async def test_openapi_schema_lists_health_endpoints(client: httpx.AsyncClient) 
     assert schema["info"]["version"] == "0.1.0"
     assert "/api/v1/health/live" in schema["paths"]
     assert "/api/v1/health/ready" in schema["paths"]
+    assert "/api/v1/health/metrics" in schema["paths"]
     assert "503" in schema["paths"]["/api/v1/health/ready"]["get"]["responses"]
 
 

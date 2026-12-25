@@ -16,3 +16,8 @@ class PermissionCode(StrEnum):
     CONTROL_MANAGE = "control.manage"
     ASSESSMENT_MANAGE = "assessment.manage"
     SOA_EXPORT = "soa.export"
+    RISK_READ = "risk.read"
+    RISK_MANAGE = "risk.manage"
+    EVIDENCE_READ = "evidence.read"
+    EVIDENCE_MANAGE = "evidence.manage"
+    EVIDENCE_REVIEW = "evidence.review"

@@ -12,9 +12,48 @@ import {
   runUv,
   startApi,
   startProcess,
+  startSmtpSink,
   startWeb,
   waitForHttp,
 } from "./smoke-runtime.mjs";
+
+function decodeQuotedPrintable(body) {
+  const bytes = body
+    .replace(/=\r?\n/g, "")
+    .replace(/=([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return Buffer.from(bytes, "latin1").toString("utf8");
+}
+
+function invitationTokenFromEmail(rawMessage) {
+  const boundary = rawMessage.match(/boundary="?([^";\r\n]+)"?/i)?.[1];
+  assert.ok(boundary, "invitation email is not multipart");
+  const plainPart = rawMessage
+    .split(`--${boundary}`)
+    .find((section) => /^Content-Type:\s*text\/plain\b/im.test(section));
+  assert.ok(plainPart, "invitation email has no plain-text part");
+  const [headers, ...bodyParts] = plainPart.replace(/^\r?\n/, "").split(/\r?\n\r?\n/);
+  const payload = bodyParts.join("\r\n\r\n").replace(/\r?\n$/, "");
+  let body = payload;
+  if (/^Content-Transfer-Encoding:\s*quoted-printable\b/im.test(headers)) {
+    body = decodeQuotedPrintable(payload);
+  } else if (/^Content-Transfer-Encoding:\s*base64\b/im.test(headers)) {
+    body = Buffer.from(payload.replace(/\s+/g, ""), "base64").toString("utf8");
+  }
+  const match = body.match(/\/invitations\/accept#token=([A-Za-z0-9_-]+)/);
+  assert.ok(match, "invitation token is missing from captured email");
+  return match[1];
+}
+
+async function waitForCapturedEmail(smtp, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (smtp.messages.length > 0) {
+      return smtp.messages[0];
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("invitation email was not captured by SMTP sink");
+}
 
 async function main() {
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
@@ -37,6 +76,7 @@ async function main() {
   await runUv("python", "-m", "app.db_bootstrap");
   await runUv("python", "-m", "app.seed");
 
+  const smtp = await startSmtpSink();
   const clientId = "grc-nexus-local-smoke";
   const clientSecret = "local-synthetic-smoke-secret";
 
@@ -55,7 +95,14 @@ async function main() {
   });
   await waitForHttp(`${providerUrl}/.well-known/openid-configuration`, "provider");
 
-  startApi("dev-api", devApiPort, { AUTH_MODE: "dev" });
+  startApi("dev-api", devApiPort, {
+    AUTH_MODE: "dev",
+    APP_PUBLIC_URL: webUrl,
+    SMTP_HOST: "127.0.0.1",
+    SMTP_PORT: String(smtp.port),
+    SMTP_SECURITY: "none",
+    EMAIL_WORKER_POLL_INTERVAL_SECONDS: "0.1",
+  });
   await waitForHttp(`${devApiUrl}/api/v1/health/ready`, "dev-api");
 
   startApi("oidc-api", oidcApiPort, {
@@ -65,6 +112,7 @@ async function main() {
     OIDC_CLIENT_SECRET: clientSecret,
     OIDC_REDIRECT_URI: `${webUrl}/api/v1/auth/callback`,
     CORS_ORIGINS: webUrl,
+    EMAIL_WORKER_ENABLED: "false",
   });
   await waitForHttp(`${oidcApiUrl}/api/v1/health/ready`, "oidc-api");
 
@@ -92,6 +140,14 @@ async function main() {
       body: JSON.stringify({ email, role_id: memberRole.id }),
     },
   );
+  assert.equal("token" in invitation, false, "create response must not include a raw token");
+  const capturedEmail = await waitForCapturedEmail(smtp);
+  const invitationToken = invitationTokenFromEmail(capturedEmail);
+  assert.equal(
+    JSON.stringify(invitation).includes(invitationToken),
+    false,
+    "create response must not include the raw token value",
+  );
 
   const browser = await chromium.launch({ headless: process.env.SMOKE_HEADED !== "1" });
   try {
@@ -99,7 +155,7 @@ async function main() {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto(`${webUrl}/invitations/accept#token=${encodeURIComponent(invitation.token)}`);
+    await page.goto(`${webUrl}/invitations/accept#token=${encodeURIComponent(invitationToken)}`);
     const continueButton = page.getByRole("button", { name: "Continue with OIDC" });
     await continueButton.waitFor({ state: "visible", timeout: 15000 });
     assert.equal(new URL(page.url()).hash, "", "invitation token fragment was not cleared");

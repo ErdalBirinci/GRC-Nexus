@@ -39,12 +39,14 @@ class AppError(Exception):
         message: str,
         *,
         details: list[dict[str, str]] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.details = details
+        self.headers = headers
 
 
 def request_id_from(request: Request) -> str:
@@ -93,6 +95,7 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
         code=error.code,
         message=error.message,
         details=error.details,
+        headers=error.headers,
     )
 
 

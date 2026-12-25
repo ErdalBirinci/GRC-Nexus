@@ -2,7 +2,7 @@
 
 **Status:** Baseline for the Phase 0 foundation and Phase 1 backend tenant foundation with OIDC
 login, server-managed sessions and user invitations  
-**Date:** 2026-12-24  
+**Date:** 2026-12-25  
 **Scope:** Local development and synthetic tests only
 
 This document is a working baseline, not a complete security review. The
@@ -20,6 +20,7 @@ nginx (web container, port 8080) ---- /api/v1/* ----> FastAPI (API container, po
   +---- static React files                                 +---- PostgreSQL 17 (RLS/session tables)
                                                            +---- JSON logs on stdout
                                                            +---- OIDC identity provider (HTTPS)
+                                                           +---- SMTP relay (Mailpit locally, operator SMTP elsewhere)
 ```
 
 Phase 1 adds tenant tables: `organizations`, `users`, `organization_memberships`, `roles`,
@@ -32,7 +33,8 @@ application role and refuses to
 start if its role is a superuser, bypasses RLS or owns tenant or authentication tables. A separate
 one-shot setup service uses the owner URL for migrations, local role bootstrap and synthetic
 seeding; the API service does not receive that URL. OIDC verification uses a configured external
-provider; no evidence file or other external integration exists yet.
+provider. Invitation emails are sent to an operator-configured SMTP relay; local Compose captures
+them in Mailpit. No evidence file or other external integration exists yet.
 
 ## 2. Assets
 
@@ -42,8 +44,8 @@ provider; no evidence file or other external integration exists yet.
 - The PostgreSQL test and local demo databases.
 - Tenant organizations, memberships, roles, permissions, invitations and audit events
   (synthetic in this build).
-- OIDC client credentials, login transactions, session tokens, CSRF tokens and invitation tokens
-  (only hashes are stored server-side).
+- OIDC client credentials, optional SMTP credentials, login transactions, session tokens, CSRF
+  tokens and invitation tokens (only hashes are stored server-side).
 - Future assets: real identities, evidence files, exports, AI context and production audit
   records.
 
@@ -58,8 +60,10 @@ provider; no evidence file or other external integration exists yet.
    `local` or `test`. It is not a production authentication mechanism.
 5. API to OIDC identity provider: discovery, JWKS and token endpoints are operator-configured and
    validated. ID tokens are untrusted input until signature and claim validation succeeds.
-6. Developer workstation to repository: only synthetic local configuration belongs here.
-7. CI to package registries and GitHub Actions: supply-chain trust boundary.
+6. API to SMTP relay: configured SMTP host, optional credentials and TLS. The relay receives the
+   invited email address and the single-use acceptance link. Local Compose uses Mailpit.
+7. Developer workstation to repository: only synthetic local configuration belongs here.
+8. CI to package registries and GitHub Actions: supply-chain trust boundary.
 
 ## 4. Phase 0 threats and controls
 
@@ -89,7 +93,7 @@ provider; no evidence file or other external integration exists yet.
 | Direct object reference to another tenant's ID | Path access returns HTTP 403 without revealing whether the organization exists. Role IDs from another tenant fail validation. | `test_phase1_api.py` |
 | Privilege escalation through role creation, edit or assignment | Callers need `role.manage`. Callers can grant only permissions they possess. Callers cannot modify roles, change memberships or affect current roles that hold permissions they lack. | `test_phase1_api.py` |
 | Privilege escalation through invitations | Creating, resending or revoking invitations needs `user.manage`. Inviting a role requires all permissions of that role. Role IDs outside the tenant are rejected. Duplicate pending invitations and existing members return conflict. | `test_invitations.py` |
-| Invitation token theft, replay or long-lived links | Invitation tokens are 256-bit random values. Only their SHA-256 hash is stored. They are returned once, are single-use, expire after `INVITATION_TOKEN_TTL_SECONDS` (default 7 days), and are rotated on resend or invalidated on revoke. Raw tokens are never in list or audit responses or API logs. The acceptance link puts the token in the URL fragment, which browsers do not send to the web server, and clears the fragment on load. Invitation login accepts the token in a JSON body, not an OIDC URL. Invalid or expired tokens are rejected before the provider redirect. | `test_invitations.py`, `test_oidc_auth.py`, `test_migrations.py`, `AcceptInvitationPage.test.tsx` |
+| Invitation token theft, replay or long-lived links | Invitation tokens are 256-bit random values. Only their SHA-256 hash is stored. Create and resend only enqueue email; the background worker generates the raw token at delivery time and sends it only in the emailed acceptance link. The outbox row stores no raw token. Create, resend, list, revoke and audit API responses never return the raw token, and the administration screen does not receive or display it. Tokens are single-use, expire after `INVITATION_TOKEN_TTL_SECONDS` (default 7 days), and are rotated on resend or invalidated on revoke. The acceptance link puts the token in the URL fragment, which browsers do not send to the web server, and clears the fragment on load. Invitation login accepts the token in a JSON body, not an OIDC URL. Invalid or expired tokens are rejected before the provider redirect. | `test_invitations.py`, `test_email.py`, `test_oidc_auth.py`, `test_migrations.py`, `AcceptInvitationPage.test.tsx` |
 | Invitation acceptance by the wrong account or unverified email | Acceptance requires a pending unexpired invitation and an ID token with `email_verified=true` whose normalized email matches the invitation. The locked lookup rechecks the token hash so a rotated token cannot be replayed. Existing subject/email conflicts fail closed without rolling back login transaction consumption. Unknown users cannot log in without a valid invitation token. | `test_oidc_auth.py`, `test_oidc.py` |
 | Invitation lifecycle not attributable or stale pending rows | Creation, resend, acceptance, revocation and observed expiry record tenant audit events with safe metadata. Observed expiry is attributed to the inviting membership, not the viewer. Pending expiry is enforced at list, resend, revoke and invitation-login start and callback. | `test_invitations.py`, `test_oidc_auth.py` |
 | Suspending self or locking out administration | A user cannot suspend their own membership or change their own role assignments. A user cannot change permissions of a role assigned to their own membership. Membership status changes and role assignments require the caller to possess all current permissions of the target membership. | `test_phase1_api.py` |
@@ -102,26 +106,29 @@ provider; no evidence file or other external integration exists yet.
 | Session theft, token leakage or CSRF | Only a SHA-256 hash of the session token is stored. Cookies are HttpOnly, SameSite=Lax and Secure in staging/production. Browser storage does not get access tokens. Unsafe cookie-authenticated requests require `X-CSRF-Token`. | `test_oidc_auth.py`, `test_config.py` |
 | Stale sessions after timeout, logout or deactivation | Idle and absolute timeouts, logout and user deactivation revoke sessions in PostgreSQL. Revoked, expired or tampered cookies return HTTP 401. | `test_oidc_auth.py` |
 | Authentication audit tampering or data leakage | Authentication events are append-only platform events with `tenant_id=NULL`. RLS restricts app-role platform inserts to `auth.login_succeeded`, `auth.login_failed` and `auth.logout`, and tenant audit reads cannot see them. Metadata stores only method or short reason codes. Invitation acceptance and expiry use tenant audit events bound to valid tenant actor memberships. | `test_oidc_auth.py`, `test_migrations.py` |
-| Email delivery not available yet | Invitation records do not send email. Administrators receive a one-time link to share manually. Email provider integration, bounce handling and delivery audit remain separate follow-up work. | `InvitationsPage.tsx`, `AcceptInvitationPage.tsx` |
+| Invitation email delivery failure or spoofed link | Create and resend enqueue a tenant-scoped outbox row and return without waiting for SMTP. The API background worker claims rows with leases and row locks, builds the link from validated `APP_PUBLIC_URL`, and sends it over the configured SMTP relay to the normalized invited address. Outside local/test, `APP_PUBLIC_URL` must be HTTPS and SMTP must use STARTTLS or SSL. Temporary SMTP failures are retried with exponential backoff up to a configured limit; permanent rejections stop retrying. A revoked, expired or inactive invitation cancels pending delivery. RLS restricts outbox rows to their tenant and the explicit worker setting. The outbox stores no raw token. Create and resend requests are rate limited per normalized recipient address across organizations, with a resend cooldown; blocked requests return HTTP 429 with `Retry-After` without rotating the token or enqueueing email. The limiter stores only a SHA-256 recipient hash. The invitation list shows each email delivery state and a safe next-step hint for failures without exposing SMTP response text or a copyable link. Email send, retry, failure and cancellation events are recorded in the tenant audit log with safe codes and counted in durable aggregate metrics at `/api/v1/health/metrics`. The aggregate table is updated in the same transaction, contains no tenant, recipient or token data, and survives process restarts. Audit events and metrics contain no raw tokens or SMTP response text. Outbound emails carry organization and invitation correlation headers for bounce reporting. | `test_invitations.py`, `test_email.py`, `test_config.py`, `test_migrations.py`, `InvitationsPage.test.tsx` |
+| Forged, duplicated or cross-tenant bounce reports | The bounce webhook is disabled with HTTP 404 unless a bounce secret is configured. It accepts a constant-time `X-Bounce-Secret` check or an HMAC-SHA256 `X-Bounce-Signature` over `"<timestamp>.<raw body>"` with timestamp tolerance and a signing secret of at least 32 characters. The tenant is resolved from the payload organization ID under RLS, and the invitation must exist in that tenant with a matching normalized recipient. Optional `event_id` is unique per tenant; duplicate events return the existing report and conflicting details return HTTP 409. Reason codes are normalized and allowlisted. Hard bounces upsert a suppressed address; soft bounces increment the count and never downgrade a hard bounce. Suppressed addresses block invitation create and resend with HTTP 409 before quota use, token rotation, enqueue or audit, and the worker cancels queued email to a suppressed address before rotating the token or sending. The webhook is exempt from session CSRF but not from authentication. Bounce audit metadata stores no recipient email, token, body or SMTP text, stored bounce reports contain no recipient email or payload, and accepted new reports increment the durable `bounced_total` metric. Automatic DSN ingestion polls a configured IMAP mailbox with read-only PEEK fetches, maps delivery status codes to safe reason codes, correlates organization/invitation headers or recipient, and deduplicates the same way as the webhook; parsed DSN content is not stored. The failed address list requires `user.read` and is tenant-scoped by RLS. Suppression is organization-scoped. Clearing a suppression requires `user.manage`, is tenant-scoped by RLS, keeps the bounce record, stores clear time and clearing member, and writes `invitation.email_suppression_cleared` without the recipient email. | `test_invitations.py`, `test_email_automation.py`, `test_bounce_dsn.py`, `test_oidc_auth.py`, `test_health.py`, `test_config.py`, `test_migrations.py`, `FailedAddressesPage.test.tsx` |
 | Unsafe demo seeding in deployed environments | Seeding refuses to run outside `local` and `test`. Role bootstrap is a local setup tool, not a deployed convenience. | `test_seed_cli.py`, `seed.py` |
-| Upload of active or hostile files | Not applicable yet. No upload endpoint exists. Controls are mandatory in Phase 4. | Deferred to Phase 4 |
+| Email flood, stale expiry links and unbounded email data | Recipient rate limits and resend cooldown limit volume. The worker sends at most one reminder per pending unsent invitation that expires inside the reminder lead window, rotating the token hash without extending expiry. Retention cleanup removes old unsuppressed failed addresses, bounce reports, rate-limit rows and terminal reminders while keeping active suppressions and aggregate metrics. Metrics expose alerts for high bounce rate and repeated failures, and the worker logs stuck jobs. | `test_email_reminder.py`, `test_email_automation.py`, `test_health.py` |
+| Upload of active or hostile files | Evidence uploads are permission-gated and tenant-scoped by RLS. Content types are allowlisted; size is limited; PDF/PNG/JPEG signatures, UTF-8 text and JSON syntax are validated. Filenames are metadata only and storage keys are server-generated under a contained root with atomic writes and restrictive permissions. Downloads require `evidence.read`, are audited, and use attachment disposition with `no-store` and `nosniff`. Existing versions are immutable; uploads create a new version and clear prior review. Audit metadata excludes file bytes, names and storage keys. Malware scanning remains deferred. | `test_evidence.py`, `EvidencePage.test.tsx` |
 
 ## 6. Deferred threats
 
 The following threats are not controlled yet. Their required controls are defined in the Security
 Model and must be verified in their phases:
 
-- Invitation email delivery, rate limiting and complete frontend account lifecycle, such as
-  profile management and identity-provider account takeover recovery.
-- Invitation link exposure through administrator clipboard, browser history or email forwarding;
-  short expiry, single use and revocation limit but do not remove this risk.
+- Complete frontend account lifecycle, such as profile management and identity-provider account
+  takeover recovery.
+- Invitation link exposure through email forwarding, mailbox compromise or browser history; short
+  expiry, single use and revocation limit but do not remove this risk.
 - Authentication rate limiting and credential-stuffing monitoring in deployed environments.
 - Browser XSS in future UI that could act through a valid session cookie; the API cookie and CSRF
   controls reduce impact but do not replace frontend output encoding and CSP.
 - Production hardening and usability review of the minimal tenant administration screens;
   the screens rely on API-side permission checks, React output encoding and the frontend CSP.
 - Risk acceptance, control approval and audit closure without permission.
-- Malicious uploads, public object URLs and unsafe content handling.
+- Malware scanning and quarantine for uploaded evidence, S3/MinIO object storage, public object
+  URLs and unsafe content handling beyond the current local adapter controls.
 - Audit-log tampering through owner/admin or database administrator access; production separation
   of duties and external log integrity are not yet designed.
 - Export bypass and background job tenant mix-ups.

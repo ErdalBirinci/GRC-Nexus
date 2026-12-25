@@ -5,6 +5,7 @@ export interface ResponseParser {
   record(value: unknown): Record<string, unknown>;
   string(record: Record<string, unknown>, key: string): string;
   nullableString(record: Record<string, unknown>, key: string): string | null;
+  number(record: Record<string, unknown>, key: string): number;
   stringArray(value: unknown): string[];
   items(raw: unknown): unknown[];
 }
@@ -43,6 +44,14 @@ export function createResponseParser(message: string): ResponseParser {
     return value;
   };
 
+  const number = (target: Record<string, unknown>, key: string): number => {
+    const value = target[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw fail();
+    }
+    return value;
+  };
+
   const stringArray = (value: unknown): string[] => {
     if (!Array.isArray(value) || !value.every((item): item is string => typeof item === "string")) {
       throw fail();
@@ -58,5 +67,5 @@ export function createResponseParser(message: string): ResponseParser {
     return target.items;
   };
 
-  return { fail, record, string, nullableString, stringArray, items };
+  return { fail, record, string, nullableString, number, stringArray, items };
 }

@@ -4,10 +4,12 @@
 **Base path:** `/api/v1`  
 **OpenAPI:** generated at runtime by FastAPI
 
-This document describes the Phase 0 foundation API, the Phase 1 tenant endpoints and the Phase 2
+This document describes the Phase 0 foundation API, the Phase 1 tenant endpoints, the Phase 2
 ISMS endpoints for frameworks, requirements, controls, mappings, assessments and the Statement of
-Applicability. The generated OpenAPI document is the source of truth for request and response
-schemas. Business modules for risks, evidence and other records arrive in later phases.
+Applicability, and the Phase 3 risk management endpoints for risk categories, the risk register,
+risk-control links, deterministic scoring and treatment plans. The generated OpenAPI document is
+the source of truth for request and response schemas. Business modules for assets, evidence,
+audits and other records arrive in later phases.
 
 ## 1. Documentation endpoints
 
@@ -71,6 +73,38 @@ Example:
 curl -i http://127.0.0.1:8000/api/v1/health/ready
 ```
 
+### `GET /api/v1/health/metrics`
+
+Returns invitation email counters stored in PostgreSQL and shared by all API processes. Counters
+survive process restarts and have no tenant, recipient or token labels. Each counter changes in
+the same database transaction as the related invitation or delivery work, so failed requests and
+rolled-back transactions do not change the totals.
+
+Response, HTTP 200:
+
+```json
+{
+  "invitation_email": {
+    "send_total": 2,
+    "sent_total": 2,
+    "resend_total": 1,
+    "cancelled_total": 1,
+    "failed_total": 0,
+    "retry_total": 1,
+    "bounced_total": 1
+  },
+  "alerts": []
+}
+```
+
+`send_total` counts queued initial invitation emails, `sent_total` counts successful SMTP
+acceptances (final mailbox delivery is not confirmed), `resend_total` counts queued resend
+requests, `cancelled_total` counts cancelled email jobs, `failed_total` counts terminal delivery
+failures, `retry_total` counts temporary failures scheduled for retry and `bounced_total` counts
+accepted bounce reports. `alerts` lists operational warnings derived from thresholds and current
+counters: `high_bounce_rate` and `repeated_delivery_failures`. The worker also logs
+`stuck_email_jobs` when queued work is older than the lease-aware threshold.
+
 ## 3. Authentication and tenant context
 
 - `AUTH_MODE=disabled` rejects all protected requests with HTTP 401. OIDC login and callback
@@ -124,7 +158,8 @@ account deactivation revoke sessions. A disabled user loses all active sessions.
 When cookie authentication is active, unsafe requests (`POST`, `PUT`, `PATCH`, `DELETE`) must
 include the `X-CSRF-Token` header value returned by `GET /api/v1/auth/session`. Missing or invalid
 tokens return HTTP 403 with code `csrf_failed`. These CSRF checks do not apply to the disabled
-and dev modes.
+and dev modes, or to the bounce webhook route, which uses `X-Bounce-Secret` or HMAC signature
+authentication instead of a session.
 
 Authentication audit events are recorded with `auth.login_succeeded`, `auth.login_failed` and
 `auth.logout`. They have `tenant_id=NULL` and `actor_membership_id=NULL`; `actor_user_id` is set
@@ -177,10 +212,12 @@ echoing input values.
 
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/organizations/{organization_id}/invitations` | `user.read` | List invitations with invited email, role, status, expiry and timestamps. Pending invitations past expiry are marked expired and audited. |
-| `POST /api/v1/organizations/{organization_id}/invitations` | `user.manage` | Create a pending invitation for `{ "email", "role_id" }`. Returns HTTP 201 with the invitation and a one-time raw `token`. Records `invitation.created`. |
-| `POST /api/v1/organizations/{organization_id}/invitations/{invitation_id}/resend` | `user.manage` | Rotate the token and expiry for a pending or expired invitation. Returns the invitation with a new one-time raw `token`. Records `invitation.resent`. |
+| `GET /api/v1/organizations/{organization_id}/invitations` | `user.read` | List invitations with invited email, role, status, email delivery status, expiry and timestamps. Pending invitations past expiry are marked expired and audited. |
+| `POST /api/v1/organizations/{organization_id}/invitations` | `user.manage` | Create a pending invitation for `{ "email", "role_id" }`, enqueue its acceptance email and return HTTP 201 with the invitation without waiting for SMTP. The raw token is sent only by email. Records `invitation.created`. |
+| `POST /api/v1/organizations/{organization_id}/invitations/{invitation_id}/resend` | `user.manage` | Rotate the token hash and expiry for a pending or expired invitation, enqueue a new acceptance email and return the invitation without waiting for SMTP. The raw token is sent only by email. Records `invitation.resent`. |
 | `POST /api/v1/organizations/{organization_id}/invitations/{invitation_id}/revoke` | `user.manage` | Revoke a pending invitation. Records `invitation.revoked`. |
+| `GET /api/v1/organizations/{organization_id}/failed-email-addresses` | `user.read` | List the tenant's failed invitation email addresses, newest bounce first. |
+| `POST /api/v1/organizations/{organization_id}/failed-email-addresses/{failed_address_id}/clear-suppression` | `user.manage` | Clear the hard bounce suppression while keeping the bounce record; records `invitation.email_suppression_cleared`. |
 
 Invitation emails are normalized to lowercase. A caller cannot invite a role carrying permissions
 the caller lacks, and role IDs outside the organization return HTTP 422 without echoing input.
@@ -188,14 +225,122 @@ A duplicate pending invitation for the same email, an existing organization memb
 conflict returns HTTP 409. Only pending or expired invitations can be resent; accepted and revoked
 invitations are final. Only pending unexpired invitations can be revoked.
 
-Only a SHA-256 hash of the invitation token is stored in PostgreSQL. The raw token is returned
-only in the create and resend responses, is never present in list, revoke or audit responses, and
-is not stored in browser storage. Tokens are single-use and expire after
-`INVITATION_TOKEN_TTL_SECONDS` (default 604800 seconds). Email delivery is a separate integration
-and is not implemented; the administration screen shows the one-time link for an administrator
-to share. The acceptance page is `/invitations/accept#token=…`; the token is in the URL fragment,
-so the browser does not send it to the web server. The page clears the fragment on load and submits
-the token to `POST /api/v1/auth/invitation-login` in a JSON body, not an OIDC authorization URL.
+Only a SHA-256 hash of the invitation token is stored in PostgreSQL. The acceptance link is
+`{APP_PUBLIC_URL}/invitations/accept#token=…`; the token is in the URL fragment, so the browser
+does not send it to the web server. The page clears the fragment on load and submits the token to
+`POST /api/v1/auth/invitation-login` in a JSON body, not an OIDC authorization URL. The raw token
+is sent only in the invitation email; it is never returned by the create, resend, list, revoke or
+audit API responses, is not logged and is not stored in browser storage or the email outbox. The
+administration screen queues the invitation automatically and does not receive or display the
+link. Tokens are single-use and expire after `INVITATION_TOKEN_TTL_SECONDS` (default 604800
+seconds).
+
+Create and resend only enqueue email; they do not wait for SMTP. A database-backed outbox is
+processed by the API's background email worker. The worker generates the raw invitation token at
+delivery time and stores only its hash. Temporary SMTP failures are retried with exponential
+backoff up to `EMAIL_WORKER_MAX_ATTEMPTS`; permanent SMTP rejections stop retrying. The outbox
+row stores only the invitation reference and delivery state. If delivery cannot complete, the
+invitation stays pending and can be retried with
+`POST /api/v1/organizations/{organization_id}/invitations/{invitation_id}/resend`, which rotates
+the token and queues a new link. Local Compose uses Mailpit to capture messages at
+<http://127.0.0.1:8025>; production requires an operator-configured SMTP relay with TLS and
+credentials.
+
+Invitation email requests are rate limited per normalized recipient address across all
+organizations. Create and resend share one fixed window: by default at most
+`INVITATION_EMAIL_RATE_LIMIT_MAX_SENDS` (5) emails per
+`INVITATION_EMAIL_RATE_LIMIT_WINDOW_SECONDS` (3600 seconds). Resend also has a per-invitation
+cooldown of `INVITATION_RESEND_COOLDOWN_SECONDS` (60 seconds) from the last queued email. If a
+limit blocks the request, the API returns HTTP 429 with a `Retry-After` header and error code
+`invitation_rate_limited` or `invitation_resend_cooldown`. A blocked request does not rotate the
+token, enqueue a job or record an audit event. The limiter stores only a SHA-256 hash of the
+recipient address, not the address itself.
+
+Outbound invitation emails include the correlation headers `X-GRC-Organization-ID` and
+`X-GRC-Invitation-ID`, so a relay or operator can report a bounce without exposing the recipient
+in the webhook URL. The relay reports a bounce to `POST /api/v1/email/bounces` with the shared
+secret in the `X-Bounce-Secret` header and this JSON body:
+
+```json
+{
+  "organization_id": "…",
+  "invitation_id": "…",
+  "recipient": "bounce@example.test",
+  "bounce_type": "hard",
+  "reason_code": "mailbox_unavailable",
+  "event_id": "provider-event-123"
+}
+```
+
+The webhook also supports HMAC-SHA256 authentication when
+`BOUNCE_WEBHOOK_SIGNING_SECRET` is configured: send `X-Bounce-Timestamp` (Unix seconds) and
+`X-Bounce-Signature: sha256=<hex>` where the signed content is `"<timestamp>.<raw body>"`.
+Timestamps outside `BOUNCE_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS` (default 300) are rejected with
+HTTP 401. Legacy `X-Bounce-Secret` remains supported. The endpoint returns HTTP 404 when neither
+secret is configured.
+
+`recipient` is normalized and must match the invitation email. `bounce_type` is `hard` or `soft`.
+The optional `reason_code` is normalized to lowercase and must match
+`[a-z0-9][a-z0-9_.-]{0,63}`. The optional `event_id` makes reports idempotent per organization;
+a duplicate event returns the existing record, and the same event with a different invitation or
+bounce type returns HTTP 409. The endpoint returns the failed address record with `email`,
+`bounce_type`, `suppressed`, `reason_code`, `bounce_count`, `first_bounced_at`,
+`last_bounced_at`, plus suppression clear history (`suppression_cleared_at`,
+`suppression_cleared_by_display_name`). A tenant or invitation mismatch returns HTTP 404, and a
+recipient mismatch returns HTTP 422. A successful report records `invitation.email_bounced` with
+the inviter as actor, the webhook request ID, and metadata limited to `role_id`, `bounce_type`,
+`reason_code`, `bounce_count` and `suppressed`. The audit event never contains the recipient email
+address or a raw token; the webhook response returns the failed address record but never a raw
+token. The bounce report row also stores no recipient email or provider payload.
+
+Hard bounces mark the address `suppressed=true`, block new invitations and resends to that
+address with HTTP 409 code `email_address_suppressed` before quota use, token rotation, outbox
+enqueue or audit, and keep the invitation and email job unchanged. The worker also cancels any
+queued email to a suppressed address with code `email_address_suppressed` before rotating the
+token or sending. Soft bounces increment
+`bounce_count` and update the reason without suppressing the address; they never downgrade an
+existing hard bounce. Each accepted report increments the durable `bounced_total` metric. Failed
+address rows are tenant-scoped by RLS; listing returns the newest `last_bounced_at` first and
+stores no raw token.
+
+A user with `user.manage` can clear the suppression on a failed address with
+`POST /api/v1/organizations/{organization_id}/failed-email-addresses/{failed_address_id}/clear-suppression`.
+Clearing keeps the bounce type, reason and count, sets `suppressed=false`, stores
+`suppression_cleared_at` and the clearing membership, allows create and resend again and returns
+the updated record with the clearing member's display name. Suppression is organization-scoped:
+the block applies only to the organization that recorded it. A later hard bounce sets
+`suppressed=true` again and clears the previous clear history. Clearing an address that is not
+suppressed returns HTTP 409 code `conflict`; a missing or cross-tenant address returns HTTP 404.
+The change records `invitation.email_suppression_cleared` with the signed-in user as actor, the
+request ID, entity type `failed_email_address` and metadata limited to `bounce_type`,
+`reason_code` and `bounce_count`; it never stores the recipient email.
+
+Every invitation response includes `email_delivery` with `status`, `attempts`,
+`last_error_code`, `next_attempt_at` and `sent_at`. Delivery status values are `queued`,
+`sending`, `retrying`, `delivered`, `failed`, `cancelled` and `not_queued`. `delivered` means the
+SMTP relay accepted the message; final mailbox delivery is not confirmed. The administration
+screen labels this state "SMTP accepted". The API returns safe failure codes only; it never
+returns SMTP response text or a raw token. A failed delivery leaves the invitation pending and
+can be retried with resend. The administration screen shows the delivery status and a next-step
+hint for failed, retrying or cancelled delivery. The worker sends one reminder for a pending
+invitation that is still unsent and expires within `INVITATION_REMINDER_LEAD_SECONDS` (default
+86400); the reminder rotates the token hash without extending `expires_at` and records
+`invitation.email_reminder_sent`. `EMAIL_DATA_RETENTION_DAYS` (default 90) controls cleanup of old
+failed address rows without active suppression, bounce reports, rate-limit rows and terminal
+reminders; active suppressions and aggregate metrics are kept.
+
+Invitation audit actions are `invitation.created`, `invitation.resent`, `invitation.revoked`,
+`invitation.expired`, `invitation.accepted`, `invitation.email_sent`,
+`invitation.email_retry_scheduled`, `invitation.email_failed`,
+`invitation.email_cancelled`, `invitation.email_bounced`,
+`invitation.email_reminder_sent` and `invitation.email_suppression_cleared`. Worker email delivery audit events use the inviter as
+actor, have no request ID, and store only the role reference, generation, attempt count and safe
+codes or reasons. `invitation.email_bounced` also uses the inviter as actor, keeps the webhook
+request ID, and stores only the role reference, bounce type, reason code, bounce count and
+suppression state. `invitation.email_suppression_cleared` uses the signed-in user as actor and
+request ID, entity type `failed_email_address`, and metadata limited to bounce type, reason code
+and bounce count. Email delivery and bounce audit events never store a recipient email address,
+raw token, email body or SMTP response text.
 
 ### Memberships
 
@@ -218,6 +363,7 @@ with permissions the caller does not possess.
 | `POST /api/v1/organizations/{organization_id}/roles` | `role.manage` | Create a role; records `role.created` |
 | `PATCH /api/v1/organizations/{organization_id}/roles/{role_id}` | `role.manage` | Update name, description or permissions; records `role.updated` |
 | `GET /api/v1/organizations/{organization_id}/permissions` | `role.read` | List the platform permission catalog |
+| `GET /api/v1/organizations/{organization_id}/permissions/me` | Active membership | Return the caller's sorted permission codes in this organization |
 
 Permission catalog:
 
@@ -226,17 +372,24 @@ Permission catalog:
 - `role.read`, `role.manage`
 - `audit.read`
 - `framework.read`, `control.read`, `control.manage`, `assessment.manage`, `soa.export`
+- `risk.read`, `risk.manage`
+- `evidence.read`, `evidence.manage`, `evidence.review`
 
-Default seeded roles after Phase 2:
+Default seeded roles after Phase 4:
 
-- `Organization Administrator`: all twelve permissions.
+- `Organization Administrator`: all seventeen permissions.
 - `Auditor`: `organization.read`, `user.read`, `role.read`, `audit.read`, `framework.read`,
-  `control.read`, `soa.export`.
-- `Member`: `organization.read`, `user.read`, `role.read`, `framework.read`, `control.read`.
+  `control.read`, `soa.export`, `risk.read`, `evidence.read`, `evidence.review`.
+- `Member`: `organization.read`, `user.read`, `role.read`, `framework.read`, `control.read`,
+  `risk.read`.
 
 The Phase 1 seed manifest records the original seven-permission role definitions. Migration
-`0006` and the Phase 2 seed manifest add the Phase 2 permission grants to existing and fresh
-default roles.
+`0006` and the Phase 2 seed manifest add the Phase 2 permission grants. Migration `0007` and the
+Phase 3 seed manifest add the Phase 3 risk permission grants. Migration `0014` and the Phase 4
+seed manifest (`phase4-evidence-access`, version `phase4.1`) add the evidence grants to existing
+and fresh default roles. `GET /api/v1/organizations/{organization_id}/permissions/me` returns the
+caller's sorted permission codes for UI action visibility; API authorization still applies on
+every request.
 
 Role names are unique within an organization. Duplicate names return HTTP 409. A caller cannot
 grant permissions or assign roles carrying permissions the caller lacks. A caller cannot modify a
@@ -252,16 +405,26 @@ authenticated tenant member; catalog tables are read-only for the application ro
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
 | `GET /api/v1/organizations/{organization_id}/frameworks` | `framework.read` | List available framework metadata with requirement counts |
-| `GET /api/v1/organizations/{organization_id}/requirements` | `framework.read` | List available requirements; optional `framework_id` query filter |
-| `GET /api/v1/organizations/{organization_id}/controls` | `control.read` | List controls with owner, status, review date and mapping count |
+| `GET /api/v1/organizations/{organization_id}/requirements` | `framework.read` | List available requirements; supports `q`, `framework_id`, `page` and `page_size` |
+| `GET /api/v1/organizations/{organization_id}/controls` | `control.read` | List controls with owner, status, review date and mapping count; supports `q`, `implementation_status`, `owner_membership_id`, `page` and `page_size` |
 | `POST /api/v1/organizations/{organization_id}/controls` | `control.manage` | Create a control; codes are normalized to upper case and unique per organization. Records `control.created` and initial status history. |
 | `GET /api/v1/organizations/{organization_id}/controls/{control_id}` | `control.read` | Read control detail with mappings, assessments and status history |
 | `PATCH /api/v1/organizations/{organization_id}/controls/{control_id}` | `control.manage` | Update control fields, owner, status or review date; status changes append history and record `control.updated`. `status_note` requires a status change. |
 | `PUT /api/v1/organizations/{organization_id}/controls/{control_id}/requirements/{requirement_id}` | `control.manage` | Create or update a requirement mapping with rationale, confidence and review status; records `control.mapping_updated` |
 | `POST /api/v1/organizations/{organization_id}/controls/{control_id}/assessments` | `assessment.manage` | Record an assessment, update the control status and append status history; records `control.assessment_recorded` |
-| `GET /api/v1/organizations/{organization_id}/soa` | `control.read` | List SoA items for every visible requirement with applicability, rationale, approval and mapped controls |
+| `GET /api/v1/organizations/{organization_id}/soa` | `control.read` | List SoA items for every visible requirement with applicability, rationale, approval and mapped controls; supports `q`, `framework_id`, `applicability`, `approval_status`, `page` and `page_size` |
 | `PUT /api/v1/organizations/{organization_id}/soa/{requirement_id}` | `control.manage` | Create or update an SoA entry; approved entries require a rationale. Records `soa.updated`. |
 | `GET /api/v1/organizations/{organization_id}/soa/export` | `soa.export` | Download the Statement of Applicability as `text/csv`; records `soa.exported` |
+
+List endpoints for requirements, controls and the SoA return paginated responses with `items`,
+`total`, `page` and `page_size`. `page` starts at 1 and `page_size` defaults to 25 with a maximum
+of 100. `q` trims surrounding whitespace and runs a case-insensitive search over the main text
+fields: requirement code, title, summary and source reference for requirements and SoA items;
+control code, title, description, domain and type for controls. SQL wildcard characters in `q`
+are treated as literal characters. Invalid `page`, `page_size`, enum filters or UUID filters
+return HTTP 422. The SoA list supports `applicability` and `approval_status` filters; a
+requirement without a stored SoA entry matches `not_assessed` and `draft`. Results are sorted by
+control code for controls and by framework code and requirement code for catalog and SoA items.
 
 Control owners are referenced by membership ID and must be active memberships in the same
 organization. Requirement mappings and SoA updates reject requirement IDs from another tenant with
@@ -270,6 +433,76 @@ Assessments and manual status changes append `control_status_history` entries an
 control's current `implementation_status`. The mapping and SoA endpoints use PUT upsert semantics
 for one requirement per control or organization. The SoA CSV export includes requirement, control
 or organization context, applicability, rationale, approval status, approver and mapped controls.
+
+### Risk management
+
+All risk routes require an active organization membership, tenant context and a permission from
+the `risk.*` pair. Risk categories are seeded synthetic reference data read-only for the
+application role. Risk records, risk-control links, treatment plans and status history are
+tenant-scoped with PostgreSQL RLS and composite tenant foreign keys.
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/risk-categories` | `risk.read` | List risk categories available to the organization |
+| `GET /api/v1/organizations/{organization_id}/risks` | `risk.read` | List risks with category, owner, status, computed scores, scoring model version and link counts |
+| `POST /api/v1/organizations/{organization_id}/risks` | `risk.manage` | Create a risk; codes are normalized to upper case and unique per organization. Records `risk.created` and the initial status history entry. |
+| `GET /api/v1/organizations/{organization_id}/risks/{risk_id}` | `risk.read` | Read risk detail with linked controls, treatment plans and status history |
+| `PATCH /api/v1/organizations/{organization_id}/risks/{risk_id}` | `risk.manage` | Update risk fields, category, owner, treatment option, status, review date or scores; records `risk.updated`. `status_note` requires a status change. |
+| `PUT /api/v1/organizations/{organization_id}/risks/{risk_id}/controls/{control_id}` | `risk.manage` | Create or update a risk-control link with relationship type `mitigating`, `detective` or `supporting`; records `risk.control_link_updated` |
+| `DELETE /api/v1/organizations/{organization_id}/risks/{risk_id}/controls/{control_id}` | `risk.manage` | Remove a risk-control link and return HTTP 204; records `risk.control_unlinked` |
+| `POST /api/v1/organizations/{organization_id}/risks/{risk_id}/treatments` | `risk.manage` | Create a treatment plan; records `risk.treatment_created` |
+| `PATCH /api/v1/organizations/{organization_id}/risks/{risk_id}/treatments/{treatment_id}` | `risk.manage` | Update a treatment plan or its status; records `risk.treatment_updated` |
+
+Scoring is deterministic and always calculated by the server with model version
+`likelihood-impact-v1`: score = likelihood × impact, where each value is an integer from 1 to 5.
+Inherent likelihood and impact are required; residual likelihood and impact are optional but must
+be supplied together or cleared together. Clients cannot submit score fields directly. Risk
+codes are unique within the organization; duplicates return HTTP 409.
+
+Risk statuses are `identified`, `assessing`, `treatment_planned`, `in_treatment`, `accepted` and
+`closed`. Treatment options are `avoid`, `mitigate`, `transfer` and `accept`; the field is
+nullable. Risk owners and treatment owners are active memberships in the same organization.
+Categories must belong to the same organization. Cross-tenant categories, owners and controls are
+rejected with HTTP 422. Status changes append a `risk_status_history` entry with source `manual`;
+`safe_metadata` on audit events stores allowlisted values only.
+
+Treatment statuses are `planned`, `in_progress`, `completed` and `cancelled`. Allowed transitions
+are `planned` to `in_progress`, `completed` or `cancelled`, and `in_progress` to `completed` or
+`cancelled`. `completed` and `cancelled` are final. Invalid transitions return HTTP 409. Control
+links use PUT upsert semantics for one control per risk; deleting a missing link returns HTTP 404.
+The Phase 3 vertical slice covers categories, the risk register and detail, scoring, control links
+and treatment plans. Asset links, risk acceptance approval workflow and dashboard widgets remain
+later Phase 3 slices.
+
+### Evidence
+
+All evidence routes require an active organization membership, tenant context and a permission
+from `evidence.*`. File versions are stored through a private storage adapter. This build uses
+the local filesystem adapter; S3/MinIO object storage and malware scanning are not yet included.
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/evidence` | `evidence.read` | List evidence with owner, control/requirement references, review fields and versions |
+| `POST /api/v1/organizations/{organization_id}/evidence` | `evidence.manage` | Register evidence metadata in `draft` status; records `evidence.created` |
+| `GET /api/v1/organizations/{organization_id}/evidence/{evidence_id}` | `evidence.read` | Read evidence metadata, versions and review decision |
+| `POST /api/v1/organizations/{organization_id}/evidence/{evidence_id}/versions` | `evidence.manage` | Upload a new private file version as JSON `{ "filename", "content_type", "content_base64" }`; records `evidence.version_uploaded` |
+| `GET /api/v1/organizations/{organization_id}/evidence/{evidence_id}/versions/{version_id}/download` | `evidence.read` | Download a version with `attachment`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; records `evidence.downloaded` |
+| `POST /api/v1/organizations/{organization_id}/evidence/{evidence_id}/review` | `evidence.review` | Set decision `reviewed` or `rejected` with optional note; records `evidence.reviewed` |
+
+Evidence statuses are `draft`, `submitted`, `reviewed`, `rejected`, `expired` and `archived`.
+Registering evidence starts in `draft`. Uploading a version sets `submitted` and clears prior
+review fields; version numbers increase by one and never replace an existing version. Only
+`submitted` evidence can be reviewed, and archived evidence rejects new versions with HTTP 409.
+
+Uploads are limited to `EVIDENCE_MAX_UPLOAD_BYTES` (default 5 MiB) and allow `application/pdf`,
+`image/png`, `image/jpeg`, `text/plain`, `text/csv` and `application/json`. PDF, PNG and JPEG must
+match their file signatures; text types must be valid UTF-8, contain no NUL bytes and JSON must
+parse. Filenames must be single safe names. The server generates random storage keys and never
+uses the filename as a path; responses never return storage keys or file contents except the
+download route. Each version stores SHA-256, size, type and uploader. Evidence responses include
+owner, reviewer, control and requirement references only for same-tenant records or global
+requirements. Cross-tenant IDs return HTTP 404. Audit metadata excludes file contents,
+filenames, storage keys and base64 data.
 
 ### Audit events
 
@@ -302,10 +535,13 @@ Example response:
 Audit events are append-only for the application database role. The database checks that the
 actor user belongs to the actor membership and the active tenant. Metadata uses allowlisted keys
 and simple values; it does not store request bodies or secrets. Tenant audit actions include
-organization updates, membership changes, role changes, invitation lifecycle actions and Phase 2
-ISMS actions `control.created`, `control.updated`, `control.mapping_updated`,
-`control.assessment_recorded`, `soa.updated` and `soa.exported`. The list endpoint does not expose
-another tenant's events.
+organization updates, membership changes, role changes, invitation lifecycle actions, Phase 2 ISMS
+actions `control.created`, `control.updated`, `control.mapping_updated`,
+`control.assessment_recorded`, `soa.updated` and `soa.exported`, and Phase 3 actions
+`risk.created`, `risk.updated`, `risk.control_link_updated`, `risk.control_unlinked`,
+`risk.treatment_created` and `risk.treatment_updated`, and Phase 4 actions `evidence.created`,
+`evidence.version_uploaded`, `evidence.downloaded` and `evidence.reviewed`. The list endpoint
+does not expose another tenant's events.
 
 ## 5. Request IDs
 
@@ -386,7 +622,8 @@ All browser calls go through `apps/web/src/api/client.ts`.
   request ID.
 - Callers can declare accepted error statuses when the body is a valid response, as readiness does
   for HTTP 503.
-- Unreadable or malformed successful responses are errors, not silent empty data.
+- Unreadable or malformed successful responses are errors, not silent empty data. HTTP 204
+  responses have no body and resolve without JSON parsing.
 - Authentication tokens must not be stored in local storage. Session state is carried in the
   HttpOnly session cookie. The administration screens read `GET /api/v1/auth/session` and send
   its `csrf_token` in `X-CSRF-Token` for unsafe requests.
@@ -394,14 +631,24 @@ All browser calls go through `apps/web/src/api/client.ts`.
   `GET /api/v1/auth/login`. Signed-in users can sign out from the top bar or the login page with
   `POST /api/v1/auth/logout` and the session CSRF token. The page follows the server-provided
   relative redirect path after logout.
-- In local `AUTH_MODE=dev`, the administration layout and the ISMS workspace have an explicit
-  Development identity selector. It stores only a seeded synthetic subject in `sessionStorage`
-  and sends it as `X-Dev-User`. It is ignored in OIDC mode and is not an authentication
-  credential. Invitation management at `/administration/invitations` and the ISMS workspace at
-  `/controls` use the same API client, CSRF token and design system. The one-time invitation link
-  shown after create or resend is not kept after the page is left. The ISMS workspace sends
-  `X-CSRF-Token` for control, mapping, assessment and SoA updates, and downloads the SoA CSV via
-  `GET /api/v1/organizations/{organization_id}/soa/export`.
+- In local `AUTH_MODE=dev`, the administration layout, the ISMS workspace and the risk register
+  have an explicit Development identity selector. It stores only a seeded synthetic subject in
+  `sessionStorage` and sends it as `X-Dev-User`. It is ignored in OIDC mode and is not an
+  authentication credential. Invitation management at `/administration/invitations`, the ISMS
+  workspace at `/controls`, the risk register at `/risks` and the evidence register at `/evidence` use the same API client, CSRF token
+  and design system. The invitations screen queues the acceptance email and shows a queued
+  confirmation; it never receives or displays the raw token. The ISMS workspace loads controls, catalog
+  requirements and SoA entries with
+  independent server-side paginated queries per tab and does not fetch all rows up front. Its
+  filter forms send `q`, status/owner, framework, applicability and approval filters to the API,
+  and the table controls request the selected `page` and `page_size`. The ISMS workspace sends
+  `X-CSRF-Token` for control, mapping, assessment and
+  SoA updates, and downloads the SoA CSV via
+  `GET /api/v1/organizations/{organization_id}/soa/export`. The risk register sends
+  `X-CSRF-Token` for risk create/update, control link upsert/removal and treatment plan
+  create/update requests. The evidence register hides create, upload and review controls unless
+  `GET /permissions/me` includes the matching permission, and downloads versions through the
+  authenticated download route.
 - The invitation acceptance page at `/invitations/accept` reads the token from its link, calls
   `POST /api/v1/auth/invitation-login` on user action, validates that the returned authorization
   URL uses `http` or `https`, and navigates the browser to it. The token is read from the URL

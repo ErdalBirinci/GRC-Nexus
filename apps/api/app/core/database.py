@@ -86,7 +86,20 @@ async def verify_runtime_database_role(engine: AsyncEngine) -> None:
                           'control_requirement_mappings',
                           'control_assessments',
                           'control_status_history',
-                          'soa_entries'
+                          'soa_entries',
+                          'invitation_email_outbox',
+                          'invitation_email_rate_limits',
+                          'failed_email_addresses',
+                          'email_bounce_reports',
+                          'invitation_email_reminders',
+                          'application_metrics',
+                          'risk_categories',
+                          'risks',
+                          'risk_controls',
+                          'risk_treatments',
+                          'risk_status_history',
+                          'evidence_items',
+                          'evidence_versions'
                       )
                 )
                 """

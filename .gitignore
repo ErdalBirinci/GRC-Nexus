@@ -25,6 +25,9 @@ coverage/
 *.log
 backups/
 
+# Private local development data
+.data/
+
 # Local tooling and OS files
 .DS_Store
 Thumbs.db

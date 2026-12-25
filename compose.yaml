@@ -32,6 +32,14 @@ services:
       db:
         condition: service_healthy
 
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    environment:
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+
   api:
     build:
       context: ./apps/api
@@ -40,8 +48,18 @@ services:
       AUTH_MODE: dev
       DATABASE_URL: ${COMPOSE_APP_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_APP_USER:-grc_nexus_app}:${POSTGRES_APP_PASSWORD:-local_demo_app_only_change_me}@db:5432/${POSTGRES_DB:-grc_nexus}}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://127.0.0.1:8080}
+      EMAIL_FROM: "${EMAIL_FROM:-GRC Nexus <no-reply@grc-nexus.test>}"
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURITY: none
+      SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-10}
+      BOUNCE_WEBHOOK_SECRET: ${BOUNCE_WEBHOOK_SECRET:-}
+      EVIDENCE_STORAGE_PATH: /app/.data/evidence
       API_DOCS_ENABLED: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - evidence_data:/app/.data/evidence
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -49,6 +67,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
     healthcheck:
       test:
         [
@@ -82,3 +102,4 @@ services:
 
 volumes:
   postgres_data:
+  evidence_data:

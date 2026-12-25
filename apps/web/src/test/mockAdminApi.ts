@@ -2,8 +2,8 @@ import { vi } from "vitest";
 
 import type {
   AuditEventItem,
+  FailedEmailAddress,
   Invitation,
-  IssuedInvitation,
   Membership,
   Permission,
   Role,
@@ -72,6 +72,13 @@ const defaultInvitations: Invitation[] = [
     email: "new.hire@synthetic-acme.test",
     role: { id: testRoleIds.auditor, name: "Auditor" },
     status: "pending",
+    email_delivery: {
+      status: "delivered",
+      attempts: 1,
+      last_error_code: null,
+      next_attempt_at: null,
+      sent_at: "2026-01-04T09:01:00Z",
+    },
     invited_by_membership_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
     expires_at: "2026-01-11T09:00:00Z",
     accepted_at: null,
@@ -84,6 +91,13 @@ const defaultInvitations: Invitation[] = [
     email: "expired.invite@synthetic-acme.test",
     role: { id: testRoleIds.member, name: "Member" },
     status: "expired",
+    email_delivery: {
+      status: "failed",
+      attempts: 1,
+      last_error_code: "permanent_delivery_failed",
+      next_attempt_at: null,
+      sent_at: null,
+    },
     invited_by_membership_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
     expires_at: "2026-01-03T09:00:00Z",
     accepted_at: null,
@@ -96,12 +110,46 @@ const defaultInvitations: Invitation[] = [
     email: "joined.person@synthetic-acme.test",
     role: { id: testRoleIds.member, name: "Member" },
     status: "accepted",
+    email_delivery: {
+      status: "delivered",
+      attempts: 1,
+      last_error_code: null,
+      next_attempt_at: null,
+      sent_at: "2025-12-29T09:01:00Z",
+    },
     invited_by_membership_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
     expires_at: "2026-01-05T09:00:00Z",
     accepted_at: "2026-01-02T11:00:00Z",
     revoked_at: null,
     created_at: "2025-12-29T09:00:00Z",
     updated_at: "2026-01-02T11:00:00Z",
+  },
+];
+
+const defaultFailedEmailAddresses: FailedEmailAddress[] = [
+  {
+    id: "f0000000-0000-4000-8000-000000000001",
+    email: "blocked.mailbox@synthetic-acme.test",
+    bounce_type: "hard",
+    suppressed: true,
+    reason_code: "mailbox_unavailable",
+    bounce_count: 2,
+    first_bounced_at: "2026-01-04T09:00:00Z",
+    last_bounced_at: "2026-01-04T11:30:00Z",
+    suppression_cleared_at: null,
+    suppression_cleared_by_display_name: null,
+  },
+  {
+    id: "f0000000-0000-4000-8000-000000000002",
+    email: "soft.bounce@synthetic-acme.test",
+    bounce_type: "soft",
+    suppressed: false,
+    reason_code: "mailbox_full",
+    bounce_count: 1,
+    first_bounced_at: "2026-01-03T10:00:00Z",
+    last_bounced_at: "2026-01-03T10:00:00Z",
+    suppression_cleared_at: null,
+    suppression_cleared_by_display_name: null,
   },
 ];
 
@@ -170,7 +218,10 @@ export interface AdminApiOptions {
   invitationsError?: AdminApiFailure;
   invitationCreateError?: AdminApiFailure;
   invitationResendError?: AdminApiFailure;
-  invitationRevokeError?: AdminApiFailure;
+  failedEmailAddresses?: FailedEmailAddress[];
+  failedEmailAddressesError?: AdminApiFailure;
+  failedEmailAddressesClearError?: AdminApiFailure;
+  myPermissions?: string[];
 }
 
 function clone<T>(value: T): T {
@@ -182,9 +233,13 @@ export function stubAdminApi(options: AdminApiOptions = {}) {
   const memberships = clone(defaultMemberships);
   const roles = clone(defaultRoles);
   const permissions = clone(defaultPermissions);
+  const myPermissions = clone(
+    options.myPermissions ?? defaultPermissions.map((permission) => permission.code),
+  );
   const auditEvents = clone(options.auditEvents ?? createAuditEvents(2));
   const invitations = clone(options.invitations ?? defaultInvitations);
-  let invitationTokenCounter = 0;
+  const failedEmailAddresses = clone(options.failedEmailAddresses ?? defaultFailedEmailAddresses);
+  let invitationCounter = 0;
 
   const fail = (failure: AdminApiFailure) => {
     const requestId = failure.requestId ?? "req-admin-test";
@@ -276,6 +331,10 @@ export function stubAdminApi(options: AdminApiOptions = {}) {
       return Promise.resolve(jsonResponse({ items: permissions }));
     }
 
+    if (path === `${base}/permissions/me` && method === "GET") {
+      return Promise.resolve(jsonResponse({ items: myPermissions }));
+    }
+
     if (path === `${base}/roles` && method === "POST") {
       if (options.roleCreateError) {
         return Promise.resolve(fail(options.roleCreateError));
@@ -334,20 +393,26 @@ export function stubAdminApi(options: AdminApiOptions = {}) {
           fail({ status: 422, code: "validation_error", message: "Request validation failed." }),
         );
       }
-      invitationTokenCounter += 1;
-      const now = new Date(Date.UTC(2026, 0, 4, 12, invitationTokenCounter)).toISOString();
-      const invitation: IssuedInvitation = {
-        id: `eeeeeeee-eeee-4eee-8eee-${String(invitationTokenCounter + 10).padStart(12, "0")}`,
+      invitationCounter += 1;
+      const now = new Date(Date.UTC(2026, 0, 4, 12, invitationCounter)).toISOString();
+      const invitation: Invitation = {
+        id: `eeeeeeee-eeee-4eee-8eee-${String(invitationCounter + 10).padStart(12, "0")}`,
         email: body.email,
         role: { id: role.id, name: role.name },
         status: "pending",
+        email_delivery: {
+          status: "queued",
+          attempts: 0,
+          last_error_code: null,
+          next_attempt_at: now,
+          sent_at: null,
+        },
         invited_by_membership_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
         expires_at: "2026-01-11T12:00:00Z",
         accepted_at: null,
         revoked_at: null,
         created_at: now,
         updated_at: now,
-        token: `synthetic-invite-token-${invitationTokenCounter}`,
       };
       invitations.unshift(invitation);
       return Promise.resolve(jsonResponse(invitation, { status: 201 }));
@@ -369,24 +434,22 @@ export function stubAdminApi(options: AdminApiOptions = {}) {
           fail({ status: 409, code: "conflict", message: "Invitation cannot be resent." }),
         );
       }
-      invitationTokenCounter += 1;
+      invitationCounter += 1;
       invitation.status = "pending";
       invitation.revoked_at = null;
-      invitation.updated_at = new Date(
-        Date.UTC(2026, 0, 4, 13, invitationTokenCounter),
-      ).toISOString();
-      const issued: IssuedInvitation = {
-        ...invitation,
-        token: `synthetic-invite-token-${invitationTokenCounter}`,
+      invitation.updated_at = new Date(Date.UTC(2026, 0, 4, 13, invitationCounter)).toISOString();
+      invitation.email_delivery = {
+        status: "queued",
+        attempts: 0,
+        last_error_code: null,
+        next_attempt_at: invitation.updated_at,
+        sent_at: null,
       };
-      return Promise.resolve(jsonResponse(issued));
+      return Promise.resolve(jsonResponse(invitation));
     }
 
     const invitationRevoke = path.match(new RegExp(`^${base}/invitations/([^/]+)/revoke$`));
     if (invitationRevoke && method === "POST") {
-      if (options.invitationRevokeError) {
-        return Promise.resolve(fail(options.invitationRevokeError));
-      }
       const invitation = invitations.find((item) => item.id === invitationRevoke[1]);
       if (!invitation) {
         return Promise.resolve(
@@ -401,7 +464,49 @@ export function stubAdminApi(options: AdminApiOptions = {}) {
       invitation.status = "revoked";
       invitation.revoked_at = "2026-01-04T14:00:00Z";
       invitation.updated_at = invitation.revoked_at;
+      invitation.email_delivery = {
+        status: "cancelled",
+        attempts: invitation.email_delivery.attempts,
+        last_error_code: "invitation_revoked",
+        next_attempt_at: null,
+        sent_at: null,
+      };
       return Promise.resolve(jsonResponse(invitation));
+    }
+
+    if (path === `${base}/failed-email-addresses` && method === "GET") {
+      if (options.failedEmailAddressesError) {
+        return Promise.resolve(fail(options.failedEmailAddressesError));
+      }
+      return Promise.resolve(jsonResponse({ items: failedEmailAddresses }));
+    }
+
+    const failedAddressClear = path.match(
+      new RegExp(`^${base}/failed-email-addresses/([^/]+)/clear-suppression$`),
+    );
+    if (failedAddressClear && method === "POST") {
+      if (options.failedEmailAddressesClearError) {
+        return Promise.resolve(fail(options.failedEmailAddressesClearError));
+      }
+      const address = failedEmailAddresses.find((item) => item.id === failedAddressClear[1]);
+      if (!address) {
+        return Promise.resolve(
+          fail({
+            status: 404,
+            code: "not_found",
+            message: "The requested resource was not found.",
+          }),
+        );
+      }
+      if (!address.suppressed) {
+        return Promise.resolve(
+          fail({ status: 409, code: "conflict", message: "This email address is not suppressed." }),
+        );
+      }
+      address.suppressed = false;
+      address.suppression_cleared_at = "2026-01-04T15:00:00Z";
+      address.suppression_cleared_by_display_name = "Avery Admin";
+      return Promise.resolve(jsonResponse(address));
     }
 
     if (path === `${base}/audit-events` && method === "GET") {

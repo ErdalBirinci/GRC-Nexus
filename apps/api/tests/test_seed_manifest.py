@@ -6,6 +6,7 @@ from app.seed import (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
     PHASE2_DEMO_SEED,
+    PHASE3_DEMO_SEED,
     SeedConflictError,
     SeedManifest,
     run_seed,
@@ -42,6 +43,18 @@ def test_phase2_seed_checksum_covers_seed_records() -> None:
     )
 
     assert changed.checksum != PHASE2_DEMO_SEED.checksum
+
+
+def test_phase3_seed_checksum_covers_seed_records() -> None:
+    assert PHASE3_DEMO_SEED.records
+    changed = SeedManifest(
+        name=PHASE3_DEMO_SEED.name,
+        version=PHASE3_DEMO_SEED.version,
+        synthetic_only=True,
+        records=PHASE3_DEMO_SEED.records[:-1],
+    )
+
+    assert changed.checksum != PHASE3_DEMO_SEED.checksum
 
 
 @pytest.mark.asyncio

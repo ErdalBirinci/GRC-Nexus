@@ -4,11 +4,13 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     Uuid,
@@ -175,6 +177,7 @@ class OrganizationInvitation(Base):
         ),
         CheckConstraint("(status = 'revoked') = (revoked_at IS NOT NULL)", name="revoked_at_valid"),
         UniqueConstraint("token_hash", name="uq_organization_invitations_token_hash"),
+        UniqueConstraint("tenant_id", "id", name="uq_organization_invitations_tenant_id_id"),
         ForeignKeyConstraint(
             ["tenant_id", "role_id"],
             ["roles.tenant_id", "roles.id"],
@@ -215,6 +218,222 @@ class OrganizationInvitation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class InvitationEmailOutbox(Base):
+    __tablename__ = "invitation_email_outbox"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'sent', 'failed', 'cancelled')",
+            name="status_valid",
+        ),
+        CheckConstraint("generation > 0", name="generation_valid"),
+        CheckConstraint("attempts >= 0", name="attempts_valid"),
+        CheckConstraint("(status = 'sent') = (sent_at IS NOT NULL)", name="sent_at_valid"),
+        CheckConstraint(
+            "(status = 'processing') = (locked_at IS NOT NULL)", name="locked_at_valid"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_invitation_email_outbox_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "invitation_id"],
+            ["organization_invitations.tenant_id", "organization_invitations.id"],
+            ondelete="CASCADE",
+            name="fk_invitation_email_outbox_invitation",
+        ),
+        UniqueConstraint("invitation_id", name="uq_invitation_email_outbox_invitation_id"),
+        Index(
+            "ix_invitation_email_outbox_status_next_attempt",
+            "status",
+            "next_attempt_at",
+        ),
+        Index(
+            "ix_invitation_email_outbox_tenant_invitation",
+            "tenant_id",
+            "invitation_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class InvitationEmailRateLimit(Base):
+    __tablename__ = "invitation_email_rate_limits"
+    __table_args__ = (CheckConstraint("send_count >= 0", name="send_count_valid"),)
+
+    recipient_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    send_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class FailedEmailAddress(Base):
+    __tablename__ = "failed_email_addresses"
+    __table_args__ = (
+        CheckConstraint("bounce_type IN ('hard', 'soft')", name="bounce_type_valid"),
+        CheckConstraint("bounce_count >= 1", name="bounce_count_valid"),
+        CheckConstraint(
+            "reason_code IS NULL OR reason_code ~ '^[a-z0-9][a-z0-9_.-]{0,63}$'",
+            name="reason_code_valid",
+        ),
+        CheckConstraint(
+            "NOT suppressed OR bounce_type = 'hard'", name="suppression_requires_hard_bounce"
+        ),
+        CheckConstraint(
+            "(suppression_cleared_at IS NULL) = (suppression_cleared_by_membership_id IS NULL)",
+            name="suppression_cleared_pair_valid",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_failed_email_addresses_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "suppression_cleared_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_failed_email_addresses_tenant_cleared_by",
+        ),
+        UniqueConstraint("tenant_id", "email", name="uq_failed_email_addresses_tenant_email"),
+        Index("ix_failed_email_addresses_tenant_last_bounced", "tenant_id", "last_bounced_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    bounce_type: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="soft", server_default="soft"
+    )
+    reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    bounce_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    suppressed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    first_bounced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_bounced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    suppression_cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    suppression_cleared_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, nullable=True
+    )
+
+
+class EmailBounceReport(Base):
+    __tablename__ = "email_bounce_reports"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_email_bounce_reports_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "invitation_id"],
+            ["organization_invitations.tenant_id", "organization_invitations.id"],
+            ondelete="CASCADE",
+            name="fk_email_bounce_reports_tenant_invitation",
+        ),
+        UniqueConstraint(
+            "tenant_id", "external_event_id", name="uq_email_bounce_reports_tenant_event"
+        ),
+        Index("ix_email_bounce_reports_tenant_received", "tenant_id", "received_at"),
+        Index("ix_email_bounce_reports_received_at", "received_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    external_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    bounce_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class InvitationEmailReminder(Base):
+    __tablename__ = "invitation_email_reminders"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'sent', 'failed', 'cancelled')",
+            name="status_valid",
+        ),
+        CheckConstraint("attempts >= 0", name="attempts_valid"),
+        CheckConstraint("(status = 'sent') = (sent_at IS NOT NULL)", name="sent_at_valid"),
+        CheckConstraint(
+            "(status = 'processing') = (locked_at IS NOT NULL)", name="locked_at_valid"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_invitation_email_reminders_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "invitation_id"],
+            ["organization_invitations.tenant_id", "organization_invitations.id"],
+            ondelete="CASCADE",
+            name="fk_invitation_email_reminders_tenant_invitation",
+        ),
+        UniqueConstraint("invitation_id", name="uq_invitation_email_reminders_invitation_id"),
+        Index("ix_invitation_email_reminders_status_next_attempt", "status", "next_attempt_at"),
+        Index("ix_invitation_email_reminders_tenant_invitation", "tenant_id", "invitation_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

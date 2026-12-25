@@ -143,6 +143,10 @@ describe("AppShell", () => {
       "aria-current",
       "page",
     );
+    expect(within(sidebar).getByRole("link", { name: "Failed addresses" })).toHaveAttribute(
+      "href",
+      "/administration/failed-addresses",
+    );
     expect(within(sidebar).getByRole("link", { name: "Audit events" })).toHaveAttribute(
       "href",
       "/administration/audit-events",

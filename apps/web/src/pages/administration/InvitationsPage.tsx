@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 
 import {
   createInvitation,
@@ -8,9 +8,10 @@ import {
   resendInvitation,
   revokeInvitation,
   type Invitation,
+  type InvitationEmailDelivery,
+  type InvitationEmailDeliveryStatus,
   type InvitationInput,
   type InvitationStatus,
-  type IssuedInvitation,
 } from "../../api/administration";
 import { Alert } from "../../components/Alert";
 import { ApiErrorAlert } from "../../components/ApiErrorAlert";
@@ -32,10 +33,6 @@ function formatTimestamp(value: string): string {
   return dateTimeFormatter.format(date);
 }
 
-function invitationLink(token: string): string {
-  return `${window.location.origin}/invitations/accept#token=${encodeURIComponent(token)}`;
-}
-
 function statusTone(status: InvitationStatus): "neutral" | "success" | "warning" | "info" {
   switch (status) {
     case "pending":
@@ -53,24 +50,101 @@ function statusLabel(status: InvitationStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function emailDeliveryTone(
+  status: InvitationEmailDeliveryStatus,
+): "neutral" | "success" | "warning" | "info" {
+  switch (status) {
+    case "delivered":
+      return "success";
+    case "failed":
+    case "retrying":
+      return "warning";
+    case "queued":
+    case "sending":
+      return "info";
+    case "cancelled":
+    case "not_queued":
+      return "neutral";
+  }
+}
+
+function emailDeliveryLabel(status: InvitationEmailDeliveryStatus): string {
+  switch (status) {
+    case "queued":
+      return "Queued";
+    case "sending":
+      return "Sending";
+    case "retrying":
+      return "Retrying";
+    case "delivered":
+      return "SMTP accepted";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    case "not_queued":
+      return "Not queued";
+  }
+}
+
+function emailDeliveryHint(
+  delivery: InvitationEmailDelivery,
+  invitationStatus: InvitationStatus,
+): string | null {
+  if (delivery.status === "queued") {
+    return "Waiting for the email worker.";
+  }
+  if (delivery.status === "sending") {
+    return "Sending now.";
+  }
+  if (delivery.status === "retrying") {
+    return "Next step: Wait for the automatic retry. If it still fails, resend the invitation.";
+  }
+  if (delivery.status === "failed") {
+    if (delivery.last_error_code === "transient_delivery_exhausted") {
+      return "Next step: Check the SMTP relay settings, then resend the invitation.";
+    }
+    if (delivery.last_error_code === "delivery_lease_expired") {
+      return "Next step: Resend the invitation.";
+    }
+    if (delivery.last_error_code === "invitation_context_missing") {
+      return "Next step: Resend the invitation or create a new one.";
+    }
+    return "Next step: Check the SMTP relay settings and the recipient address, then resend the invitation.";
+  }
+  if (delivery.status === "cancelled") {
+    if (delivery.last_error_code === "email_address_suppressed") {
+      return "Next step: Use a different email address. This address is blocked for new invitations and resends.";
+    }
+    if (delivery.last_error_code === "invitation_expired" || invitationStatus === "expired") {
+      return "Next step: Resend the invitation to send a new link.";
+    }
+    if (delivery.last_error_code === "invitation_revoked" || invitationStatus === "revoked") {
+      return "Next step: Create a new invitation to contact this person again.";
+    }
+    return "Next step: Resend the invitation if it is still needed.";
+  }
+  if (delivery.status === "delivered") {
+    return "The email relay accepted this message. Final mailbox delivery is not confirmed.";
+  }
+  if (delivery.status === "not_queued") {
+    if (invitationStatus === "pending" || invitationStatus === "expired") {
+      return "Next step: Resend the invitation.";
+    }
+  }
+  return null;
+}
+
 export function InvitationsPage() {
   const { organizationId, csrfToken } = useAdminContext();
   const queryClient = useQueryClient();
   const fieldId = useId();
-  const linkInputRef = useRef<HTMLInputElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const tableRegionRef = useRef<HTMLDivElement>(null);
   const [email, setEmail] = useState("");
   const [roleId, setRoleId] = useState("");
-  const [issued, setIssued] = useState<IssuedInvitation | null>(null);
-  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "unavailable">("idle");
+  const [sentInvitation, setSentInvitation] = useState<{ id: string; email: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
-
-  useEffect(() => {
-    if (issued) {
-      linkInputRef.current?.focus();
-    }
-  }, [issued]);
 
   const catalogQuery = useQuery({
     queryKey: ["admin", "invitations", organizationId],
@@ -97,9 +171,13 @@ export function InvitationsPage() {
     mutationFn: (payload: InvitationInput) => createInvitation(organizationId, payload, csrfToken),
     onSuccess: (created) => {
       setEmail("");
-      setIssued(created);
-      setCopyStatus("idle");
-      setAnnouncement(`Invitation link ready for ${created.email}.`);
+      setSentInvitation({ id: created.id, email: created.email });
+      setAnnouncement(`Invitation email queued for ${created.email}.`);
+      emailInputRef.current?.focus();
+      invalidateInvitationData();
+    },
+    onError: () => {
+      setSentInvitation(null);
       invalidateInvitationData();
     },
   });
@@ -107,9 +185,12 @@ export function InvitationsPage() {
   const resendMutation = useMutation({
     mutationFn: (invitationId: string) => resendInvitation(organizationId, invitationId, csrfToken),
     onSuccess: (resent) => {
-      setIssued(resent);
-      setCopyStatus("idle");
-      setAnnouncement(`Invitation link resent for ${resent.email}.`);
+      setSentInvitation({ id: resent.id, email: resent.email });
+      setAnnouncement(`Invitation email resend queued for ${resent.email}.`);
+      invalidateInvitationData();
+    },
+    onError: () => {
+      setSentInvitation(null);
       invalidateInvitationData();
     },
   });
@@ -117,9 +198,12 @@ export function InvitationsPage() {
   const revokeMutation = useMutation({
     mutationFn: (invitationId: string) => revokeInvitation(organizationId, invitationId, csrfToken),
     onSuccess: (_data, invitationId) => {
-      setIssued((current) => (current?.id === invitationId ? null : current));
+      setSentInvitation((current) => (current?.id === invitationId ? null : current));
       setAnnouncement("Invitation revoked.");
       tableRegionRef.current?.focus();
+      invalidateInvitationData();
+    },
+    onError: () => {
       invalidateInvitationData();
     },
   });
@@ -134,26 +218,9 @@ export function InvitationsPage() {
       return;
     }
     createMutation.reset();
+    setSentInvitation(null);
     setAnnouncement("");
     createMutation.mutate({ email: trimmedEmail, role_id: roleId });
-  };
-
-  const handleCopy = async () => {
-    if (!issued) {
-      return;
-    }
-    setAnnouncement("");
-    try {
-      if (!navigator.clipboard) {
-        throw new Error("Clipboard is not available.");
-      }
-      await navigator.clipboard.writeText(invitationLink(issued.token));
-      setCopyStatus("copied");
-      setAnnouncement("Invitation link copied.");
-    } catch {
-      setCopyStatus("unavailable");
-      setAnnouncement("Clipboard access is unavailable. Select and copy the link.");
-    }
   };
 
   return (
@@ -162,8 +229,8 @@ export function InvitationsPage() {
         <div>
           <h2 id="invitations-heading">Invitations</h2>
           <p>
-            Invite people to this organization with one role. Invitation links are single-use,
-            expire, and can be resent or revoked.
+            Invite people to this organization with one role. GRC Nexus emails each invited user a
+            single-use link that expires and can be resent or revoked.
           </p>
         </div>
       </div>
@@ -172,43 +239,12 @@ export function InvitationsPage() {
         {announcement}
       </p>
 
-      {issued ? (
-        <Alert tone="info" title="One-time invitation link">
+      {sentInvitation ? (
+        <Alert tone="info" title="Invitation email queued">
           <p>
-            Share this link with <strong>{issued.email}</strong>. It is shown once and cannot be
-            recovered; only a hash of the token is stored. Email delivery is not configured.
+            We queued a single-use invitation link to <strong>{sentInvitation.email}</strong>. Ask
+            the recipient to check their inbox or spam folder.
           </p>
-          <div className="field">
-            <label htmlFor={`${fieldId}-issued-link`}>Invitation link</label>
-            <input
-              ref={linkInputRef}
-              id={`${fieldId}-issued-link`}
-              className="input"
-              readOnly
-              value={invitationLink(issued.token)}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          </div>
-          <div className="form-actions">
-            <Button variant="secondary" size="sm" onClick={() => void handleCopy()}>
-              {copyStatus === "copied" ? "Link copied" : "Copy link"}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                emailInputRef.current?.focus();
-                setIssued(null);
-                setCopyStatus("idle");
-                setAnnouncement("Invitation link dismissed.");
-              }}
-            >
-              Dismiss link
-            </Button>
-          </div>
-          {copyStatus === "unavailable" ? (
-            <p className="field-hint">Clipboard access is unavailable. Select and copy the link.</p>
-          ) : null}
         </Alert>
       ) : null}
 
@@ -236,8 +272,9 @@ export function InvitationsPage() {
                   Invite a user
                 </h3>
                 <p className="card-description">
-                  The accepted invitation creates organization membership with the selected role.
-                  You cannot invite users to roles with permissions you do not possess.
+                  GRC Nexus emails the invited user a single-use link. When they accept it, they
+                  become a member with the selected role. You cannot invite users to roles with
+                  permissions you do not possess.
                 </p>
               </div>
             </div>
@@ -283,7 +320,7 @@ export function InvitationsPage() {
 
                 {createMutation.isError ? (
                   <ApiErrorAlert
-                    title="Invitation could not be created"
+                    title="Invitation could not be sent"
                     error={createMutation.error}
                   />
                 ) : null}
@@ -294,7 +331,7 @@ export function InvitationsPage() {
                     size="sm"
                     disabled={createMutation.isPending || !email.trim() || !roleId}
                   >
-                    {createMutation.isPending ? "Creating..." : "Create invitation"}
+                    {createMutation.isPending ? "Sending..." : "Send invitation"}
                   </Button>
                 </div>
               </form>
@@ -326,12 +363,15 @@ export function InvitationsPage() {
                     <th scope="col">Invited email</th>
                     <th scope="col">Role</th>
                     <th scope="col">Status</th>
+                    <th scope="col">Email delivery</th>
                     <th scope="col">Expires</th>
                     <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {invitations.map((invitation: Invitation) => {
+                    const delivery = invitation.email_delivery;
+                    const deliveryHint = emailDeliveryHint(delivery, invitation.status);
                     const resending =
                       resendMutation.isPending && resendMutation.variables === invitation.id;
                     const revoking =
@@ -356,6 +396,23 @@ export function InvitationsPage() {
                           </StatusBadge>
                         </td>
                         <td>
+                          <StatusBadge tone={emailDeliveryTone(delivery.status)}>
+                            {emailDeliveryLabel(delivery.status)}
+                          </StatusBadge>
+                          {delivery.status === "delivered" && delivery.sent_at ? (
+                            <p className="cell-subtle">Sent {formatTimestamp(delivery.sent_at)}</p>
+                          ) : null}
+                          {(delivery.status === "failed" || delivery.status === "retrying") &&
+                          delivery.attempts > 0 ? (
+                            <p className="cell-subtle">
+                              {delivery.attempts === 1
+                                ? "1 attempt failed."
+                                : `${delivery.attempts} attempts failed.`}
+                            </p>
+                          ) : null}
+                          {deliveryHint ? <p className="cell-subtle">{deliveryHint}</p> : null}
+                        </td>
+                        <td>
                           <time dateTime={invitation.expires_at}>
                             {formatTimestamp(invitation.expires_at)}
                           </time>
@@ -370,6 +427,7 @@ export function InvitationsPage() {
                                 disabled={resending || revoking}
                                 onClick={() => {
                                   resendMutation.reset();
+                                  setSentInvitation(null);
                                   setAnnouncement("");
                                   resendMutation.mutate(invitation.id);
                                 }}
@@ -385,6 +443,9 @@ export function InvitationsPage() {
                                 disabled={resending || revoking}
                                 onClick={() => {
                                   revokeMutation.reset();
+                                  setSentInvitation((current) =>
+                                    current?.id === invitation.id ? null : current,
+                                  );
                                   revokeMutation.mutate(invitation.id);
                                 }}
                               >

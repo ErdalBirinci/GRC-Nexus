@@ -198,6 +198,48 @@ export interface SoAUpdateInput {
   approval_status: SoAApprovalStatus;
 }
 
+export interface PageInfo {
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ControlPage extends PageInfo {
+  items: Control[];
+}
+
+export interface RequirementPage extends PageInfo {
+  items: Requirement[];
+}
+
+export interface SoAPage extends PageInfo {
+  items: SoAItem[];
+}
+
+export interface ControlListQuery {
+  q?: string;
+  implementation_status?: ControlStatus | "";
+  owner_membership_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface RequirementListQuery {
+  q?: string;
+  framework_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface SoAListQuery {
+  q?: string;
+  framework_id?: string;
+  applicability?: SoAApplicability | "";
+  approval_status?: SoAApprovalStatus | "";
+  page?: number;
+  page_size?: number;
+}
+
 const parser = createResponseParser("The API returned an unexpected ISMS response.");
 
 function organizationPath(organizationId: string): string {
@@ -403,16 +445,80 @@ export async function fetchRequirements(
   organizationId: string,
   frameworkId?: string,
 ): Promise<Requirement[]> {
-  const params = frameworkId ? `?framework_id=${encodeURIComponent(frameworkId)}` : "";
+  const params = buildQuery([
+    ["framework_id", frameworkId],
+    ["page", 1],
+    ["page_size", 100],
+  ]);
   const raw = await apiRequest<unknown>(
     `${organizationPath(organizationId)}/requirements${params}`,
   );
   return parser.items(raw).map(parseRequirement);
 }
 
+export async function fetchRequirementsPage(
+  organizationId: string,
+  query: RequirementListQuery = {},
+): Promise<RequirementPage> {
+  const params = buildQuery([
+    ["q", query.q?.trim()],
+    ["framework_id", query.framework_id],
+    ["page", query.page ?? 1],
+    ["page_size", query.page_size ?? 25],
+  ]);
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/requirements${params}`,
+  );
+  return parsePage(raw, parseRequirement);
+}
+
+function buildQuery(entries: ReadonlyArray<[string, string | number | undefined | null]>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of entries) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  const rendered = params.toString();
+  return rendered ? `?${rendered}` : "";
+}
+
+function parsePage<T>(raw: unknown, parseItem: (value: unknown) => T): PageInfo & { items: T[] } {
+  const record = parser.record(raw);
+  if (!Array.isArray(record.items)) {
+    throw parser.fail();
+  }
+  return {
+    items: record.items.map(parseItem),
+    total: numberValue(record, "total"),
+    page: numberValue(record, "page"),
+    page_size: numberValue(record, "page_size"),
+  };
+}
+
 export async function fetchControls(organizationId: string): Promise<Control[]> {
-  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/controls`);
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/controls${buildQuery([
+      ["page", 1],
+      ["page_size", 100],
+    ])}`,
+  );
   return parser.items(raw).map(parseControl);
+}
+
+export async function fetchControlsPage(
+  organizationId: string,
+  query: ControlListQuery = {},
+): Promise<ControlPage> {
+  const params = buildQuery([
+    ["q", query.q?.trim()],
+    ["implementation_status", query.implementation_status],
+    ["owner_membership_id", query.owner_membership_id],
+    ["page", query.page ?? 1],
+    ["page_size", query.page_size ?? 25],
+  ]);
+  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/controls${params}`);
+  return parsePage(raw, parseControl);
 }
 
 export async function fetchControl(
@@ -492,8 +598,29 @@ export async function createAssessment(
 }
 
 export async function fetchSoa(organizationId: string): Promise<SoAItem[]> {
-  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/soa`);
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/soa${buildQuery([
+      ["page", 1],
+      ["page_size", 100],
+    ])}`,
+  );
   return parser.items(raw).map(parseSoAItem);
+}
+
+export async function fetchSoaPage(
+  organizationId: string,
+  query: SoAListQuery = {},
+): Promise<SoAPage> {
+  const params = buildQuery([
+    ["q", query.q?.trim()],
+    ["framework_id", query.framework_id],
+    ["applicability", query.applicability],
+    ["approval_status", query.approval_status],
+    ["page", query.page ?? 1],
+    ["page_size", query.page_size ?? 25],
+  ]);
+  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/soa${params}`);
+  return parsePage(raw, parseSoAItem);
 }
 
 export async function updateSoa(

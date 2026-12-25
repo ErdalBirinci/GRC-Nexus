@@ -52,11 +52,23 @@ export interface AuditEventList {
 
 export type InvitationStatus = "pending" | "accepted" | "revoked" | "expired";
 
+export type InvitationEmailDeliveryStatus =
+  "queued" | "sending" | "retrying" | "delivered" | "failed" | "cancelled" | "not_queued";
+
+export interface InvitationEmailDelivery {
+  status: InvitationEmailDeliveryStatus;
+  attempts: number;
+  last_error_code: string | null;
+  next_attempt_at: string | null;
+  sent_at: string | null;
+}
+
 export interface Invitation {
   id: string;
   email: string;
   role: RoleRef;
   status: InvitationStatus;
+  email_delivery: InvitationEmailDelivery;
   invited_by_membership_id: string;
   expires_at: string;
   accepted_at: string | null;
@@ -65,13 +77,24 @@ export interface Invitation {
   updated_at: string;
 }
 
-export interface IssuedInvitation extends Invitation {
-  token: string;
-}
-
 export interface InvitationInput {
   email: string;
   role_id: string;
+}
+
+export type EmailBounceType = "hard" | "soft";
+
+export interface FailedEmailAddress {
+  id: string;
+  email: string;
+  bounce_type: EmailBounceType;
+  suppressed: boolean;
+  reason_code: string | null;
+  bounce_count: number;
+  first_bounced_at: string;
+  last_bounced_at: string;
+  suppression_cleared_at: string | null;
+  suppression_cleared_by_display_name: string | null;
 }
 
 export interface RoleInput {
@@ -145,6 +168,34 @@ function parseAuditEvent(value: unknown): AuditEventItem {
   };
 }
 
+const invitationEmailDeliveryStatuses = new Set<string>([
+  "queued",
+  "sending",
+  "retrying",
+  "delivered",
+  "failed",
+  "cancelled",
+  "not_queued",
+]);
+
+function parseEmailDelivery(value: unknown): InvitationEmailDelivery {
+  const record = parser.record(value);
+  if (typeof record.status !== "string" || !invitationEmailDeliveryStatuses.has(record.status)) {
+    throw parser.fail();
+  }
+  const attempts = parser.number(record, "attempts");
+  if (!Number.isInteger(attempts) || attempts < 0) {
+    throw parser.fail();
+  }
+  return {
+    status: record.status as InvitationEmailDeliveryStatus,
+    attempts,
+    last_error_code: parser.nullableString(record, "last_error_code"),
+    next_attempt_at: parser.nullableString(record, "next_attempt_at"),
+    sent_at: parser.nullableString(record, "sent_at"),
+  };
+}
+
 function parseInvitation(value: unknown): Invitation {
   const record = parser.record(value);
   if (
@@ -160,6 +211,7 @@ function parseInvitation(value: unknown): Invitation {
     email: parser.string(record, "email"),
     role: parseRoleRef(record.role),
     status: record.status,
+    email_delivery: parseEmailDelivery(record.email_delivery),
     invited_by_membership_id: parser.string(record, "invited_by_membership_id"),
     expires_at: parser.string(record, "expires_at"),
     accepted_at: parser.nullableString(record, "accepted_at"),
@@ -169,9 +221,33 @@ function parseInvitation(value: unknown): Invitation {
   };
 }
 
-function parseIssuedInvitation(value: unknown): IssuedInvitation {
+function parseFailedEmailAddress(value: unknown): FailedEmailAddress {
   const record = parser.record(value);
-  return { ...parseInvitation(record), token: parser.string(record, "token") };
+  if (record.bounce_type !== "hard" && record.bounce_type !== "soft") {
+    throw parser.fail();
+  }
+  if (typeof record.suppressed !== "boolean") {
+    throw parser.fail();
+  }
+  const bounceCount = parser.number(record, "bounce_count");
+  if (!Number.isInteger(bounceCount) || bounceCount < 1) {
+    throw parser.fail();
+  }
+  return {
+    id: parser.string(record, "id"),
+    email: parser.string(record, "email"),
+    bounce_type: record.bounce_type,
+    suppressed: record.suppressed,
+    reason_code: parser.nullableString(record, "reason_code"),
+    bounce_count: bounceCount,
+    first_bounced_at: parser.string(record, "first_bounced_at"),
+    last_bounced_at: parser.string(record, "last_bounced_at"),
+    suppression_cleared_at: parser.nullableString(record, "suppression_cleared_at"),
+    suppression_cleared_by_display_name: parser.nullableString(
+      record,
+      "suppression_cleared_by_display_name",
+    ),
+  };
 }
 
 export async function fetchMemberships(organizationId: string): Promise<Membership[]> {
@@ -262,25 +338,25 @@ export async function createInvitation(
   organizationId: string,
   payload: InvitationInput,
   csrfToken: string | null,
-): Promise<IssuedInvitation> {
+): Promise<Invitation> {
   const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/invitations`, {
     method: "POST",
     body: JSON.stringify(payload),
     csrfToken,
   });
-  return parseIssuedInvitation(raw);
+  return parseInvitation(raw);
 }
 
 export async function resendInvitation(
   organizationId: string,
   invitationId: string,
   csrfToken: string | null,
-): Promise<IssuedInvitation> {
+): Promise<Invitation> {
   const raw = await apiRequest<unknown>(
     `${organizationPath(organizationId)}/invitations/${encodeURIComponent(invitationId)}/resend`,
     { method: "POST", csrfToken },
   );
-  return parseIssuedInvitation(raw);
+  return parseInvitation(raw);
 }
 
 export async function revokeInvitation(
@@ -293,6 +369,32 @@ export async function revokeInvitation(
     { method: "POST", csrfToken },
   );
   return parseInvitation(raw);
+}
+
+export async function fetchMyPermissions(organizationId: string): Promise<string[]> {
+  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/permissions/me`);
+  return parser.stringArray(parser.record(raw).items);
+}
+
+export async function fetchFailedEmailAddresses(
+  organizationId: string,
+): Promise<FailedEmailAddress[]> {
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/failed-email-addresses`,
+  );
+  return parser.items(raw).map(parseFailedEmailAddress);
+}
+
+export async function clearFailedEmailAddressSuppression(
+  organizationId: string,
+  failedAddressId: string,
+  csrfToken: string | null,
+): Promise<FailedEmailAddress> {
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/failed-email-addresses/${encodeURIComponent(failedAddressId)}/clear-suppression`,
+    { method: "POST", csrfToken },
+  );
+  return parseFailedEmailAddress(raw);
 }
 
 export async function fetchAuditEvents(

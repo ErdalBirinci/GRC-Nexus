@@ -4,15 +4,23 @@ GRC Nexus is a multi-tenant enterprise governance, risk and compliance workspace
 requirements, controls, risks, evidence, audits and corrective actions in one system of record.
 
 This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
-foundation** and **Phase 2 ISMS and control management**. Phase 1 adds organizations, users and
-memberships, roles and permissions, tenant context, PostgreSQL row-level security (RLS), audit
-events, OIDC login with PKCE, and server-managed sessions with CSRF protection. Phase 2 adds a
-synthetic framework and requirement catalog, a control register with ownership and requirement
-mappings, assessment workflow and status history, and the Statement of Applicability with CSV
-export. The administration screens cover memberships, invitations, roles and audit events. The
-ISMS workspace is available at `/controls`. A minimal frontend OIDC sign-in and sign-out flow is
-available at `/login`, and invitation acceptance is available at `/invitations/accept`.
-Email delivery is not part of this build.
+foundation**, **Phase 2 ISMS and control management** and the first **Phase 3 risk management**
+slice and the first **Phase 4 evidence management** slice. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
+PostgreSQL row-level security (RLS), audit events, OIDC login with PKCE, and server-managed
+sessions with CSRF protection. Phase 2 adds a synthetic framework and requirement catalog, a
+control register with ownership and requirement mappings, assessment workflow and status history,
+and the Statement of Applicability with CSV export. Phase 3 adds risk categories, a risk register
+with status history, deterministic likelihood × impact scoring, risk-control links and treatment
+plans. Phase 4 adds tenant-scoped evidence metadata, private file versions with SHA-256 checksums
+and a review workflow. The administration screens cover memberships, invitations, failed email
+addresses, roles and audit
+events. The
+ISMS workspace is available at `/controls`, the risk register at `/risks` and the evidence
+register at `/evidence`. A minimal frontend
+OIDC sign-in and sign-out flow is available at `/login`, and invitation acceptance is available
+at `/invitations/accept`. Invitation links are sent by a queued email worker over an
+operator-configured SMTP relay with retries for temporary failures; local Compose captures them in
+Mailpit.
 
 > **Important:** Use synthetic demo data only. This build is not production-ready and makes no
 > claim of certification, legal compliance or security approval.
@@ -40,9 +48,26 @@ Phase 1 backend delivers:
 - Permission checks on every protected operation, including blocking grants or assignments of
   permissions the caller does not possess.
 - Tenant-scoped user invitations with hashed single-use tokens, expiry, create/list/resend/revoke
-  endpoints, role permission checks and invitation lifecycle audit events. Invitation acceptance
-  is bound to OIDC login and requires a verified identity-provider email that matches the
-  invitation. Email delivery is not implemented.
+  endpoints, role permission checks and invitation lifecycle audit events. Create and resend queue
+  the acceptance link for the invited email address; a background worker sends it over SMTP and
+  retries temporary failures. The invitation list shows email delivery status and a next-step hint
+  for failed delivery. Send, resend, cancel and delivery error events are written to the tenant
+  audit log, and durable aggregate counters shared by all API processes are stored in PostgreSQL
+  and available at `/api/v1/health/metrics`. Recipient
+  addresses have a shared rate limit and a resend cooldown to prevent email flooding. A
+  bounce webhook records hard and soft bounces and supports shared-secret or HMAC signature
+authentication with timestamp validation and event idempotency. Hard-bounced addresses are
+  suppressed and block new invitations and resends, and the Failed addresses administration
+  screen lists them with reason, count and last-bounce time. Suppression is organization-scoped.
+  Users with `user.manage` can clear a hard bounce block from that screen with a two-step
+  confirmation; clear history (who and when) is shown and the change is audited. Optional IMAP
+  delivery status notification (DSN) ingestion adds automatic bounce processing; queued email
+  sends one expiry reminder without extending invitation expiry. Email data older than the
+  retention window is cleaned up while active suppressions and metrics are kept. `/health/metrics`
+  returns operational alerts for high bounce rate and repeated delivery failures. Delivery status
+  `delivered` is labelled "SMTP accepted" in the UI because final mailbox delivery is not confirmed. Invitation
+  acceptance is bound to OIDC login and requires a verified identity-provider email that matches
+  the invitation.
 - Tenant context derived from an active membership. The organization ID in the path is checked
   before tenant-local database settings are applied.
 - PostgreSQL RLS on all tenant-owned tables, enforced for a non-owner application database role.
@@ -81,25 +106,81 @@ Phase 2 backend delivers:
   `soa_entries`, plus tenant-aware catalog tables `frameworks` and `requirements`.
 - A Phase 2 synthetic seed manifest (`phase2-controls-demo`) with catalog requirements, demo
   controls, mappings, assessments and SoA entries.
-- Unit tests, PostgreSQL integration tests and frontend component tests for the ISMS workspace.
+- Server-side search, filtering and pagination for controls, catalog requirements and SoA entries.
+  The ISMS workspace loads each tab independently so large lists do not load or render all rows at
+  once; table results return `total`, `page` and `page_size` metadata.
+
+Phase 3 backend and frontend (first slice) deliver:
+
+- Synthetic risk categories and a tenant-scoped risk register with unique risk codes, optional
+  owner and treatment option, status history, category, review date and link counts.
+- Deterministic server-side scoring with model version `likelihood-impact-v1`: score =
+  likelihood × impact with values from 1 to 5. Inherent likelihood and impact are required;
+  residual values are optional but must be set or cleared together.
+- Risk-control links with `mitigating`, `detective` and `supporting` relationships, using PUT
+  upsert and DELETE unlink endpoints, with same-tenant control validation.
+- Treatment plans with owners, target dates and statuses `planned`, `in_progress`, `completed`
+  and `cancelled`. Allowed transitions are `planned` to `in_progress`, `completed` or `cancelled`,
+  and `in_progress` to `completed` or `cancelled`; final states reject changes with HTTP 409.
+- New permissions: `risk.read` and `risk.manage`. Organization Administrator receives both,
+  Auditor and Member receive `risk.read`.
+- New tenant-scoped tables protected by PostgreSQL RLS: `risk_categories`, `risks`,
+  `risk_controls`, `risk_treatments` and `risk_status_history`.
+- A Phase 3 synthetic seed manifest (`phase3-risk-demo`, version `phase3.1`) with categories,
+  demo risks, scores, control links, treatment plans and status history for both tenants.
+- Unit tests, PostgreSQL integration tests and frontend component tests for the risk register.
+
+The Phase 3 slice in this build covers risk categories, register/detail, scoring, risk-control
+links and treatment plans. Asset register links, risk acceptance approval workflow and dashboard
+widgets remain later Phase 3 slices.
+
+Phase 4 backend and frontend (first slice) deliver:
+
+- Tenant-scoped evidence records with optional same-tenant control and requirement references,
+  owner, source, collection and review dates, and statuses `draft`, `submitted`, `reviewed`,
+  `rejected`, `expired` and `archived`.
+- Private file versions uploaded as validated JSON base64 (PDF, PNG, JPEG, UTF-8 text, CSV,
+  JSON; default 5 MiB limit), stored with server-generated keys, SHA-256 checksums and
+  monotonically increasing version numbers. Existing versions are never replaced.
+- A review workflow: uploading a version moves evidence to `submitted`; `evidence.review` can
+  approve or reject with a note. Downloads are authenticated, audited and served as attachments
+  with `no-store` and `nosniff` headers.
+- New permissions: `evidence.read`, `evidence.manage` and `evidence.review`. Organization
+  Administrator receives all three; Auditor receives read and review; Member receives none.
+- New tenant-scoped tables protected by PostgreSQL RLS: `evidence_items` and `evidence_versions`.
+- A Phase 4 seed manifest (`phase4-evidence-access`, version `phase4.1`) adding evidence grants
+  to default roles. No synthetic evidence files are seeded.
+- An `/evidence` page with organization selector, permission-aware actions, create form, upload,
+  download and review controls.
+
+This Phase 4 slice uses a **local private filesystem storage adapter**
+(`EVIDENCE_STORAGE_PATH`). S3/MinIO object storage, malware scanning, evidence-control link
+management, audit links and the controlled document register are deferred to later Phase 4
+slices. Local filesystem storage is for development and tests only.
 
 The frontend includes Phase 1 administration screens at `/administration/memberships`,
-`/administration/invitations`, `/administration/roles` and `/administration/audit-events`, plus
-the Phase 2 ISMS workspace at `/controls`. The ISMS workspace shows the control register and
-detail, framework and requirement catalog, requirement mappings, assessments, status history
-and the Statement of Applicability with CSV export. In local `AUTH_MODE=dev`, choose a seeded
-subject in the Development identity selector on those screens to send `X-Dev-User`. The
-selector stores only the synthetic subject in `sessionStorage`; it is not a token. The frontend
-includes a minimal OIDC sign-in and sign-out flow at `/login` and an invitation acceptance page
-at `/invitations/accept`. Signed-in users can sign out from the top bar or the login page.
-Invitation acceptance requires OIDC sign-in; the local dev identity selector cannot accept
-invitations. Phases 3–6 are planned. See
-[docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+`/administration/invitations`, `/administration/failed-addresses`, `/administration/roles` and
+`/administration/audit-events`, the
+Phase 2 ISMS workspace at `/controls`, the Phase 3 risk register at `/risks` and the Phase 4
+evidence register at `/evidence`. The ISMS
+workspace shows the control register and detail, framework and requirement catalog, requirement
+mappings, assessments, status history and the Statement of Applicability with CSV export. The
+risk register shows scoring, status history, linked controls and treatment plans, and lets
+permitted users create and edit risks, link or remove controls and add or update treatment plans.
+The ISMS workspace provides search, status/owner/framework/applicability filters and page controls
+for the control register, catalog requirements and Statement of Applicability.
+In local `AUTH_MODE=dev`, choose a seeded subject in the Development identity selector on those
+screens to send `X-Dev-User`. The selector stores only the synthetic subject in
+`sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
+flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
+sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
+local dev identity selector cannot accept invitations. The remaining Phase 3 and Phase 4
+slices and Phases 5–7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Quick start with Docker Compose
 
-Requirements: Docker Desktop or Docker Engine with Compose v2, and free ports 5432, 8000 and 8080
-on `127.0.0.1`.
+Requirements: Docker Desktop or Docker Engine with Compose v2, and free ports 5432, 8000, 8080,
+1025 and 8025 on `127.0.0.1`.
 
 ```bash
 cp .env.example .env
@@ -112,7 +193,10 @@ Open:
 - Web application: <http://127.0.0.1:8080>
 - Tenant administration: <http://127.0.0.1:8080/administration/memberships>
 - Invitations: <http://127.0.0.1:8080/administration/invitations>
+- Failed email addresses: <http://127.0.0.1:8080/administration/failed-addresses>
+- Local captured email (Mailpit): <http://127.0.0.1:8025>
 - ISMS and controls: <http://127.0.0.1:8080/controls>
+- Risk register: <http://127.0.0.1:8080/risks>
 - Sign in: <http://127.0.0.1:8080/login>
 - API liveness: <http://127.0.0.1:8000/api/v1/health/live>
 - API readiness: <http://127.0.0.1:8000/api/v1/health/ready>
@@ -125,8 +209,10 @@ container receives only the limited application role URL and checks at startup t
 not a superuser, cannot bypass RLS and does not own tenant tables. Compose uses `AUTH_MODE=dev`,
 which is allowed only in local/test.
 
-In the local Compose stack, open the administration or ISMS screen and choose a Development
-identity such as `dev-acme-admin` or `dev-globex-admin`.
+In the local Compose stack, open the administration, ISMS or risk screen and choose a Development
+identity such as `dev-acme-admin` or `dev-globex-admin`. Invitation emails sent from the
+Invitations screen appear in the Mailpit inbox at <http://127.0.0.1:8025>; no manual link copy is
+needed.
 
 Try the seeded tenant API with the development identity header:
 
@@ -145,8 +231,9 @@ For detailed setup, configuration and troubleshooting, see [docs/DEPLOYMENT.md](
 
 ## Local development without app containers
 
-Start PostgreSQL with `docker compose up -d db`, then run migrations, role bootstrap, seed and the
-API:
+Start PostgreSQL and the local Mailpit SMTP catcher with `docker compose up -d db mailpit`, then
+run migrations, role bootstrap, seed and the API. Set `APP_PUBLIC_URL=http://127.0.0.1:5173` in
+`.env` so invitation links point to the Vite dev server:
 
 ```bash
 cp .env.example .env
@@ -300,15 +387,26 @@ bootstrap code under `app/core/` and `app/`.
 - Logs use allowlisted fields and safe stack frames. Request IDs are validated before use.
 - RBAC prevents self-suspension, self role changes and edits that remove permissions the caller
   does not hold. Callers cannot change permissions of a role assigned to their own membership.
-- Invitations store only a SHA-256 hash of a single-use, expiring token. The raw token is returned
-  once on creation or resend, is in the acceptance link's URL fragment rather than its query
-  string, and is sent to the invitation-login endpoint in a JSON body. It is never stored in
-  browser storage. Only a verified identity-provider email matching a pending invitation can
-  accept it. Invitation creation, resend, acceptance, revocation and expiry are audited.
+- Invitations store only a SHA-256 hash of a single-use, expiring token. Create and resend only
+  enqueue email in a tenant-scoped outbox; a background worker generates the raw token at delivery
+  time and sends it only in the acceptance link by email. The outbox stores no raw token. Invitation
+  email requests are rate limited per recipient address across organizations, with a resend
+  cooldown; the limiter stores only a recipient hash. API responses never return the raw token and
+  the administration screen does not receive or display it. The link puts the token in the URL
+  fragment rather than its query string, and sends it to the invitation-login endpoint in a JSON
+  body. It is never stored in browser storage. Only a verified identity-provider email matching a
+  pending invitation can accept it. Invitation creation, resend, acceptance, revocation and expiry
+  are audited. Bounce reports require the shared `X-Bounce-Secret` header and match the tenant,
+  invitation and recipient; hard bounces suppress the address for future create and resend
+  requests, soft bounces never downgrade a hard bounce, and bounce audit events contain no
+  recipient email, token or SMTP text.
 - ISMS catalog, controls, mappings, assessments, status history and SoA entries enforce tenant
   context with RLS. Global synthetic catalog rows are read-only for the application role. Control
   creation, updates, mappings, assessments and SoA changes validate same-tenant references and
   record audit events. SoA CSV export requires `soa.export` and is audited.
+- Risk categories, risks, risk-control links, treatment plans and status history enforce tenant
+  context with RLS and composite tenant foreign keys. Risk create/update, control link upsert and
+  removal, and treatment create/update validate same-tenant references and record audit events.
 - Audit events are append-only for the application role and tenant-scoped by RLS. The database
   checks that the actor user and actor membership match.
 - The API container runs as a non-root user. Dependencies and container base images are pinned by
@@ -316,14 +414,15 @@ bootstrap code under `app/core/` and `app/`.
 - Secrets and attachment folders are ignored by Git. `.env.example` holds local placeholders only.
 
 Phase 1 has minimal frontend login, logout, invitation management, invitation acceptance and
-administration screens, but no email delivery, file storage or configured production identity
-provider onboarding. Do not expose this build to real data.
+administration screens. Invitation email uses operator-configured SMTP; local Compose captures
+messages in Mailpit. File storage and configured production identity provider onboarding are not
+included. Do not expose this build to real data.
 
 ## Synthetic data
 
 `python -m app.seed` is idempotent and refuses to run outside `local` and `test`. It records the
-Phase 0 `foundation-scaffold` seed, a Phase 1 manifest and a Phase 2 manifest. The Phase 1
-manifest creates:
+Phase 0 `foundation-scaffold` seed, a Phase 1 manifest, a Phase 2 manifest and a Phase 3 manifest.
+The Phase 1 manifest creates:
 
 | Organization slug | Users (development subjects) | Default roles |
 | --- | --- | --- |
@@ -332,7 +431,10 @@ manifest creates:
 
 The Phase 2 manifest (`phase2-controls-demo`) adds synthetic global frameworks and requirements,
 demo controls with owners and mappings, assessments, status history and SoA entries for the demo
-organizations, plus Phase 2 permission grants for the default roles.
+organizations, plus Phase 2 permission grants for the default roles. The Phase 3 manifest
+(`phase3-risk-demo`, version `phase3.1`) adds risk categories, demo risks with inherent and
+residual scores, control links, treatment plans and initial status history, plus Phase 3 risk
+permission grants for the default roles.
 
 All emails use synthetic `.test` addresses. The development identity seam accepts `X-Dev-User`
 with a synthetic subject only when `AUTH_MODE=dev` in local/test. Do not load real employee,
@@ -340,18 +442,23 @@ customer, supplier or infrastructure data.
 
 ## Known limitations
 
-- Minimal frontend OIDC login, logout and invitation screens exist. Email delivery of invitation
-  links is not implemented; an administrator copies the one-time link. The OIDC and invitation
-  flows are tested with a synthetic provider; connect a real provider only in an approved
-  environment.
-- Tenant administration screens cover memberships, invitations, roles and audit events. The ISMS
-  workspace at `/controls` covers the Phase 2 catalog, controls, assessments and SoA. Risk,
-  evidence, audit, action and document modules remain non-interactive and marked “Planned”.
+- Minimal frontend OIDC login, logout and invitation screens exist. Invitation email delivery
+  uses SMTP; local Compose captures messages in Mailpit instead of delivering them externally.
+  Production SMTP credentials and automatic relay bounce ingestion are not implemented; bounce
+  reports use the authenticated webhook. The OIDC and invitation flows are tested with a
+  synthetic provider; connect a real provider only in an approved environment.
+- Tenant administration screens cover memberships, invitations, failed email addresses, roles
+  and audit events. The ISMS
+  workspace at `/controls` covers the Phase 2 catalog, controls, assessments and SoA. The risk
+  register at `/risks` covers risk categories, scoring, risk-control links and treatment plans.
+  Evidence, audit, action and document modules remain non-interactive and marked “Planned”.
 - Authentication endpoints do not yet have distributed rate limiting or real identity-provider
   configuration examples for each deployment profile.
-- No risk, evidence, audit, action or document modules yet. The Phase 2 ISMS workspace covers
-  controls, assessments and SoA only.
-- No MinIO, Redis, background worker or exports yet. They arrive when a phase needs them.
+- The Phase 3 slice does not yet include an asset register, risk acceptance approval workflow or
+  dashboard widgets; these remain later Phase 3 work. Evidence, audit, action and document modules
+  are not started.
+- No MinIO, Redis or separate worker deployment yet. Invitation email uses an in-process worker
+  and a PostgreSQL outbox. Export jobs and other background work remain future additions.
 - Container image scanning is part of the Phase 7 release hardening job, not Phase 1 CI.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production
   configuration.

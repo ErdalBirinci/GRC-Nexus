@@ -396,3 +396,329 @@ async def test_soa_entries_update_export_and_permissions(
     actions = [item["action"] for item in audit.json()["items"]]
     assert "soa.updated" in actions
     assert "soa.exported" in actions
+
+
+@pytest.mark.asyncio
+async def test_controls_search_filter_and_pagination(
+    rls_client: httpx.AsyncClient, phase1_data: dict[str, object]
+) -> None:
+    organizations = phase1_data["organizations"]
+    memberships = phase1_data["memberships"]
+    assert isinstance(organizations, dict)
+    assert isinstance(memberships, dict)
+    org_a = organizations["synthetic-acme"]
+    org_b = organizations["synthetic-globex"]
+    admin_headers = headers("dev-acme-admin")
+    control_base = f"/api/v1/organizations/{org_a}/controls"
+    admin_membership_id = memberships[("synthetic-acme", "dev-acme-admin")]
+    member_membership_id = memberships[("synthetic-acme", "dev-acme-member")]
+
+    for payload in (
+        {
+            "control_code": "ACME-CTL-011",
+            "title": "Synthetic network filtering",
+            "description": "Filter synthetic network traffic at the demo boundary.",
+            "control_domain": "Network",
+            "owner_membership_id": str(member_membership_id),
+            "implementation_status": "planned",
+        },
+        {
+            "control_code": "ACME-CTL-012",
+            "title": "100% synthetic coverage review",
+            "description": "Review synthetic coverage samples.",
+            "control_domain": "Assurance",
+            "owner_membership_id": str(admin_membership_id),
+            "implementation_status": "implemented",
+        },
+        {
+            "control_code": "ACME-CTL-013",
+            "title": "Synthetic vendor filter review",
+            "description": "Review synthetic vendor records.",
+            "control_domain": "Third party",
+            "owner_membership_id": str(member_membership_id),
+            "implementation_status": "planned",
+        },
+    ):
+        created = await rls_client.post(control_base, headers=admin_headers, json=payload)
+        assert created.status_code == 201
+
+    first_page = await rls_client.get(
+        control_base,
+        headers=headers("dev-acme-member"),
+        params={"page": 1, "page_size": 2},
+    )
+    assert first_page.status_code == 200
+    first_body = first_page.json()
+    assert first_body["total"] == 5
+    assert first_body["page"] == 1
+    assert first_body["page_size"] == 2
+    assert [item["control_code"] for item in first_body["items"]] == [
+        "ACME-CTL-001",
+        "ACME-CTL-002",
+    ]
+
+    second_page = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"page": 2, "page_size": 2}
+    )
+    assert second_page.status_code == 200
+    assert [item["control_code"] for item in second_page.json()["items"]] == [
+        "ACME-CTL-011",
+        "ACME-CTL-012",
+    ]
+
+    third_page = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"page": 3, "page_size": 2}
+    )
+    assert third_page.status_code == 200
+    assert [item["control_code"] for item in third_page.json()["items"]] == ["ACME-CTL-013"]
+    assert third_page.json()["total"] == 5
+
+    beyond_last = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"page": 4, "page_size": 2}
+    )
+    assert beyond_last.status_code == 200
+    assert beyond_last.json()["items"] == []
+    assert beyond_last.json()["total"] == 5
+
+    search = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"q": "  NETWORK  "}
+    )
+    assert search.status_code == 200
+    search_body = search.json()
+    assert search_body["total"] == 1
+    assert [item["control_code"] for item in search_body["items"]] == ["ACME-CTL-011"]
+
+    literal_percent = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"q": "%"}
+    )
+    assert literal_percent.status_code == 200
+    assert literal_percent.json()["total"] == 1
+    assert literal_percent.json()["items"][0]["control_code"] == "ACME-CTL-012"
+
+    literal_underscore = await rls_client.get(
+        control_base, headers=headers("dev-acme-member"), params={"q": "_"}
+    )
+    assert literal_underscore.status_code == 200
+    assert literal_underscore.json()["total"] == 0
+
+    by_status = await rls_client.get(
+        control_base,
+        headers=headers("dev-acme-member"),
+        params={"implementation_status": "planned"},
+    )
+    assert by_status.status_code == 200
+    assert by_status.json()["total"] == 2
+    assert [item["control_code"] for item in by_status.json()["items"]] == [
+        "ACME-CTL-011",
+        "ACME-CTL-013",
+    ]
+
+    by_owner = await rls_client.get(
+        control_base,
+        headers=headers("dev-acme-member"),
+        params={"owner_membership_id": str(member_membership_id)},
+    )
+    assert by_owner.status_code == 200
+    assert by_owner.json()["total"] == 3
+    assert [item["control_code"] for item in by_owner.json()["items"]] == [
+        "ACME-CTL-002",
+        "ACME-CTL-011",
+        "ACME-CTL-013",
+    ]
+
+    combined = await rls_client.get(
+        control_base,
+        headers=headers("dev-acme-member"),
+        params={
+            "q": "network",
+            "implementation_status": "planned",
+            "owner_membership_id": str(member_membership_id),
+        },
+    )
+    assert combined.status_code == 200
+    assert combined.json()["total"] == 1
+    assert combined.json()["items"][0]["control_code"] == "ACME-CTL-011"
+
+    for invalid_params in (
+        {"page": 0},
+        {"page_size": 101},
+        {"implementation_status": "unknown"},
+        {"owner_membership_id": "not-a-uuid"},
+    ):
+        invalid = await rls_client.get(
+            control_base, headers=headers("dev-acme-member"), params=invalid_params
+        )
+        assert invalid.status_code == 422
+
+    globex_results = await rls_client.get(
+        f"/api/v1/organizations/{org_b}/controls",
+        headers=headers("dev-globex-admin"),
+        params={"q": "network"},
+    )
+    assert globex_results.status_code == 200
+    assert globex_results.json()["total"] == 0
+    assert globex_results.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_requirements_and_soa_search_filter_and_pagination(
+    rls_client: httpx.AsyncClient, phase1_data: dict[str, object]
+) -> None:
+    organizations = phase1_data["organizations"]
+    frameworks = phase1_data["frameworks"]
+    assert isinstance(organizations, dict)
+    assert isinstance(frameworks, dict)
+    org_a = organizations["synthetic-acme"]
+    org_b = organizations["synthetic-globex"]
+    requirements_base = f"/api/v1/organizations/{org_a}/requirements"
+    soa_base = f"/api/v1/organizations/{org_a}/soa"
+    baseline_id = frameworks["synthetic-baseline"]
+    cloud_id = frameworks["synthetic-cloud"]
+
+    requirement_page = await rls_client.get(
+        requirements_base,
+        headers=headers("dev-acme-member"),
+        params={"page": 2, "page_size": 2},
+    )
+    assert requirement_page.status_code == 200
+    requirement_body = requirement_page.json()
+    assert requirement_body["total"] == 6
+    assert requirement_body["page"] == 2
+    assert requirement_body["page_size"] == 2
+    assert [item["requirement_code"] for item in requirement_body["items"]] == [
+        "INC-01",
+        "OPS-01",
+    ]
+
+    requirement_search = await rls_client.get(
+        requirements_base,
+        headers=headers("dev-acme-member"),
+        params={"q": "IDENTITY"},
+    )
+    assert requirement_search.status_code == 200
+    assert requirement_search.json()["total"] == 1
+    assert requirement_search.json()["items"][0]["requirement_code"] == "IAM-01"
+
+    requirement_framework = await rls_client.get(
+        requirements_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(baseline_id)},
+    )
+    assert requirement_framework.status_code == 200
+    assert requirement_framework.json()["total"] == 4
+
+    requirement_combined = await rls_client.get(
+        requirements_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(cloud_id), "q": "logging"},
+    )
+    assert requirement_combined.status_code == 200
+    assert requirement_combined.json()["total"] == 1
+    assert requirement_combined.json()["items"][0]["requirement_code"] == "CLD-02"
+
+    for invalid_params in ({"page": 0}, {"page_size": 0}):
+        invalid = await rls_client.get(
+            requirements_base, headers=headers("dev-acme-member"), params=invalid_params
+        )
+        assert invalid.status_code == 422
+
+    soa_page = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"page": 2, "page_size": 2}
+    )
+    assert soa_page.status_code == 200
+    soa_body = soa_page.json()
+    assert soa_body["total"] == 6
+    assert soa_body["page"] == 2
+    assert soa_body["page_size"] == 2
+    assert [item["requirement"]["requirement_code"] for item in soa_body["items"]] == [
+        "INC-01",
+        "OPS-01",
+    ]
+
+    soa_search = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"q": "logging"}
+    )
+    assert soa_search.status_code == 200
+    assert soa_search.json()["total"] == 1
+    assert soa_search.json()["items"][0]["requirement"]["requirement_code"] == "CLD-02"
+
+    soa_applicable = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"applicability": "applicable"}
+    )
+    assert soa_applicable.status_code == 200
+    assert soa_applicable.json()["total"] == 2
+    assert [item["requirement"]["requirement_code"] for item in soa_applicable.json()["items"]] == [
+        "GOV-01",
+        "IAM-01",
+    ]
+
+    soa_not_assessed = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"applicability": "not_assessed"}
+    )
+    assert soa_not_assessed.status_code == 200
+    assert soa_not_assessed.json()["total"] == 3
+    assert [
+        item["requirement"]["requirement_code"] for item in soa_not_assessed.json()["items"]
+    ] == ["INC-01", "OPS-01", "CLD-02"]
+
+    soa_draft = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"approval_status": "draft"}
+    )
+    assert soa_draft.status_code == 200
+    assert soa_draft.json()["total"] == 4
+    assert [item["requirement"]["requirement_code"] for item in soa_draft.json()["items"]] == [
+        "IAM-01",
+        "INC-01",
+        "OPS-01",
+        "CLD-02",
+    ]
+
+    soa_approved = await rls_client.get(
+        soa_base, headers=headers("dev-acme-member"), params={"approval_status": "approved"}
+    )
+    assert soa_approved.status_code == 200
+    assert soa_approved.json()["total"] == 2
+
+    soa_combined = await rls_client.get(
+        soa_base,
+        headers=headers("dev-acme-member"),
+        params={"approval_status": "approved", "applicability": "applicable"},
+    )
+    assert soa_combined.status_code == 200
+    assert soa_combined.json()["total"] == 1
+    assert soa_combined.json()["items"][0]["requirement"]["requirement_code"] == "GOV-01"
+
+    soa_cloud = await rls_client.get(
+        soa_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(cloud_id)},
+    )
+    assert soa_cloud.status_code == 200
+    assert soa_cloud.json()["total"] == 2
+    assert [item["requirement"]["requirement_code"] for item in soa_cloud.json()["items"]] == [
+        "CLD-01",
+        "CLD-02",
+    ]
+
+    for invalid_params in (
+        {"page": 0},
+        {"page_size": 101},
+        {"applicability": "unknown"},
+        {"approval_status": "unknown"},
+    ):
+        invalid = await rls_client.get(
+            soa_base, headers=headers("dev-acme-member"), params=invalid_params
+        )
+        assert invalid.status_code == 422
+
+    globex_soa = await rls_client.get(
+        f"/api/v1/organizations/{org_b}/soa",
+        headers=headers("dev-globex-admin"),
+        params={"q": "incident"},
+    )
+    assert globex_soa.status_code == 200
+    assert globex_soa.json()["total"] == 1
+    assert globex_soa.json()["items"][0]["requirement"]["requirement_code"] == "INC-01"
+    assert [
+        control["control_code"] for control in globex_soa.json()["items"][0]["mapped_controls"]
+    ] == ["GLX-CTL-001"]

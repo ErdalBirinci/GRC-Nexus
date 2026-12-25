@@ -15,11 +15,14 @@ from app.modules.isms.schemas import (
     ControlCreate,
     ControlDetailRead,
     ControlListResponse,
+    ControlStatus,
     ControlUpdate,
     FrameworkListResponse,
     MappingRead,
     MappingUpsert,
     RequirementListResponse,
+    SoAApplicability,
+    SoAApprovalStatus,
     SoAItemRead,
     SoAListResponse,
     SoAUpsert,
@@ -41,18 +44,41 @@ async def list_requirements(
     context: Annotated[TenantContext, Depends(get_tenant_context)],
     session: Annotated[AsyncSession, Depends(get_session)],
     framework_id: Annotated[uuid.UUID | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> RequirementListResponse:
-    return RequirementListResponse(
-        items=await service.list_requirements(session, context, framework_id=framework_id)
+    items, total = await service.list_requirements(
+        session,
+        context,
+        framework_id=framework_id,
+        q=q,
+        page=page,
+        page_size=page_size,
     )
+    return RequirementListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/controls", response_model=ControlListResponse)
 async def list_controls(
     context: Annotated[TenantContext, Depends(get_tenant_context)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    implementation_status: Annotated[ControlStatus | None, Query()] = None,
+    owner_membership_id: Annotated[uuid.UUID | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> ControlListResponse:
-    return ControlListResponse(items=await service.list_controls(session, context))
+    items, total = await service.list_controls(
+        session,
+        context,
+        q=q,
+        implementation_status=implementation_status,
+        owner_membership_id=owner_membership_id,
+        page=page,
+        page_size=page_size,
+    )
+    return ControlListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.post("/controls", response_model=ControlDetailRead, status_code=201)
@@ -115,8 +141,24 @@ async def create_assessment(
 async def list_soa(
     context: Annotated[TenantContext, Depends(get_tenant_context)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    applicability: Annotated[SoAApplicability | None, Query()] = None,
+    approval_status: Annotated[SoAApprovalStatus | None, Query()] = None,
+    framework_id: Annotated[uuid.UUID | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> SoAListResponse:
-    return SoAListResponse(items=await service.list_soa(session, context))
+    items, total = await service.list_soa(
+        session,
+        context,
+        q=q,
+        applicability=applicability,
+        approval_status=approval_status,
+        framework_id=framework_id,
+        page=page,
+        page_size=page_size,
+    )
+    return SoAListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/soa/export")

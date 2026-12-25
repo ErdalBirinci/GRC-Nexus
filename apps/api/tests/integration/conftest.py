@@ -19,6 +19,7 @@ from alembic import command
 from app.core.config import AppEnvironment, AuthMode, Settings
 from app.core.database import create_engine, create_session_factory
 from app.db_bootstrap import ensure_app_role
+from app.modules.identity.invitation_email_worker import InvitationEmailWorker
 from app.modules.identity.models import (
     OrganizationMembership,
     Role,
@@ -27,16 +28,22 @@ from app.modules.identity.models import (
 from app.modules.isms.models import Framework, Requirement
 from app.modules.organizations.models import Organization
 from app.seed import run_all_seeds
+from tests.email_fake import RecordingEmailSender
 
 API_ROOT = Path(__file__).resolve().parents[2]
 APP_TEST_ROLE = "grc_nexus_app_test"
 APP_TEST_PASSWORD = "rls_test_only_not_a_secret"
 
 _TRUNCATE_SQL = text(
-    "TRUNCATE TABLE soa_entries, control_status_history, control_assessments, "
+    "TRUNCATE TABLE application_metrics, evidence_versions, evidence_items, risk_status_history, "
+    "risk_treatments, risk_controls, "
+    "risks, risk_categories, soa_entries, control_status_history, control_assessments, "
     "control_requirement_mappings, controls, requirements, frameworks, audit_events, "
-    "membership_roles, role_permissions, organization_invitations, organization_memberships, "
-    "roles, users, organizations, seed_runs, user_sessions, oidc_login_transactions"
+    "membership_roles, role_permissions, invitation_email_rate_limits, "
+    "invitation_email_reminders, email_bounce_reports, invitation_email_outbox, "
+    "failed_email_addresses, organization_invitations, "
+    "organization_memberships, roles, users, organizations, seed_runs, user_sessions, "
+    "oidc_login_transactions"
 )
 
 
@@ -83,6 +90,11 @@ async def clean_database(database_url: str) -> None:
 
 
 @pytest.fixture
+def email_sender() -> RecordingEmailSender:
+    return RecordingEmailSender()
+
+
+@pytest.fixture
 async def owner_session_factory(
     database_url: str,
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
@@ -110,12 +122,39 @@ async def app_database_url(database_url: str) -> str:
 
 
 @pytest.fixture
+async def email_worker(
+    app_database_url: str, email_sender: RecordingEmailSender
+) -> AsyncIterator[InvitationEmailWorker]:
+    settings = Settings(
+        _env_file=None,
+        app_env=AppEnvironment.TEST,
+        auth_mode=AuthMode.DISABLED,
+        database_url=app_database_url,
+        cors_origins="http://allowed.example",
+        app_public_url="http://allowed.example",
+        log_level="WARNING",
+        api_docs_enabled=False,
+    )
+    engine = create_engine(settings)
+    try:
+        yield InvitationEmailWorker(create_session_factory(engine), email_sender, settings)
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
 async def phase1_data(
     clean_database: None,
     owner_session_factory: async_sessionmaker[AsyncSession],
 ) -> dict[str, Any]:
     outcomes = await run_all_seeds(owner_session_factory)
-    assert [outcome.status for outcome in outcomes] == ["applied", "applied", "applied"]
+    assert [outcome.status for outcome in outcomes] == [
+        "applied",
+        "applied",
+        "applied",
+        "applied",
+        "applied",
+    ]
 
     async with owner_session_factory() as session:
         organizations = {

@@ -12,6 +12,8 @@ def test_seed_cli_refuses_to_run_outside_local_and_test(
         app_env=AppEnvironment.PRODUCTION,
         auth_mode=AuthMode.DISABLED,
         database_url="postgresql+asyncpg://grc_nexus:test_only_not_a_secret@db.internal:5432/grc_nexus",
+        app_public_url="https://grc.example.test",
+        smtp_security="starttls",
         log_level="WARNING",
     )
     monkeypatch.setattr(seed, "get_settings", lambda: production)
