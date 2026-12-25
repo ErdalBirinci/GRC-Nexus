@@ -79,7 +79,14 @@ async def verify_runtime_database_role(engine: AsyncEngine) -> None:
                           'membership_roles',
                           'audit_events',
                           'oidc_login_transactions',
-                          'user_sessions'
+                          'user_sessions',
+                          'frameworks',
+                          'requirements',
+                          'controls',
+                          'control_requirement_mappings',
+                          'control_assessments',
+                          'control_status_history',
+                          'soa_entries'
                       )
                 )
                 """

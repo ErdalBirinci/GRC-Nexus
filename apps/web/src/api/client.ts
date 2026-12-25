@@ -46,6 +46,26 @@ function isErrorEnvelope(value: unknown): value is ErrorEnvelope {
   return typeof error === "object" && error !== null;
 }
 
+export function apiErrorFromEnvelope(
+  data: unknown,
+  status: number,
+  requestId: string | null,
+): ApiError {
+  const envelope = isErrorEnvelope(data) ? data : null;
+  const code = typeof envelope?.error.code === "string" ? envelope.error.code : "http_error";
+  const message =
+    typeof envelope?.error.message === "string"
+      ? envelope.error.message
+      : `The API returned HTTP ${status}.`;
+  const envelopeRequestId =
+    typeof envelope?.error.request_id === "string" ? envelope.error.request_id : null;
+  return new ApiError(message, {
+    status,
+    code,
+    requestId: envelopeRequestId ?? requestId,
+  });
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const { acceptedStatuses = [], csrfToken, ...init } = options;
   const headers = new Headers(init.headers);
@@ -91,19 +111,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   if (!response.ok && !acceptedStatuses.includes(response.status)) {
-    const envelope = isErrorEnvelope(data) ? data : null;
-    const code = typeof envelope?.error.code === "string" ? envelope.error.code : "http_error";
-    const message =
-      typeof envelope?.error.message === "string"
-        ? envelope.error.message
-        : `The API returned HTTP ${response.status}.`;
-    const envelopeRequestId =
-      typeof envelope?.error.request_id === "string" ? envelope.error.request_id : null;
-    throw new ApiError(message, {
-      status: response.status,
-      code,
-      requestId: envelopeRequestId ?? responseRequestId,
-    });
+    throw apiErrorFromEnvelope(data, response.status, responseRequestId);
   }
 
   if (data === null) {

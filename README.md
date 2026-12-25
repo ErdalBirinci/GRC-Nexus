@@ -4,12 +4,15 @@ GRC Nexus is a multi-tenant enterprise governance, risk and compliance workspace
 requirements, controls, risks, evidence, audits and corrective actions in one system of record.
 
 This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
-foundation** and minimal frontend tenant administration screens. Phase 1 adds organizations,
-users and memberships, roles and permissions, tenant context, PostgreSQL row-level security
-(RLS), audit events, OIDC login with PKCE, and server-managed sessions with CSRF protection.
-The administration screens cover memberships, invitations, roles and audit events. A minimal
-frontend OIDC sign-in and sign-out flow is available at `/login`, and invitation acceptance is
-available at `/invitations/accept`. Email delivery is not part of this build.
+foundation** and **Phase 2 ISMS and control management**. Phase 1 adds organizations, users and
+memberships, roles and permissions, tenant context, PostgreSQL row-level security (RLS), audit
+events, OIDC login with PKCE, and server-managed sessions with CSRF protection. Phase 2 adds a
+synthetic framework and requirement catalog, a control register with ownership and requirement
+mappings, assessment workflow and status history, and the Statement of Applicability with CSV
+export. The administration screens cover memberships, invitations, roles and audit events. The
+ISMS workspace is available at `/controls`. A minimal frontend OIDC sign-in and sign-out flow is
+available at `/login`, and invitation acceptance is available at `/invitations/accept`.
+Email delivery is not part of this build.
 
 > **Important:** Use synthetic demo data only. This build is not production-ready and makes no
 > claim of certification, legal compliance or security approval.
@@ -59,14 +62,38 @@ Phase 1 backend delivers:
 - Unit and PostgreSQL integration tests, including two-tenant API isolation, RLS behavior with
   pooled connections, RBAC, privilege-escalation denials and append-only audit checks.
 
-The frontend includes minimal Phase 1 administration screens at `/administration/memberships`,
-`/administration/invitations`, `/administration/roles` and `/administration/audit-events`. In
-local `AUTH_MODE=dev`, choose a seeded subject in the Development identity selector on those
-screens to send `X-Dev-User`. The selector stores only the synthetic subject in
-`sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
-flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
-sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
-local dev identity selector cannot accept invitations. Phases 2–6 are planned. See
+Phase 2 backend delivers:
+
+- Synthetic global framework and requirement catalog metadata with tenant-scoped reads. Global
+  catalog rows are read-only for the application role; tenant-local catalog rows remain possible.
+- A control register with unique control codes, ownership by active organization membership,
+  implementation status, review dates and requirement mappings with rationale, confidence and
+  review status.
+- An assessment workflow that records assessment history, updates control status and stores
+  append-style status history entries. Assessment and status changes are audited.
+- Statement of Applicability entries with applicability, rationale, approval status and approver.
+  The CSV export requires `soa.export` and records a `soa.exported` audit event.
+- New permissions: `framework.read`, `control.read`, `control.manage`, `assessment.manage` and
+  `soa.export`. Default seeded roles receive the Phase 2 read and management permissions
+  appropriate to their role.
+- New tenant-scoped tables protected by PostgreSQL RLS: `controls`,
+  `control_requirement_mappings`, `control_assessments`, `control_status_history` and
+  `soa_entries`, plus tenant-aware catalog tables `frameworks` and `requirements`.
+- A Phase 2 synthetic seed manifest (`phase2-controls-demo`) with catalog requirements, demo
+  controls, mappings, assessments and SoA entries.
+- Unit tests, PostgreSQL integration tests and frontend component tests for the ISMS workspace.
+
+The frontend includes Phase 1 administration screens at `/administration/memberships`,
+`/administration/invitations`, `/administration/roles` and `/administration/audit-events`, plus
+the Phase 2 ISMS workspace at `/controls`. The ISMS workspace shows the control register and
+detail, framework and requirement catalog, requirement mappings, assessments, status history
+and the Statement of Applicability with CSV export. In local `AUTH_MODE=dev`, choose a seeded
+subject in the Development identity selector on those screens to send `X-Dev-User`. The
+selector stores only the synthetic subject in `sessionStorage`; it is not a token. The frontend
+includes a minimal OIDC sign-in and sign-out flow at `/login` and an invitation acceptance page
+at `/invitations/accept`. Signed-in users can sign out from the top bar or the login page.
+Invitation acceptance requires OIDC sign-in; the local dev identity selector cannot accept
+invitations. Phases 3–6 are planned. See
 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Quick start with Docker Compose
@@ -85,6 +112,7 @@ Open:
 - Web application: <http://127.0.0.1:8080>
 - Tenant administration: <http://127.0.0.1:8080/administration/memberships>
 - Invitations: <http://127.0.0.1:8080/administration/invitations>
+- ISMS and controls: <http://127.0.0.1:8080/controls>
 - Sign in: <http://127.0.0.1:8080/login>
 - API liveness: <http://127.0.0.1:8000/api/v1/health/live>
 - API readiness: <http://127.0.0.1:8000/api/v1/health/ready>
@@ -97,8 +125,8 @@ container receives only the limited application role URL and checks at startup t
 not a superuser, cannot bypass RLS and does not own tenant tables. Compose uses `AUTH_MODE=dev`,
 which is allowed only in local/test.
 
-In the local Compose stack, open the administration screen and choose a Development identity
-such as `dev-acme-admin` or `dev-globex-admin`.
+In the local Compose stack, open the administration or ISMS screen and choose a Development
+identity such as `dev-acme-admin` or `dev-globex-admin`.
 
 Try the seeded tenant API with the development identity header:
 
@@ -226,8 +254,8 @@ local database.
 ```
 
 Backend modules live under `apps/api/app/modules/`. Phase 1 adds `organizations`, `identity` and
-`audit` modules plus shared tenant, permission, audit and bootstrap code under `app/core/` and
-`app/`.
+`audit` modules, and Phase 2 adds the `isms` module, plus shared tenant, permission, audit and
+bootstrap code under `app/core/` and `app/`.
 
 ## Security baseline
 
@@ -256,6 +284,10 @@ Backend modules live under `apps/api/app/modules/`. Phase 1 adds `organizations`
   string, and is sent to the invitation-login endpoint in a JSON body. It is never stored in
   browser storage. Only a verified identity-provider email matching a pending invitation can
   accept it. Invitation creation, resend, acceptance, revocation and expiry are audited.
+- ISMS catalog, controls, mappings, assessments, status history and SoA entries enforce tenant
+  context with RLS. Global synthetic catalog rows are read-only for the application role. Control
+  creation, updates, mappings, assessments and SoA changes validate same-tenant references and
+  record audit events. SoA CSV export requires `soa.export` and is audited.
 - Audit events are append-only for the application role and tenant-scoped by RLS. The database
   checks that the actor user and actor membership match.
 - The API container runs as a non-root user. Dependencies and container base images are pinned by
@@ -269,12 +301,17 @@ provider onboarding. Do not expose this build to real data.
 ## Synthetic data
 
 `python -m app.seed` is idempotent and refuses to run outside `local` and `test`. It records the
-Phase 0 `foundation-scaffold` seed and adds a second synthetic manifest with:
+Phase 0 `foundation-scaffold` seed, a Phase 1 manifest and a Phase 2 manifest. The Phase 1
+manifest creates:
 
 | Organization slug | Users (development subjects) | Default roles |
 | --- | --- | --- |
 | `synthetic-acme` | `dev-acme-admin`, `dev-acme-member`, `dev-acme-auditor` | Organization Administrator, Member, Auditor |
 | `synthetic-globex` | `dev-globex-admin`, `dev-globex-member` | Organization Administrator, Member |
+
+The Phase 2 manifest (`phase2-controls-demo`) adds synthetic global frameworks and requirements,
+demo controls with owners and mappings, assessments, status history and SoA entries for the demo
+organizations, plus Phase 2 permission grants for the default roles.
 
 All emails use synthetic `.test` addresses. The development identity seam accepts `X-Dev-User`
 with a synthetic subject only when `AUTH_MODE=dev` in local/test. Do not load real employee,
@@ -286,11 +323,13 @@ customer, supplier or infrastructure data.
   links is not implemented; an administrator copies the one-time link. The OIDC and invitation
   flows are tested with a synthetic provider; connect a real provider only in an approved
   environment.
-- Tenant administration screens cover memberships, invitations, roles and audit events only.
-  Other business modules remain non-interactive and marked “Planned”.
+- Tenant administration screens cover memberships, invitations, roles and audit events. The ISMS
+  workspace at `/controls` covers the Phase 2 catalog, controls, assessments and SoA. Risk,
+  evidence, audit, action and document modules remain non-interactive and marked “Planned”.
 - Authentication endpoints do not yet have distributed rate limiting or real identity-provider
   configuration examples for each deployment profile.
-- No control, risk, evidence, audit, action or document modules yet.
+- No risk, evidence, audit, action or document modules yet. The Phase 2 ISMS workspace covers
+  controls, assessments and SoA only.
 - No MinIO, Redis, background worker or exports yet. They arrive when a phase needs them.
 - Container image scanning is part of the Phase 7 release hardening job, not Phase 1 CI.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production

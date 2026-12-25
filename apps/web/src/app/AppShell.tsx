@@ -19,6 +19,9 @@ const administrationLinks = [
 ] as const;
 
 function pageLabelForPath(pathname: string): string {
+  if (pathname.startsWith("/controls")) {
+    return "ISMS & Controls";
+  }
   if (pathname.startsWith("/administration/memberships")) {
     return "Memberships";
   }
@@ -100,6 +103,26 @@ function OverviewIcon() {
       <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
       <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
       <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+function ControlsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 3.5 19 6v5.3c0 4.2-2.8 7.4-7 9.2-4.2-1.8-7-5-7-9.2V6l7-2.5Z" />
+      <path d="M8.5 9.5h7M8.5 13h7M8.5 16.5h4" />
     </svg>
   );
 }
@@ -298,6 +321,18 @@ export function AppShell() {
                   <OverviewIcon />
                 </span>
                 <span>Overview</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/controls"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ControlsIcon />
+                </span>
+                <span>ISMS &amp; Controls</span>
               </NavLink>
             </li>
           </ul>

@@ -24,6 +24,7 @@ from app.modules.identity.models import (
     Role,
     User,
 )
+from app.modules.isms.models import Framework, Requirement
 from app.modules.organizations.models import Organization
 from app.seed import run_all_seeds
 
@@ -32,9 +33,10 @@ APP_TEST_ROLE = "grc_nexus_app_test"
 APP_TEST_PASSWORD = "rls_test_only_not_a_secret"
 
 _TRUNCATE_SQL = text(
-    "TRUNCATE TABLE audit_events, membership_roles, role_permissions, "
-    "organization_invitations, organization_memberships, roles, users, organizations, "
-    "seed_runs, user_sessions, oidc_login_transactions"
+    "TRUNCATE TABLE soa_entries, control_status_history, control_assessments, "
+    "control_requirement_mappings, controls, requirements, frameworks, audit_events, "
+    "membership_roles, role_permissions, organization_invitations, organization_memberships, "
+    "roles, users, organizations, seed_runs, user_sessions, oidc_login_transactions"
 )
 
 
@@ -113,7 +115,7 @@ async def phase1_data(
     owner_session_factory: async_sessionmaker[AsyncSession],
 ) -> dict[str, Any]:
     outcomes = await run_all_seeds(owner_session_factory)
-    assert [outcome.status for outcome in outcomes] == ["applied", "applied"]
+    assert [outcome.status for outcome in outcomes] == ["applied", "applied", "applied"]
 
     async with owner_session_factory() as session:
         organizations = {
@@ -152,9 +154,23 @@ async def phase1_data(
                 )
             ).all()
         }
+        frameworks = {
+            code: framework_id
+            for framework_id, code in (
+                await session.execute(select(Framework.id, Framework.code))
+            ).all()
+        }
+        requirements = {
+            requirement_code: requirement_id
+            for requirement_id, requirement_code in (
+                await session.execute(select(Requirement.id, Requirement.requirement_code))
+            ).all()
+        }
     return {
         "organizations": organizations,
         "users": users,
         "roles": roles,
         "memberships": memberships,
+        "frameworks": frameworks,
+        "requirements": requirements,
     }

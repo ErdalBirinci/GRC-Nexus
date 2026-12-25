@@ -29,6 +29,13 @@ TABLE_GRANTS = {
     "organization_invitations": "SELECT, INSERT, UPDATE",
     "oidc_login_transactions": "SELECT, INSERT, UPDATE, DELETE",
     "user_sessions": "SELECT, INSERT, UPDATE",
+    "frameworks": "SELECT",
+    "requirements": "SELECT",
+    "controls": "SELECT, INSERT, UPDATE",
+    "control_requirement_mappings": "SELECT, INSERT, UPDATE",
+    "control_assessments": "SELECT, INSERT",
+    "control_status_history": "SELECT, INSERT",
+    "soa_entries": "SELECT, INSERT, UPDATE",
 }
 
 

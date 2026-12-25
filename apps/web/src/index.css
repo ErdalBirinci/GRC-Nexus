@@ -1024,6 +1024,11 @@
     border-color: var(--focus);
   }
 
+  .textarea {
+    min-height: 90px;
+    resize: vertical;
+  }
+
   .select:disabled {
     color: var(--text-faint);
     cursor: not-allowed;
@@ -1044,8 +1049,10 @@
     font-size: 0.86rem;
     font-weight: 500;
     text-decoration: none;
+    background: transparent;
     border: 1px solid transparent;
     border-radius: 9px;
+    cursor: pointer;
     transition:
       background-color 160ms ease,
       border-color 160ms ease,

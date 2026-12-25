@@ -11,6 +11,7 @@ import sys
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from pydantic import ValidationError
@@ -23,10 +24,21 @@ from app.core.database import create_engine, create_session_factory
 from app.modules.identity.models import (
     MembershipRole,
     OrganizationMembership,
+    Permission,
     Role,
+    RolePermission,
     User,
 )
 from app.modules.identity.service import DEFAULT_ROLE_DEFINITIONS, create_default_roles
+from app.modules.isms.models import (
+    Control,
+    ControlAssessment,
+    ControlRequirementMapping,
+    ControlStatusHistory,
+    Framework,
+    Requirement,
+    SoAEntry,
+)
 from app.modules.organizations.models import Organization
 from app.platform.models import SeedRun
 
@@ -49,6 +61,215 @@ MEMBERSHIP_SPECS = (
     ("acme", "dev-acme-auditor", "Auditor"),
     ("globex", "dev-globex-admin", "Organization Administrator"),
     ("globex", "dev-globex-member", "Member"),
+)
+
+FRAMEWORK_SPECS = (
+    (
+        "synthetic-baseline",
+        "Synthetic Information Security Baseline",
+        "GRC Nexus Synthetic Catalog",
+        "2026.1",
+        "Global",
+        "https://example.test/synthetic-baseline",
+        "Synthetic demo content only. No copyrighted standard text.",
+    ),
+    (
+        "synthetic-cloud",
+        "Synthetic Cloud Security Baseline",
+        "GRC Nexus Synthetic Catalog",
+        "2026.1",
+        "Global",
+        "https://example.test/synthetic-cloud",
+        "Synthetic demo content only. No copyrighted standard text.",
+    ),
+)
+
+REQUIREMENT_SPECS = (
+    (
+        "synthetic-baseline",
+        "GOV-01",
+        "Security roles and responsibilities",
+        "Synthetic requirement: define and review information security roles.",
+        "Synthetic baseline 2026.1, requirement GOV-01",
+    ),
+    (
+        "synthetic-baseline",
+        "IAM-01",
+        "Identity access reviews",
+        "Synthetic requirement: review user access at planned intervals.",
+        "Synthetic baseline 2026.1, requirement IAM-01",
+    ),
+    (
+        "synthetic-baseline",
+        "OPS-01",
+        "Backup monitoring",
+        "Synthetic requirement: monitor backup completion and failures.",
+        "Synthetic baseline 2026.1, requirement OPS-01",
+    ),
+    (
+        "synthetic-baseline",
+        "INC-01",
+        "Incident response exercises",
+        "Synthetic requirement: exercise incident response plans.",
+        "Synthetic baseline 2026.1, requirement INC-01",
+    ),
+    (
+        "synthetic-cloud",
+        "CLD-01",
+        "Cloud configuration baselines",
+        "Synthetic requirement: maintain approved cloud configuration baselines.",
+        "Synthetic cloud baseline 2026.1, requirement CLD-01",
+    ),
+    (
+        "synthetic-cloud",
+        "CLD-02",
+        "Cloud access logging",
+        "Synthetic requirement: collect and review cloud access logs.",
+        "Synthetic cloud baseline 2026.1, requirement CLD-02",
+    ),
+)
+
+CONTROL_SPECS = (
+    (
+        "acme",
+        "ACME-CTL-001",
+        "Access review control",
+        "Quarterly review of synthetic user access.",
+        "Access management",
+        "Preventive",
+        "dev-acme-admin",
+        "implemented",
+        date(2027, 6, 30),
+    ),
+    (
+        "acme",
+        "ACME-CTL-002",
+        "Backup monitoring",
+        "Monitor synthetic backup job completion and failures.",
+        "Operations",
+        "Detective",
+        "dev-acme-member",
+        "not_assessed",
+        date(2027, 3, 31),
+    ),
+    (
+        "globex",
+        "GLX-CTL-001",
+        "Incident response exercise",
+        "Run a synthetic tabletop incident response exercise.",
+        "Incident management",
+        "Corrective",
+        "dev-globex-admin",
+        "planned",
+        date(2027, 9, 30),
+    ),
+)
+
+MAPPING_SPECS = (
+    (
+        "acme",
+        "ACME-CTL-001",
+        "GOV-01",
+        "direct",
+        "Defines security role accountability for access reviews.",
+        "high",
+        "reviewed",
+        "dev-acme-admin",
+        "Synthetic baseline 2026.1, GOV-01",
+    ),
+    (
+        "acme",
+        "ACME-CTL-001",
+        "IAM-01",
+        "direct",
+        "Quarterly access reviews support the identity access requirement.",
+        "high",
+        "reviewed",
+        "dev-acme-admin",
+        "Synthetic baseline 2026.1, IAM-01",
+    ),
+    (
+        "acme",
+        "ACME-CTL-002",
+        "OPS-01",
+        "partial",
+        "Backup monitoring partially covers the backup requirement.",
+        "medium",
+        "unreviewed",
+        None,
+        "Synthetic baseline 2026.1, OPS-01",
+    ),
+    (
+        "globex",
+        "GLX-CTL-001",
+        "INC-01",
+        "direct",
+        "Tabletop exercise supports the incident response requirement.",
+        "medium",
+        "reviewed",
+        "dev-globex-admin",
+        "Synthetic baseline 2026.1, INC-01",
+    ),
+)
+
+ASSESSMENT_SPECS = (
+    (
+        "acme",
+        "ACME-CTL-001",
+        "dev-acme-admin",
+        "implemented",
+        "Quarterly access review",
+        "Synthetic assessment: the access review control is implemented.",
+        date(2027, 1, 15),
+        date(2027, 6, 30),
+    ),
+)
+
+PHASE2_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": (
+        "framework.read",
+        "control.read",
+        "control.manage",
+        "assessment.manage",
+        "soa.export",
+    ),
+    "Auditor": ("framework.read", "control.read", "soa.export"),
+    "Member": ("framework.read", "control.read"),
+}
+
+SOA_SPECS = (
+    (
+        "acme",
+        "GOV-01",
+        "applicable",
+        "Synthetic rationale: governance requirement applies to the demo organization.",
+        "approved",
+        "dev-acme-admin",
+    ),
+    (
+        "acme",
+        "IAM-01",
+        "applicable",
+        "Synthetic rationale: access review requirement applies to the demo organization.",
+        "draft",
+        None,
+    ),
+    (
+        "acme",
+        "CLD-01",
+        "not_applicable",
+        "Synthetic rationale: no cloud environment is in scope for this demo tenant.",
+        "approved",
+        "dev-acme-admin",
+    ),
+    (
+        "globex",
+        "INC-01",
+        "applicable",
+        "Synthetic rationale: incident response applies to the demo organization.",
+        "draft",
+        None,
+    ),
 )
 
 
@@ -86,6 +307,123 @@ def _phase1_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase2_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for code, name, publisher, version, jurisdiction, source_url, license_notes in FRAMEWORK_SPECS:
+        records.append(
+            {
+                "kind": "framework",
+                "code": code,
+                "name": name,
+                "publisher": publisher,
+                "version": version,
+                "jurisdiction": jurisdiction,
+                "source_url": source_url,
+                "license_notes": license_notes,
+            }
+        )
+    for framework_code, requirement_code, title, description, source_reference in REQUIREMENT_SPECS:
+        records.append(
+            {
+                "kind": "requirement",
+                "framework": framework_code,
+                "requirement_code": requirement_code,
+                "title": title,
+                "description": description,
+                "source_reference": source_reference,
+            }
+        )
+    for (
+        org_key,
+        control_code,
+        title,
+        description,
+        domain,
+        control_type,
+        owner_subject,
+        status,
+        review_date,
+    ) in CONTROL_SPECS:
+        records.append(
+            {
+                "kind": "control",
+                "organization": org_key,
+                "control_code": control_code,
+                "title": title,
+                "description": description,
+                "domain": domain,
+                "type": control_type,
+                "owner": owner_subject,
+                "status": status,
+                "review_date": review_date.isoformat(),
+            }
+        )
+    for (
+        org_key,
+        control_code,
+        requirement_code,
+        mapping_type,
+        rationale,
+        confidence,
+        review_status,
+        reviewer_subject,
+        source_reference,
+    ) in MAPPING_SPECS:
+        records.append(
+            {
+                "kind": "mapping",
+                "organization": org_key,
+                "control_code": control_code,
+                "requirement_code": requirement_code,
+                "mapping_type": mapping_type,
+                "rationale": rationale,
+                "confidence": confidence,
+                "review_status": review_status,
+                "reviewer": reviewer_subject,
+                "source_reference": source_reference,
+            }
+        )
+    for (
+        org_key,
+        control_code,
+        assessor_subject,
+        result,
+        scope,
+        notes,
+        assessment_date,
+        next_review_date,
+    ) in ASSESSMENT_SPECS:
+        records.append(
+            {
+                "kind": "assessment",
+                "organization": org_key,
+                "control_code": control_code,
+                "assessor": assessor_subject,
+                "result": result,
+                "scope": scope,
+                "notes": notes,
+                "assessment_date": assessment_date.isoformat(),
+                "next_review_date": next_review_date.isoformat(),
+            }
+        )
+    for org_key, requirement_code, applicability, rationale, approval_status, approver in SOA_SPECS:
+        records.append(
+            {
+                "kind": "soa_entry",
+                "organization": org_key,
+                "requirement_code": requirement_code,
+                "applicability": applicability,
+                "rationale": rationale,
+                "approval_status": approval_status,
+                "approver": approver,
+            }
+        )
+    for role_name, codes in PHASE2_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -119,7 +457,13 @@ PHASE1_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase1_records(),
 )
-SEED_MANIFESTS = (FOUNDATION_SEED, PHASE1_DEMO_SEED)
+PHASE2_DEMO_SEED = SeedManifest(
+    name="phase2-controls-demo",
+    version="phase2.1",
+    synthetic_only=True,
+    records=_phase2_records(),
+)
+SEED_MANIFESTS = (FOUNDATION_SEED, PHASE1_DEMO_SEED, PHASE2_DEMO_SEED)
 
 
 @dataclass(frozen=True)
@@ -205,10 +549,210 @@ async def _apply_phase1_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase2_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+
+    frameworks: dict[str, Framework] = {}
+    for code, name, publisher, version, jurisdiction, source_url, license_notes in FRAMEWORK_SPECS:
+        framework = Framework(
+            id=_seed_uuid(f"phase2:framework:{code}"),
+            tenant_id=None,
+            code=code,
+            name=name,
+            publisher=publisher,
+            version=version,
+            jurisdiction=jurisdiction,
+            source_url=source_url,
+            license_notes=license_notes,
+            effective_from=date(2026, 1, 1),
+            status="active",
+        )
+        session.add(framework)
+        frameworks[code] = framework
+        created += 1
+    await session.flush()
+
+    requirements: dict[str, Requirement] = {}
+    for framework_code, requirement_code, title, description, source_reference in REQUIREMENT_SPECS:
+        requirement = Requirement(
+            id=_seed_uuid(f"phase2:requirement:{requirement_code}"),
+            tenant_id=None,
+            framework_id=frameworks[framework_code].id,
+            requirement_code=requirement_code,
+            title=title,
+            description_or_summary=description,
+            source_reference=source_reference,
+            applicability_notes="Synthetic demo requirement for local testing.",
+            effective_from=date(2026, 1, 1),
+            status="active",
+        )
+        session.add(requirement)
+        requirements[requirement_code] = requirement
+        created += 1
+    await session.flush()
+
+    controls: dict[tuple[str, str], Control] = {}
+    for (
+        org_key,
+        control_code,
+        title,
+        description,
+        domain,
+        control_type,
+        owner_subject,
+        status,
+        review_date,
+    ) in CONTROL_SPECS:
+        control = Control(
+            id=_seed_uuid(f"phase2:control:{org_key}:{control_code}"),
+            tenant_id=organization_ids[org_key],
+            control_code=control_code,
+            title=title,
+            description=description,
+            control_domain=domain,
+            control_type=control_type,
+            owner_membership_id=_seed_uuid(f"membership:{org_key}:{owner_subject}"),
+            implementation_status=status,
+            review_date=review_date,
+        )
+        session.add(control)
+        controls[(org_key, control_code)] = control
+        created += 1
+    await session.flush()
+
+    for (
+        org_key,
+        control_code,
+        requirement_code,
+        mapping_type,
+        rationale,
+        confidence,
+        review_status,
+        reviewer_subject,
+        source_reference,
+    ) in MAPPING_SPECS:
+        reviewed_at = datetime.now(UTC) if reviewer_subject is not None else None
+        session.add(
+            ControlRequirementMapping(
+                id=_seed_uuid(f"phase2:mapping:{org_key}:{control_code}:{requirement_code}"),
+                tenant_id=organization_ids[org_key],
+                control_id=controls[(org_key, control_code)].id,
+                requirement_id=requirements[requirement_code].id,
+                mapping_type=mapping_type,
+                rationale=rationale,
+                confidence=confidence,
+                review_status=review_status,
+                source_reference=source_reference,
+                reviewed_by_membership_id=(
+                    _seed_uuid(f"membership:{org_key}:{reviewer_subject}")
+                    if reviewer_subject is not None
+                    else None
+                ),
+                reviewed_at=reviewed_at,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    for (
+        org_key,
+        control_code,
+        assessor_subject,
+        result,
+        scope,
+        notes,
+        assessment_date,
+        next_review_date,
+    ) in ASSESSMENT_SPECS:
+        control = controls[(org_key, control_code)]
+        assessment = ControlAssessment(
+            id=_seed_uuid(f"phase2:assessment:{org_key}:{control_code}:{assessment_date}"),
+            tenant_id=organization_ids[org_key],
+            control_id=control.id,
+            assessment_date=assessment_date,
+            assessor_membership_id=_seed_uuid(f"membership:{org_key}:{assessor_subject}"),
+            result=result,
+            scope=scope,
+            notes=notes,
+            next_review_date=next_review_date,
+        )
+        session.add(assessment)
+        session.add(
+            ControlStatusHistory(
+                id=_seed_uuid(f"phase2:history:{org_key}:{control_code}:{assessment_date}"),
+                tenant_id=organization_ids[org_key],
+                control_id=control.id,
+                from_status="not_assessed",
+                to_status=result,
+                changed_by_membership_id=_seed_uuid(f"membership:{org_key}:{assessor_subject}"),
+                source="assessment",
+                note=scope,
+            )
+        )
+        created += 2
+    await session.flush()
+
+    for org_key, requirement_code, applicability, rationale, approval_status, approver in SOA_SPECS:
+        approved_at = datetime.now(UTC) if approval_status == "approved" else None
+        session.add(
+            SoAEntry(
+                id=_seed_uuid(f"phase2:soa:{org_key}:{requirement_code}"),
+                tenant_id=organization_ids[org_key],
+                requirement_id=requirements[requirement_code].id,
+                applicability=applicability,
+                rationale=rationale,
+                approval_status=approval_status,
+                approved_by_membership_id=(
+                    _seed_uuid(f"membership:{org_key}:{approver}") if approver else None
+                ),
+                approved_at=approved_at,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_key, org_id in organization_ids.items():
+        for role_name, codes in PHASE2_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(f"Default role {role_name!r} is missing for {org_key}.")
+            for code in codes:
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
     PHASE1_DEMO_SEED.name: _apply_phase1_demo,
+    PHASE2_DEMO_SEED.name: _apply_phase2_demo,
 }
 
 
