@@ -1,0 +1,10 @@
+title = "GRC Nexus Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic local-only test placeholders"
+regexes = [
+  '''synthetic-bounce-signing-secret-0001''',
+]
