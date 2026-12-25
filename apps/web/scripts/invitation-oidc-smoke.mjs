@@ -1,166 +1,20 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import net from "node:net";
-import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright";
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const webDir = path.resolve(scriptDir, "..");
-const apiDir = path.resolve(webDir, "..", "api");
-
-const processes = new Map();
-const logs = new Map();
-
-function startProcess(name, command, args, options) {
-  const child = spawn(command, args, {
-    ...options,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: process.platform !== "win32",
-  });
-  processes.set(name, child);
-  let output = "";
-  const capture = (chunk) => {
-    output = (output + chunk.toString()).slice(-12000);
-    logs.set(name, output);
-  };
-  child.stdout.on("data", capture);
-  child.stderr.on("data", capture);
-  child.on("error", (error) => {
-    capture(`Process error: ${error.message}\n`);
-  });
-}
-
-function stopProcess(name) {
-  const child = processes.get(name);
-  processes.delete(name);
-  if (!child?.pid || child.exitCode !== null) {
-    return;
-  }
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-    return;
-  }
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch {
-    // The process already stopped.
-  }
-}
-
-function stopAllProcesses() {
-  for (const name of [...processes.keys()]) {
-    stopProcess(name);
-  }
-}
-
-function runCommand(command, args, options) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      ...options,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.on("error", (error) => reject(new Error(`${command} failed to start: ${error.message}`)));
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`${command} ${args.join(" ")} exited with ${code}\n${output}`));
-      }
-    });
-  });
-}
-
-function runUv(...args) {
-  return runCommand("uv", ["run", ...args], { cwd: apiDir });
-}
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (address && typeof address === "object") {
-          resolve(address.port);
-        } else {
-          reject(new Error("Could not get a free local port."));
-        }
-      });
-    });
-  });
-}
-
-async function waitForHttp(url, name, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastError = "";
-  while (Date.now() < deadline) {
-    const child = processes.get(name);
-    if (child && child.exitCode !== null) {
-      throw new Error(`${name} exited before becoming ready.\n${logs.get(name) ?? ""}`);
-    }
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return;
-      }
-      lastError = `HTTP ${response.status}`;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`${name} did not become ready at ${url}: ${lastError}\n${logs.get(name) ?? ""}`);
-}
-
-async function jsonRequest(url, options = {}) {
-  const response = await fetch(url, options);
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(
-      `Request failed: ${options.method ?? "GET"} ${url} -> ${response.status}: ${text.slice(0, 500)}`,
-    );
-  }
-  return JSON.parse(text);
-}
-
-function startApi(name, port, extraEnv) {
-  startProcess(
-    name,
-    "uv",
-    [
-      "run",
-      "uvicorn",
-      "app.main:app",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--no-access-log",
-    ],
-    {
-      cwd: apiDir,
-      env: {
-        ...process.env,
-        APP_ENV: "local",
-        LOG_LEVEL: "WARNING",
-        API_DOCS_ENABLED: "false",
-        ...extraEnv,
-      },
-    },
-  );
-}
+import {
+  apiDir,
+  getFreePort,
+  jsonRequest,
+  runSmoke,
+  runUv,
+  startApi,
+  startProcess,
+  startWeb,
+  waitForHttp,
+} from "./smoke-runtime.mjs";
 
 async function main() {
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
@@ -214,24 +68,7 @@ async function main() {
   });
   await waitForHttp(`${oidcApiUrl}/api/v1/health/ready`, "oidc-api");
 
-  startProcess(
-    "web",
-    process.execPath,
-    [
-      path.join(webDir, "node_modules", "vite", "bin", "vite.js"),
-      "--port",
-      String(webPort),
-      "--strictPort",
-      "--bypass-lock",
-    ],
-    {
-      cwd: webDir,
-      env: {
-        ...process.env,
-        VITE_API_PROXY_TARGET: oidcApiUrl,
-      },
-    },
-  );
+  startWeb("web", webPort, { VITE_API_PROXY_TARGET: oidcApiUrl });
   await waitForHttp(webUrl, "web");
 
   const adminHeaders = { "X-Dev-User": "dev-acme-admin" };
@@ -307,16 +144,4 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  for (const [name, output] of logs.entries()) {
-    if (output.trim()) {
-      console.error(`\n--- ${name} log ---\n${output.slice(-4000)}`);
-    }
-  }
-  process.exitCode = 1;
-} finally {
-  stopAllProcesses();
-}
+await runSmoke(main);
