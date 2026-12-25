@@ -16,7 +16,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke:invitation-oidc": "node scripts/invitation-oidc-smoke.mjs"
+    "smoke:invitation-oidc": "node scripts/invitation-oidc-smoke.mjs",
+    "smoke:isms": "node scripts/isms-smoke.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",

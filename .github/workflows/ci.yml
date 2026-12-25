@@ -150,7 +150,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
   oidc-invitation:
-    name: OIDC invitation browser smoke
+    name: Browser smoke tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -208,6 +208,10 @@ jobs:
       - name: Run invitation OIDC browser smoke test
         working-directory: apps/web
         run: npm run smoke:invitation-oidc
+
+      - name: Run ISMS controls browser smoke test
+        working-directory: apps/web
+        run: npm run smoke:isms
 
   compose:
     name: Compose smoke test

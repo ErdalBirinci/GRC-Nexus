@@ -214,8 +214,9 @@ npm audit --omit=dev --audit-level=high
 ```
 
 The CI workflow at `.github/workflows/ci.yml` runs these checks with a dedicated PostgreSQL
-service. It runs the invitation OIDC browser smoke test, builds and smoke-tests the Compose stack,
-checks tenant separation with the dev header, and scans Git history with Gitleaks.
+service. It runs the invitation OIDC and ISMS controls browser smoke tests, builds and smoke-tests
+the Compose stack, checks tenant separation with the dev header, and scans Git history with
+Gitleaks.
 
 ### Local OIDC invitation browser smoke test
 
@@ -236,6 +237,26 @@ npm run smoke:invitation-oidc
 
 Set `SMOKE_HEADED=1` to watch the browser. Each run creates unique synthetic smoke data in the
 local database.
+
+### Local ISMS controls browser smoke test
+
+The ISMS smoke test starts a temporary dev API and Vite on free local ports. It selects the
+`dev-acme-admin` development identity on `/controls`, creates a unique synthetic control, maps it
+to `INC-01`, records an implementation assessment, updates the `INC-01` SoA entry, and verifies the
+saved data through the API.
+
+Use the local PostgreSQL database from `.env` (`DATABASE_URL` and `DATABASE_ADMIN_URL`). The script
+runs migrations, role bootstrap and seed before the browser flow. Install Chromium for Playwright
+once, then run:
+
+```bash
+cd apps/web
+npx playwright install chromium
+npm run smoke:isms
+```
+
+Set `SMOKE_HEADED=1` to watch the browser. Each run creates a unique synthetic control and updates
+the synthetic `INC-01` SoA entry in the local database.
 
 ## Project structure
 
