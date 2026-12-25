@@ -11,3 +11,8 @@ class PermissionCode(StrEnum):
     ROLE_READ = "role.read"
     ROLE_MANAGE = "role.manage"
     AUDIT_READ = "audit.read"
+    FRAMEWORK_READ = "framework.read"
+    CONTROL_READ = "control.read"
+    CONTROL_MANAGE = "control.manage"
+    ASSESSMENT_MANAGE = "assessment.manage"
+    SOA_EXPORT = "soa.export"

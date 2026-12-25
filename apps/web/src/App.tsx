@@ -5,6 +5,7 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { QueryProvider } from "./app/QueryProvider";
 import { ThemeProvider } from "./app/ThemeProvider";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
+import { ControlsPage } from "./pages/ControlsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -19,6 +20,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<OverviewPage />} />
+        <Route path="controls" element={<ControlsPage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="invitations/accept" element={<AcceptInvitationPage />} />
         <Route path="administration" element={<AdministrationLayout />}>

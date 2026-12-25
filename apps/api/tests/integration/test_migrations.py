@@ -18,6 +18,13 @@ TENANT_TABLES = (
     "membership_roles",
     "audit_events",
     "organization_invitations",
+    "frameworks",
+    "requirements",
+    "controls",
+    "control_requirement_mappings",
+    "control_assessments",
+    "control_status_history",
+    "soa_entries",
 )
 
 
@@ -55,7 +62,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0005_organization_invitations"]
+    assert heads == ["0006_isms_controls"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -89,7 +96,14 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'role_permissions',
             'membership_roles',
             'audit_events',
-            'organization_invitations'
+            'organization_invitations',
+            'frameworks',
+            'requirements',
+            'controls',
+            'control_requirement_mappings',
+            'control_assessments',
+            'control_status_history',
+            'soa_entries'
         )
         """,
     )
@@ -97,7 +111,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 7
+    assert permission_count == 12
 
     hardening_constraints = {
         row[0]
@@ -147,7 +161,11 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert _table_exists(database_url, "seed_runs") is False
     assert _table_exists(database_url, "oidc_login_transactions") is False
     assert _table_exists(database_url, "user_sessions") is False
+    assert _table_exists(database_url, "controls") is False
+    assert _table_exists(database_url, "frameworks") is False
 
     command.upgrade(alembic_config, "head")
     assert _table_exists(database_url, "organizations") is True
     assert _table_exists(database_url, "audit_events") is True
+    assert _table_exists(database_url, "controls") is True
+    assert _table_exists(database_url, "soa_entries") is True

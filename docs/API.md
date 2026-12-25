@@ -4,9 +4,10 @@
 **Base path:** `/api/v1`  
 **OpenAPI:** generated at runtime by FastAPI
 
-This document describes the Phase 0 foundation API and the Phase 1 tenant endpoints. The generated
-OpenAPI document is the source of truth for request and response schemas. Business modules for
-controls, risks, evidence and other records arrive in later phases.
+This document describes the Phase 0 foundation API, the Phase 1 tenant endpoints and the Phase 2
+ISMS endpoints for frameworks, requirements, controls, mappings, assessments and the Statement of
+Applicability. The generated OpenAPI document is the source of truth for request and response
+schemas. Business modules for risks, evidence and other records arrive in later phases.
 
 ## 1. Documentation endpoints
 
@@ -224,17 +225,51 @@ Permission catalog:
 - `user.read`, `user.manage`
 - `role.read`, `role.manage`
 - `audit.read`
+- `framework.read`, `control.read`, `control.manage`, `assessment.manage`, `soa.export`
 
-Default roles created for seeded organizations:
+Default seeded roles after Phase 2:
 
-- `Organization Administrator`: all seven permissions.
-- `Auditor`: `organization.read`, `user.read`, `role.read`, `audit.read`.
-- `Member`: `organization.read`, `user.read`, `role.read`.
+- `Organization Administrator`: all twelve permissions.
+- `Auditor`: `organization.read`, `user.read`, `role.read`, `audit.read`, `framework.read`,
+  `control.read`, `soa.export`.
+- `Member`: `organization.read`, `user.read`, `role.read`, `framework.read`, `control.read`.
+
+The Phase 1 seed manifest records the original seven-permission role definitions. Migration
+`0006` and the Phase 2 seed manifest add the Phase 2 permission grants to existing and fresh
+default roles.
 
 Role names are unique within an organization. Duplicate names return HTTP 409. A caller cannot
 grant permissions or assign roles carrying permissions the caller lacks. A caller cannot modify a
 role that holds permissions the caller lacks. A caller cannot change permissions of a role
 assigned to their own membership.
+
+### ISMS and controls
+
+All ISMS routes require an active organization membership and tenant context. Global synthetic
+catalog rows (`frameworks` and `requirements` with `tenant_id IS NULL`) are readable by any
+authenticated tenant member; catalog tables are read-only for the application role.
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/frameworks` | `framework.read` | List available framework metadata with requirement counts |
+| `GET /api/v1/organizations/{organization_id}/requirements` | `framework.read` | List available requirements; optional `framework_id` query filter |
+| `GET /api/v1/organizations/{organization_id}/controls` | `control.read` | List controls with owner, status, review date and mapping count |
+| `POST /api/v1/organizations/{organization_id}/controls` | `control.manage` | Create a control; codes are normalized to upper case and unique per organization. Records `control.created` and initial status history. |
+| `GET /api/v1/organizations/{organization_id}/controls/{control_id}` | `control.read` | Read control detail with mappings, assessments and status history |
+| `PATCH /api/v1/organizations/{organization_id}/controls/{control_id}` | `control.manage` | Update control fields, owner, status or review date; status changes append history and record `control.updated`. `status_note` requires a status change. |
+| `PUT /api/v1/organizations/{organization_id}/controls/{control_id}/requirements/{requirement_id}` | `control.manage` | Create or update a requirement mapping with rationale, confidence and review status; records `control.mapping_updated` |
+| `POST /api/v1/organizations/{organization_id}/controls/{control_id}/assessments` | `assessment.manage` | Record an assessment, update the control status and append status history; records `control.assessment_recorded` |
+| `GET /api/v1/organizations/{organization_id}/soa` | `control.read` | List SoA items for every visible requirement with applicability, rationale, approval and mapped controls |
+| `PUT /api/v1/organizations/{organization_id}/soa/{requirement_id}` | `control.manage` | Create or update an SoA entry; approved entries require a rationale. Records `soa.updated`. |
+| `GET /api/v1/organizations/{organization_id}/soa/export` | `soa.export` | Download the Statement of Applicability as `text/csv`; records `soa.exported` |
+
+Control owners are referenced by membership ID and must be active memberships in the same
+organization. Requirement mappings and SoA updates reject requirement IDs from another tenant with
+HTTP 422. Control codes are unique within the organization; duplicates return HTTP 409.
+Assessments and manual status changes append `control_status_history` entries and update the
+control's current `implementation_status`. The mapping and SoA endpoints use PUT upsert semantics
+for one requirement per control or organization. The SoA CSV export includes requirement, control
+or organization context, applicability, rationale, approval status, approver and mapped controls.
 
 ### Audit events
 
@@ -267,9 +302,10 @@ Example response:
 Audit events are append-only for the application database role. The database checks that the
 actor user belongs to the actor membership and the active tenant. Metadata uses allowlisted keys
 and simple values; it does not store request bodies or secrets. Tenant audit actions include
-organization updates, membership changes, role changes and `invitation.created`,
-`invitation.resent`, `invitation.accepted`, `invitation.revoked` and `invitation.expired`. The
-list endpoint does not expose another tenant's events.
+organization updates, membership changes, role changes, invitation lifecycle actions and Phase 2
+ISMS actions `control.created`, `control.updated`, `control.mapping_updated`,
+`control.assessment_recorded`, `soa.updated` and `soa.exported`. The list endpoint does not expose
+another tenant's events.
 
 ## 5. Request IDs
 
@@ -358,11 +394,14 @@ All browser calls go through `apps/web/src/api/client.ts`.
   `GET /api/v1/auth/login`. Signed-in users can sign out from the top bar or the login page with
   `POST /api/v1/auth/logout` and the session CSRF token. The page follows the server-provided
   relative redirect path after logout.
-- In local `AUTH_MODE=dev`, the administration layout has an explicit Development identity
-  selector. It stores only a seeded synthetic subject in `sessionStorage` and sends it as
-  `X-Dev-User`. It is ignored in OIDC mode and is not an authentication credential. Invitation
-  management at `/administration/invitations` uses the same API client, CSRF token and design
-  system. The one-time link shown after create or resend is not kept after the page is left.
+- In local `AUTH_MODE=dev`, the administration layout and the ISMS workspace have an explicit
+  Development identity selector. It stores only a seeded synthetic subject in `sessionStorage`
+  and sends it as `X-Dev-User`. It is ignored in OIDC mode and is not an authentication
+  credential. Invitation management at `/administration/invitations` and the ISMS workspace at
+  `/controls` use the same API client, CSRF token and design system. The one-time invitation link
+  shown after create or resend is not kept after the page is left. The ISMS workspace sends
+  `X-CSRF-Token` for control, mapping, assessment and SoA updates, and downloads the SoA CSV via
+  `GET /api/v1/organizations/{organization_id}/soa/export`.
 - The invitation acceptance page at `/invitations/accept` reads the token from its link, calls
   `POST /api/v1/auth/invitation-login` on user action, validates that the returned authorization
   URL uses `http` or `https`, and navigates the browser to it. The token is read from the URL

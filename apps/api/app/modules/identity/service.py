@@ -33,7 +33,15 @@ DEFAULT_ROLE_DEFINITIONS: tuple[tuple[str, str, tuple[PermissionCode, ...]], ...
     (
         "Organization Administrator",
         "Full Phase 1 organization administration access.",
-        tuple(PermissionCode),
+        (
+            PermissionCode.ORGANIZATION_READ,
+            PermissionCode.ORGANIZATION_UPDATE,
+            PermissionCode.USER_READ,
+            PermissionCode.USER_MANAGE,
+            PermissionCode.ROLE_READ,
+            PermissionCode.ROLE_MANAGE,
+            PermissionCode.AUDIT_READ,
+        ),
     ),
     (
         "Auditor",

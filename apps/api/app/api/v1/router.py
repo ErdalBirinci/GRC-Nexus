@@ -6,6 +6,7 @@ from app.api.v1 import health
 from app.modules.audit import router as audit_router
 from app.modules.identity import auth_router
 from app.modules.identity import router as identity_router
+from app.modules.isms import router as isms_router
 from app.modules.organizations import router as organizations_router
 
 api_router = APIRouter()
@@ -13,4 +14,5 @@ api_router.include_router(health.router, prefix="/health", tags=["health"])
 api_router.include_router(auth_router.router)
 api_router.include_router(organizations_router.router)
 api_router.include_router(identity_router.router)
+api_router.include_router(isms_router.router)
 api_router.include_router(audit_router.router)
