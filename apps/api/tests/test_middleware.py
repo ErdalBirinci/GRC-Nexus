@@ -70,6 +70,8 @@ async def test_hsts_header_is_added_in_production() -> None:
         auth_mode=AuthMode.DISABLED,
         database_url="postgresql+asyncpg://grc_nexus:test_only_not_a_secret@db.internal:5432/grc_nexus",
         cors_origins="https://grc.example.test",
+        app_public_url="https://grc.example.test",
+        smtp_security="starttls",
         api_docs_enabled=False,
     )
     application = create_app(settings)

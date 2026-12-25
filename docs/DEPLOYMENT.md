@@ -2,18 +2,19 @@
 
 **Current scope:** local development and demonstration  
 **Status:** Phase 0 foundation plus Phase 1 backend tenant foundation, including OIDC login,
-server-managed sessions and user invitations. This is not a production deployment guide.
+server-managed sessions and user invitations with SMTP email delivery. This is not a production
+deployment guide.
 
 GRC Nexus is not production-ready. Production use still requires production hardening of the
-minimal frontend screens, invitation email delivery, private object storage, production role
-provisioning, provider-specific setup and security review.
+minimal frontend screens, production SMTP provider and domain setup, private object storage,
+production role provisioning, provider-specific setup and security review.
 
 ## 1. Local Docker Compose profile
 
 ### Prerequisites
 
 - Docker Desktop or Docker Engine with Compose v2.
-- Ports 5432, 8000 and 8080 free on `127.0.0.1`, or alternate ports in `.env`.
+- Ports 5432, 8000, 8080, 1025 and 8025 free on `127.0.0.1`, or alternate ports in `.env`.
 
 ### Start
 
@@ -25,11 +26,12 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Compose starts three long-running services and one setup service:
+Compose starts four long-running services and one setup service:
 
 | Service | Purpose | Local address |
 | --- | --- | --- |
 | `db` | PostgreSQL 17 with a named volume | `127.0.0.1:5432` |
+| `mailpit` | Local SMTP catcher and inbox for invitation email | `127.0.0.1:1025` SMTP, `http://127.0.0.1:8025` inbox |
 | `migrate` | One-shot migrations, role bootstrap and synthetic seed | Not exposed |
 | `api` | FastAPI application | `http://127.0.0.1:8000` |
 | `web` | nginx serving the built React app and proxying `/api/v1/*` | `http://127.0.0.1:8080` |
@@ -37,6 +39,7 @@ Compose starts three long-running services and one setup service:
 Local URLs:
 
 - Web application: `http://127.0.0.1:8080`
+- Captured invitation email inbox (Mailpit): `http://127.0.0.1:8025`
 - API liveness: `http://127.0.0.1:8000/api/v1/health/live`
 - API readiness: `http://127.0.0.1:8000/api/v1/health/ready`
 - Swagger UI: `http://127.0.0.1:8000/api/docs`
@@ -68,9 +71,47 @@ curl -H "X-Dev-User: dev-acme-admin" http://127.0.0.1:8000/api/v1/organizations
 curl -H "X-Dev-User: dev-globex-admin" http://127.0.0.1:8000/api/v1/organizations
 ```
 
+Invitation creation and resend enqueue the acceptance email in PostgreSQL. The API process runs
+a background worker that sends queued messages through the Compose `mailpit` service and retries
+temporary SMTP failures with backoff. Open <http://127.0.0.1:8025> to read captured messages. No
+external email is sent. Invitation email counters are stored in PostgreSQL, shared by all API
+processes and available at <http://127.0.0.1:8000/api/v1/health/metrics>; they survive process
+restarts. Set `BOUNCE_WEBHOOK_SECRET` to enable `POST /api/v1/email/bounces` for relay or operator
+bounce reports; when it is empty the endpoint returns HTTP 404. To use HMAC signatures instead,
+set `BOUNCE_WEBHOOK_SIGNING_SECRET` (at least 32 characters) and send `X-Bounce-Timestamp` plus
+`X-Bounce-Signature: sha256=<hex>` over `"<timestamp>.<raw body>"`; tolerance defaults to 300
+seconds. To ingest delivery status notifications automatically, set the full `BOUNCE_INBOX_*`
+IMAP pair (`BOUNCE_INBOX_HOST`, `BOUNCE_INBOX_USERNAME`, `BOUNCE_INBOX_PASSWORD`) and optionally
+`BOUNCE_INBOX_PORT`, `BOUNCE_INBOX_MAILBOX` and `BOUNCE_INBOX_POLL_INTERVAL_SECONDS`.
+Outbound invitation emails carry
+`X-GRC-Organization-ID` and `X-GRC-Invitation-ID` headers so the relay can correlate a bounce.
+Hard-bounced addresses appear in the Failed addresses administration screen and block new
+invitations and resends to that address inside that organization. Users with `user.manage` can
+clear a hard bounce block from that screen with a two-step confirmation; who cleared it and when
+is shown, and the change is audited. Open reminders, retention cleanup (`EMAIL_DATA_RETENTION_DAYS`)
+and operational alert thresholds use the `INVITATION_*`, `EMAIL_*` and `OPS_ALERT_*` settings in
+`.env.example`. The health metrics endpoint returns alerts for high bounce rate or repeated
+delivery failures. The invitation screen labels SMTP acceptance as "SMTP accepted" because final
+mailbox delivery is not confirmed.
+
+Evidence file versions use the private local adapter at `EVIDENCE_STORAGE_PATH`. Compose mounts a
+named `evidence_data` volume at `/app/.data/evidence`; do not use host paths or real company
+evidence. This adapter is for development and tests only. S3/MinIO storage and malware scanning
+are not yet implemented. `EVIDENCE_MAX_UPLOAD_BYTES` defaults to 5 MiB.
+
 The API docs are available on the API port. The web container's nginx configuration proxies only
 `/api/v1/*`, and its strict Content Security Policy applies to the web application. Direct API
 docs are for local development.
+
+Example bounce webhook call after setting `BOUNCE_WEBHOOK_SECRET` and creating an invitation:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/email/bounces \
+  -H "Content-Type: application/json" \
+  -H "X-Bounce-Secret: local_only_bounce_secret_change_me" \
+  -H "X-Request-ID: req-bounce-demo-1" \
+  -d '{"organization_id":"<organization-uuid>","invitation_id":"<invitation-uuid>","recipient":"recipient@example.test","bounce_type":"hard","reason_code":"mailbox_unavailable","event_id":"demo-event-1"}'
+```
 
 ### Check status and logs
 
@@ -103,7 +144,9 @@ Start PostgreSQL, or point both database URLs at a local PostgreSQL 17 instance.
 
 ```bash
 cp .env.example .env
-docker compose up -d db
+# Use the Vite dev server origin in invitation links for host-based frontend development.
+# Set APP_PUBLIC_URL=http://127.0.0.1:5173 in .env.
+docker compose up -d db mailpit
 
 cd apps/api
 uv sync
@@ -147,6 +190,22 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `OIDC_CLOCK_SKEW_SECONDS` | `30` | Allowed clock skew for token time claims |
 | `OIDC_TRANSACTION_TTL_SECONDS` | `300` | Lifetime of a single-use login transaction |
 | `INVITATION_TOKEN_TTL_SECONDS` | `604800` | Lifetime of a single-use invitation token; maximum 30 days |
+| `APP_PUBLIC_URL` | `http://127.0.0.1:8080` | Browser-facing base URL used in invitation links; HTTPS required outside `local`/`test`; no query or fragment |
+| `EMAIL_FROM` | `GRC Nexus <no-reply@grc-nexus.test>` | Sender name and address; single line, valid address |
+| `SMTP_HOST`, `SMTP_PORT` | `127.0.0.1`, `1025` | SMTP relay host and port; Compose uses `mailpit` on port `1025` |
+| `SMTP_SECURITY` | `none` | `none`, `starttls` or `ssl`; `starttls` or `ssl` required outside `local`/`test` |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Not set | Optional SMTP credentials; set both together |
+| `SMTP_TIMEOUT_SECONDS` | `10` | SMTP connection and send timeout |
+| `EMAIL_WORKER_ENABLED` | `true` | Run the in-process invitation email outbox worker |
+| `EMAIL_WORKER_POLL_INTERVAL_SECONDS` | `1` | Idle poll interval for the outbox worker |
+| `EMAIL_WORKER_MAX_ATTEMPTS` | `5` | Maximum delivery attempts for temporary SMTP failures |
+| `EMAIL_WORKER_RETRY_BASE_SECONDS` | `30` | Initial retry delay; doubles after each failed attempt |
+| `EMAIL_WORKER_RETRY_MAX_SECONDS` | `3600` | Maximum retry delay |
+| `EMAIL_WORKER_LEASE_SECONDS` | `120` | Time before a processing claim is considered stale; must exceed `SMTP_TIMEOUT_SECONDS` |
+| `INVITATION_EMAIL_RATE_LIMIT_MAX_SENDS` | `5` | Maximum invitation emails per recipient address in one window, shared by create and resend |
+| `INVITATION_EMAIL_RATE_LIMIT_WINDOW_SECONDS` | `3600` | Fixed rate-limit window for each recipient address |
+| `INVITATION_RESEND_COOLDOWN_SECONDS` | `60` | Minimum wait before resending the same invitation |
+| `BOUNCE_WEBHOOK_SECRET` | Not set | Shared secret (at least 16 characters) for `POST /api/v1/email/bounces`; an empty or unset value disables the webhook with HTTP 404 |
 | `SESSION_COOKIE_NAME` | `grc_session` | HttpOnly, SameSite=Lax session cookie name |
 | `SESSION_TRANSACTION_COOKIE_NAME` | `grc_oidc_tx` | HttpOnly login transaction cookie scoped to `/api/v1/auth` |
 | `SESSION_COOKIE_SECURE` | `false` | Must be `true` when `AUTH_MODE=oidc` outside `local`/`test` |
@@ -162,6 +221,7 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `API_DOCS_ENABLED` | `true` | Set to `false` to disable `/api/docs`, `/api/redoc` and the OpenAPI URL |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_PORT` | `8000`, `8080`, `5432` | Compose host ports, bound to `127.0.0.1` |
+| `MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT` | `1025`, `8025` | Compose Mailpit host ports, bound to `127.0.0.1` |
 
 If a password changes, update the matching URLs and URL-encode characters such as `@`, `:`, `/`,
 `#` and `%` in the password part.
@@ -172,6 +232,11 @@ Safety checks enforced by backend configuration:
 - `AUTH_MODE=oidc` without issuer, client ID, client secret or redirect URI stops startup.
 - In `staging` or `production`, OIDC issuer and redirect URLs must use HTTPS and
   `SESSION_COOKIE_SECURE` must be true.
+- In `staging` or `production`, `APP_PUBLIC_URL` must use HTTPS and `SMTP_SECURITY` must be
+  `starttls` or `ssl`.
+- `EMAIL_FROM` must be a single-line valid sender address, and SMTP credentials must be set as a
+  username/password pair. Email worker retry limits must be ordered and the worker lease must
+  exceed the SMTP timeout.
 - Built-in local demo database URLs in `staging` or `production` stop startup.
 - `DATABASE_URL` and `DATABASE_ADMIN_URL` must use different database roles.
 - The API runtime role must not be a superuser, bypass RLS or own tenant tables.
@@ -188,15 +253,18 @@ These checks are tested, but they do not make this build production-ready.
 - `apps/web/Dockerfile` builds with Node 24 and serves static files with nginx. No Node runtime is
   shipped in the final image.
 - Both images are rebuilt by `docker compose up --build`.
-- The local profile has no TLS terminator, Redis worker or object storage. MinIO arrives with the
-  evidence phase.
+- The local profile has no TLS terminator or object storage. MinIO arrives with the evidence
+  phase. Invitation email uses a PostgreSQL outbox processed by a background task inside the API
+  process; a separate worker deployment is a future scaling option. Mailpit receives local
+  invitation email over plain SMTP on `127.0.0.1:1025` and is not a production mail relay.
 
 ## 5. Production readiness gates
 
 Do not deploy this build to production. Before any production decision, complete at least:
 
 - Production hardening of the minimal frontend login/logout, invitation and administration
-  screens, invitation email delivery and provider-specific identity setup.
+  screens, production SMTP provider and sending-domain setup, email deliverability and bounce
+  handling, and provider-specific identity setup.
 - Rate limiting and monitoring for authentication endpoints in the target deployment.
 - Production provisioning for the limited database role and production review of the minimal
   tenant administration screens.

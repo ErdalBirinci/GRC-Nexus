@@ -23,6 +23,21 @@ class InvitationStatus(StrEnum):
     EXPIRED = "expired"
 
 
+class InvitationEmailDeliveryStatus(StrEnum):
+    QUEUED = "queued"
+    SENDING = "sending"
+    RETRYING = "retrying"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    NOT_QUEUED = "not_queued"
+
+
+class EmailBounceType(StrEnum):
+    HARD = "hard"
+    SOFT = "soft"
+
+
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -63,6 +78,10 @@ class PermissionRead(BaseModel):
 
 class PermissionListResponse(BaseModel):
     items: list[PermissionRead]
+
+
+class CurrentPermissionsResponse(BaseModel):
+    items: list[str]
 
 
 def _clean_name(value: str | None) -> str | None:
@@ -196,11 +215,20 @@ class InvitationCreate(BaseModel):
         return normalize_invitation_email(value)
 
 
+class InvitationEmailDeliveryRead(BaseModel):
+    status: InvitationEmailDeliveryStatus
+    attempts: int
+    last_error_code: str | None
+    next_attempt_at: datetime | None
+    sent_at: datetime | None
+
+
 class InvitationRead(BaseModel):
     id: uuid.UUID
     email: str
     role: RoleRef
     status: InvitationStatus
+    email_delivery: InvitationEmailDeliveryRead
     invited_by_membership_id: uuid.UUID
     expires_at: datetime
     accepted_at: datetime | None
@@ -209,9 +237,60 @@ class InvitationRead(BaseModel):
     updated_at: datetime
 
 
-class InvitationIssuedRead(InvitationRead):
-    token: str
-
-
 class InvitationListResponse(BaseModel):
     items: list[InvitationRead]
+
+
+class EmailBounceCreate(BaseModel):
+    organization_id: uuid.UUID
+    invitation_id: uuid.UUID
+    recipient: str = Field(min_length=3, max_length=320)
+    bounce_type: EmailBounceType
+    reason_code: str | None = Field(default=None, max_length=64)
+    event_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("recipient")
+    @classmethod
+    def normalize_recipient(cls, value: str) -> str:
+        return normalize_invitation_email(value)
+
+    @field_validator("event_id")
+    @classmethod
+    def normalize_event_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9<][A-Za-z0-9@._:<>-]{0,127}", normalized):
+            raise ValueError("event_id must be a short safe identifier.")
+        return normalized
+
+    @field_validator("reason_code")
+    @classmethod
+    def normalize_reason_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            return None
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", normalized):
+            raise ValueError("reason_code must be a short safe code.")
+        return normalized
+
+
+class FailedEmailAddressRead(BaseModel):
+    id: uuid.UUID
+    email: str
+    bounce_type: EmailBounceType
+    suppressed: bool
+    reason_code: str | None
+    bounce_count: int
+    first_bounced_at: datetime
+    last_bounced_at: datetime
+    suppression_cleared_at: datetime | None
+    suppression_cleared_by_display_name: str | None
+
+
+class FailedEmailAddressListResponse(BaseModel):
+    items: list[FailedEmailAddressRead]

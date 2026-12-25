@@ -116,6 +116,12 @@ Acceptance criteria:
 
 ## 6. Phase 4 — Evidence and document management
 
+**Delivery note:** the first Phase 4 vertical slice is implemented: tenant-scoped evidence
+metadata, private local file versions with validation, SHA-256 checksums, authenticated download,
+review workflow, permissions, RLS, audit events, seed grants and an `/evidence` page. S3/MinIO
+object storage, malware scanning, evidence-control/audit links and the controlled document
+register are deferred to later Phase 4 slices.
+
 **Goal:** Securely manage evidence and controlled document metadata.
 
 Deliverables:

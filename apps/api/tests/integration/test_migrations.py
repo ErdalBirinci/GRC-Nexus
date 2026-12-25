@@ -18,6 +18,10 @@ TENANT_TABLES = (
     "membership_roles",
     "audit_events",
     "organization_invitations",
+    "failed_email_addresses",
+    "email_bounce_reports",
+    "invitation_email_reminders",
+    "invitation_email_outbox",
     "frameworks",
     "requirements",
     "controls",
@@ -25,6 +29,13 @@ TENANT_TABLES = (
     "control_assessments",
     "control_status_history",
     "soa_entries",
+    "risk_categories",
+    "risks",
+    "risk_controls",
+    "risk_treatments",
+    "risk_status_history",
+    "evidence_items",
+    "evidence_versions",
 )
 
 
@@ -62,7 +73,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0006_isms_controls"]
+    assert heads == ["0014_evidence_management"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -79,6 +90,14 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
         "permissions",
         "seed_runs",
         "alembic_version",
+        "invitation_email_outbox",
+        "invitation_email_rate_limits",
+        "failed_email_addresses",
+        "email_bounce_reports",
+        "invitation_email_reminders",
+        "evidence_items",
+        "evidence_versions",
+        "application_metrics",
         "oidc_login_transactions",
         "user_sessions",
     ):
@@ -97,13 +116,24 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'membership_roles',
             'audit_events',
             'organization_invitations',
+            'failed_email_addresses',
+            'email_bounce_reports',
+            'invitation_email_reminders',
+            'invitation_email_outbox',
             'frameworks',
             'requirements',
             'controls',
             'control_requirement_mappings',
             'control_assessments',
             'control_status_history',
-            'soa_entries'
+            'soa_entries',
+            'risk_categories',
+            'risks',
+            'risk_controls',
+            'risk_treatments',
+            'risk_status_history',
+            'evidence_items',
+            'evidence_versions'
         )
         """,
     )
@@ -111,7 +141,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 12
+    assert permission_count == 17
 
     hardening_constraints = {
         row[0]
@@ -150,22 +180,79 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
         """,
     )
     assert invitation_policies == [
+        ("email_worker",),
         ("invitation_token_accept",),
         ("tenant_isolation",),
     ]
 
+    outbox_policies = _fetch_all(
+        database_url,
+        """
+        SELECT policyname FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'invitation_email_outbox'
+        ORDER BY policyname
+        """,
+    )
+    assert outbox_policies == [("email_worker",), ("tenant_isolation",)]
+
+    failed_address_constraints = _fetch_all(
+        database_url,
+        """
+        SELECT conname FROM pg_constraint
+        WHERE conrelid = 'failed_email_addresses'::regclass AND contype = 'c'
+        ORDER BY conname
+        """,
+    )
+    assert [row[0] for row in failed_address_constraints] == [
+        "ck_failed_email_addresses_bounce_count_valid",
+        "ck_failed_email_addresses_bounce_type_valid",
+        "ck_failed_email_addresses_reason_code_valid",
+        "ck_failed_email_addresses_suppression_cleared_pair_valid",
+        "ck_failed_email_addresses_suppression_requires_hard_bounce",
+    ]
+    bounce_report_policies = _fetch_all(
+        database_url,
+        """
+        SELECT policyname FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'email_bounce_reports'
+        ORDER BY policyname
+        """,
+    )
+    assert bounce_report_policies == [("email_worker",), ("tenant_isolation",)]
+
     command.downgrade(alembic_config, "base")
     assert _table_exists(database_url, "organizations") is False
     assert _table_exists(database_url, "organization_invitations") is False
+    assert _table_exists(database_url, "invitation_email_outbox") is False
+    assert _table_exists(database_url, "invitation_email_rate_limits") is False
+    assert _table_exists(database_url, "failed_email_addresses") is False
+    assert _table_exists(database_url, "email_bounce_reports") is False
+    assert _table_exists(database_url, "invitation_email_reminders") is False
+    assert _table_exists(database_url, "evidence_items") is False
+    assert _table_exists(database_url, "evidence_versions") is False
+    assert _table_exists(database_url, "application_metrics") is False
     assert _table_exists(database_url, "audit_events") is False
     assert _table_exists(database_url, "seed_runs") is False
     assert _table_exists(database_url, "oidc_login_transactions") is False
     assert _table_exists(database_url, "user_sessions") is False
     assert _table_exists(database_url, "controls") is False
     assert _table_exists(database_url, "frameworks") is False
+    assert _table_exists(database_url, "risks") is False
+    assert _table_exists(database_url, "risk_categories") is False
 
     command.upgrade(alembic_config, "head")
     assert _table_exists(database_url, "organizations") is True
     assert _table_exists(database_url, "audit_events") is True
     assert _table_exists(database_url, "controls") is True
     assert _table_exists(database_url, "soa_entries") is True
+    assert _table_exists(database_url, "invitation_email_outbox") is True
+    assert _table_exists(database_url, "invitation_email_rate_limits") is True
+    assert _table_exists(database_url, "failed_email_addresses") is True
+    assert _table_exists(database_url, "email_bounce_reports") is True
+    assert _table_exists(database_url, "invitation_email_reminders") is True
+    assert _table_exists(database_url, "evidence_items") is True
+    assert _table_exists(database_url, "evidence_versions") is True
+    assert _table_exists(database_url, "application_metrics") is True
+    assert _table_exists(database_url, "risks") is True
+    assert _table_exists(database_url, "risk_treatments") is True

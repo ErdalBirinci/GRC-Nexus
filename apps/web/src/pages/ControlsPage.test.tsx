@@ -22,13 +22,15 @@ describe("ControlsPage", () => {
 
     const register = await screen.findByRole("region", { name: "Control register table" });
     expect(within(register).getByText(/ACME-CTL-001/)).toBeInTheDocument();
-    expect(within(register).getByText("Morgan Member")).toBeInTheDocument();
+    expect(within(register).getAllByText("Morgan Member").length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole("button", { name: "Catalog" }));
     expect(await screen.findByRole("heading", { name: "Framework catalog" })).toBeInTheDocument();
-    const catalog = screen.getByRole("region", { name: "Framework catalog table" });
+    const catalog = await screen.findByRole("region", { name: "Framework catalog table" });
     expect(within(catalog).getByText(/SYN-BASE/)).toBeInTheDocument();
-    const requirementsTable = screen.getByRole("region", { name: "Requirement catalog table" });
+    const requirementsTable = await screen.findByRole("region", {
+      name: "Requirement catalog table",
+    });
     expect(
       within(requirementsTable).getByText("GOV-01 — Governance accountability"),
     ).toBeInTheDocument();
@@ -135,10 +137,10 @@ describe("ControlsPage", () => {
       name: "Map control ACME-CTL-001 to a requirement",
     });
     const requirementSelect = within(mappingForm).getByLabelText("Requirement");
-    await user.selectOptions(
-      requirementSelect,
-      within(requirementSelect).getByRole("option", { name: /IAM-01/ }),
-    );
+    const iamOption = await within(requirementSelect).findByRole("option", {
+      name: /IAM-01/,
+    });
+    await user.selectOptions(requirementSelect, iamOption);
     await user.selectOptions(within(mappingForm).getByLabelText("Mapping type"), "partial");
     await user.type(
       within(mappingForm).getByLabelText("Rationale"),
@@ -289,9 +291,9 @@ describe("ControlsPage", () => {
     renderApp(["/controls"]);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("ISMS workspace could not be loaded");
+    expect(alert).toHaveTextContent("Control register could not be loaded");
     expect(alert).toHaveTextContent("req-isms-denied");
-    expect(alert).toHaveTextContent("framework.read");
+    expect(alert).toHaveTextContent("control.read");
   });
 
   it("shows a control creation error with its request ID", async () => {
@@ -316,5 +318,172 @@ describe("ControlsPage", () => {
     expect(alert).toHaveTextContent("Control could not be created");
     expect(alert).toHaveTextContent("A control with this code already exists.");
     expect(alert).toHaveTextContent("req-control-conflict");
+  });
+
+  it("searches, filters and paginates controls through server queries", async () => {
+    const fetchMock = stubIsmsApi({ session: true });
+    const { user } = renderApp(["/controls"]);
+
+    const register = await screen.findByRole("region", { name: "Control register table" });
+    expect(within(register).getByText(/ACME-CTL-001/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("Showing 1 to 12 of 12 controls. Page 1 of 1."),
+    ).toBeInTheDocument();
+
+    const filterForm = screen.getByRole("form", { name: "Filter controls" });
+    await user.selectOptions(within(filterForm).getByLabelText("Rows per page"), "10");
+    expect(
+      await screen.findByText("Showing 1 to 10 of 12 controls. Page 1 of 2."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(
+      await screen.findByText("Showing 11 to 12 of 12 controls. Page 2 of 2."),
+    ).toBeInTheDocument();
+    const secondPageRegister = await screen.findByRole("region", {
+      name: "Control register table",
+    });
+    expect(within(secondPageRegister).getByText(/ACME-CTL-111/)).toBeInTheDocument();
+    expect(within(secondPageRegister).queryByText(/ACME-CTL-001/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/controls?") &&
+          String(input).includes("page=2") &&
+          String(input).includes("page_size=10") &&
+          (init?.method ?? "GET") === "GET",
+      );
+      expect(call).toBeDefined();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await screen.findByText("Showing 1 to 10 of 12 controls. Page 1 of 2.");
+
+    await user.selectOptions(within(filterForm).getByLabelText("Rows per page"), "25");
+    await screen.findByText("Showing 1 to 12 of 12 controls. Page 1 of 1.");
+    await user.type(within(filterForm).getByLabelText("Search controls"), "network");
+    await user.selectOptions(within(filterForm).getByLabelText("Implementation status"), "planned");
+    await user.selectOptions(within(filterForm).getByLabelText("Owner"), memberMembershipId);
+    await user.click(within(filterForm).getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input, init]) => {
+        const url = new URL(String(input), "http://localhost");
+        return (
+          url.pathname.endsWith("/controls") &&
+          url.searchParams.get("q") === "network" &&
+          url.searchParams.get("implementation_status") === "planned" &&
+          url.searchParams.get("owner_membership_id") === memberMembershipId &&
+          url.searchParams.get("page") === "1" &&
+          (init?.method ?? "GET") === "GET"
+        );
+      });
+      expect(call).toBeDefined();
+    });
+    const filteredRegister = await screen.findByRole("region", {
+      name: "Control register table",
+    });
+    expect(await within(filteredRegister).findByText(/ACME-CTL-101/)).toBeInTheDocument();
+    expect(within(filteredRegister).queryByText(/ACME-CTL-001/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Showing 1 to 1 of 1 controls. Page 1 of 1."),
+    ).toBeInTheDocument();
+
+    await user.click(within(filterForm).getByRole("button", { name: "Clear filters" }));
+    expect(
+      await screen.findByText("Showing 1 to 12 of 12 controls. Page 1 of 1."),
+    ).toBeInTheDocument();
+    const restoredRegister = await screen.findByRole("region", {
+      name: "Control register table",
+    });
+    expect(within(restoredRegister).getByText(/ACME-CTL-001/)).toBeInTheDocument();
+  });
+
+  it("filters requirements and SoA entries on the server", async () => {
+    const fetchMock = stubIsmsApi({ session: true });
+    const { user } = renderApp(["/controls"]);
+
+    await user.click(await screen.findByRole("button", { name: "Catalog" }));
+    const requirementsTable = await screen.findByRole("region", {
+      name: "Requirement catalog table",
+    });
+    expect(within(requirementsTable).getAllByText(/GOV-01/).length).toBeGreaterThan(0);
+
+    const requirementFilterForm = screen.getByRole("form", { name: "Filter requirements" });
+    const frameworkSelect = within(requirementFilterForm).getByLabelText("Framework");
+    await user.selectOptions(
+      frameworkSelect,
+      within(frameworkSelect).getByRole("option", { name: /SYN-CLOUD/ }),
+    );
+    await user.click(within(requirementFilterForm).getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input, init]) => {
+        const url = new URL(String(input), "http://localhost");
+        return (
+          url.pathname.endsWith("/requirements") &&
+          url.searchParams.get("framework_id") !== null &&
+          (init?.method ?? "GET") === "GET"
+        );
+      });
+      expect(call).toBeDefined();
+    });
+    const cloudTable = await screen.findByRole("region", {
+      name: "Requirement catalog table",
+    });
+    expect(within(cloudTable).getAllByText(/CLD-01/).length).toBeGreaterThan(0);
+    expect(within(cloudTable).queryByText(/GOV-01/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Showing 1 to 2 of 2 requirements. Page 1 of 1."),
+    ).toBeInTheDocument();
+
+    await user.type(within(requirementFilterForm).getByLabelText("Search requirements"), "logging");
+    await user.click(within(requirementFilterForm).getByRole("button", { name: "Apply filters" }));
+    await screen.findByText("Showing 1 to 1 of 1 requirements. Page 1 of 1.");
+    const searchTable = await screen.findByRole("region", {
+      name: "Requirement catalog table",
+    });
+    expect(within(searchTable).getAllByText(/CLD-02/).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Statement of Applicability" }));
+    const soaTable = await screen.findByRole("region", {
+      name: "Statement of Applicability table",
+    });
+    expect(within(soaTable).getByText(/GOV-01/)).toBeInTheDocument();
+    expect(within(soaTable).getByText(/IAM-01/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("Showing 1 to 2 of 2 SoA entries. Page 1 of 1."),
+    ).toBeInTheDocument();
+
+    const soaFilterForm = screen.getByRole("form", { name: "Filter SoA entries" });
+    await user.selectOptions(within(soaFilterForm).getByLabelText("Applicability"), "applicable");
+    await user.selectOptions(within(soaFilterForm).getByLabelText("Approval status"), "approved");
+    await user.click(within(soaFilterForm).getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input, init]) => {
+        const url = new URL(String(input), "http://localhost");
+        return (
+          url.pathname.endsWith("/soa") &&
+          url.searchParams.get("applicability") === "applicable" &&
+          url.searchParams.get("approval_status") === "approved" &&
+          (init?.method ?? "GET") === "GET"
+        );
+      });
+      expect(call).toBeDefined();
+    });
+    const filteredSoaTable = await screen.findByRole("region", {
+      name: "Statement of Applicability table",
+    });
+    expect(await within(filteredSoaTable).findByText(/GOV-01/)).toBeInTheDocument();
+    expect(within(filteredSoaTable).queryByText(/IAM-01/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Showing 1 to 1 of 1 SoA entries. Page 1 of 1."),
+    ).toBeInTheDocument();
+
+    await user.click(within(soaFilterForm).getByRole("button", { name: "Clear filters" }));
+    expect(
+      await screen.findByText("Showing 1 to 2 of 2 SoA entries. Page 1 of 1."),
+    ).toBeInTheDocument();
   });
 });

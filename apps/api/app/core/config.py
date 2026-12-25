@@ -1,6 +1,7 @@
 """Application settings with validation for safe defaults."""
 
 import re
+from email.utils import getaddresses
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
@@ -19,6 +20,7 @@ LOCAL_DEMO_APP_DATABASE_URL = (
 )
 _LOCAL_DEMO_DATABASE_URLS = frozenset({LOCAL_DEMO_DATABASE_URL, LOCAL_DEMO_APP_DATABASE_URL})
 _COOKIE_NAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+_SENDER_ADDRESS_PATTERN = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 
 
 class AppEnvironment(StrEnum):
@@ -32,6 +34,12 @@ class AuthMode(StrEnum):
     DISABLED = "disabled"
     DEV = "dev"
     OIDC = "oidc"
+
+
+class SmtpSecurity(StrEnum):
+    NONE = "none"
+    STARTTLS = "starttls"
+    SSL = "ssl"
 
 
 def _validate_absolute_url(value: str, field: str, *, allow_query: bool = False) -> str:
@@ -88,6 +96,43 @@ class Settings(BaseSettings):
     oidc_clock_skew_seconds: int = Field(default=30, ge=0, le=300)
     oidc_transaction_ttl_seconds: int = Field(default=300, gt=0, le=1800)
     invitation_token_ttl_seconds: int = Field(default=604800, gt=0, le=2592000)
+
+    app_public_url: str = "http://127.0.0.1:8080"
+    email_from: str = "GRC Nexus <no-reply@grc-nexus.test>"
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_security: SmtpSecurity = SmtpSecurity.NONE
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    email_worker_enabled: bool = True
+    email_worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    email_worker_max_attempts: int = Field(default=5, ge=1, le=20)
+    email_worker_retry_base_seconds: float = Field(default=30.0, gt=0, le=3600)
+    email_worker_retry_max_seconds: float = Field(default=3600.0, gt=0, le=86400)
+    email_worker_lease_seconds: float = Field(default=120.0, gt=0, le=3600)
+    invitation_email_rate_limit_max_sends: int = Field(default=5, ge=1, le=100)
+    invitation_email_rate_limit_window_seconds: int = Field(default=3600, ge=60, le=86400)
+    invitation_resend_cooldown_seconds: int = Field(default=60, ge=1, le=3600)
+    invitation_reminders_enabled: bool = True
+    invitation_reminder_lead_seconds: int = Field(default=86400, ge=60, le=2592000)
+    bounce_webhook_secret: SecretStr | None = None
+    bounce_webhook_signing_secret: SecretStr | None = None
+    bounce_webhook_timestamp_tolerance_seconds: int = Field(default=300, ge=30, le=3600)
+    bounce_inbox_host: str | None = None
+    bounce_inbox_port: int = Field(default=993, ge=1, le=65535)
+    bounce_inbox_username: str | None = None
+    bounce_inbox_password: SecretStr | None = None
+    bounce_inbox_mailbox: str = "INBOX"
+    bounce_inbox_poll_interval_seconds: float = Field(default=30.0, gt=0, le=3600)
+    email_data_retention_days: int = Field(default=90, ge=1, le=3650)
+    email_cleanup_interval_seconds: float = Field(default=3600.0, ge=1, le=86400)
+    ops_alert_bounce_rate: float = Field(default=0.2, ge=0, le=1)
+    ops_alert_min_samples: int = Field(default=5, ge=1, le=10000)
+    ops_alert_failed_threshold: int = Field(default=5, ge=1, le=10000)
+    ops_alert_stuck_seconds: int = Field(default=600, ge=60, le=86400)
+    evidence_storage_path: str = ".data/evidence"
+    evidence_max_upload_bytes: int = Field(default=5_242_880, ge=1024, le=20_000_000)
 
     session_cookie_name: str = "grc_session"
     session_transaction_cookie_name: str = "grc_oidc_tx"
@@ -213,6 +258,129 @@ class Settings(BaseSettings):
             raise ValueError("Session cookie names must be short ASCII tokens.")
         return value
 
+    @field_validator("app_public_url")
+    @classmethod
+    def validate_app_public_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        _validate_absolute_url(normalized, "APP_PUBLIC_URL")
+        return normalized
+
+    @field_validator("email_from")
+    @classmethod
+    def validate_email_from(cls, value: str) -> str:
+        normalized = value.strip()
+        if (
+            not normalized
+            or len(normalized) > 320
+            or any(ord(character) < 32 or ord(character) == 127 for character in normalized)
+        ):
+            raise ValueError("EMAIL_FROM must be a single-line sender address.")
+        addresses = getaddresses([normalized])
+        if len(addresses) != 1 or not _SENDER_ADDRESS_PATTERN.fullmatch(addresses[0][1]):
+            raise ValueError("EMAIL_FROM must contain one valid email address.")
+        return normalized
+
+    @field_validator("smtp_host")
+    @classmethod
+    def validate_smtp_host(cls, value: str) -> str:
+        normalized = value.strip()
+        if (
+            not normalized
+            or len(normalized) > 253
+            or any(character.isspace() or ord(character) < 32 for character in normalized)
+        ):
+            raise ValueError("SMTP_HOST must be a non-empty hostname.")
+        return normalized
+
+    @field_validator("smtp_username")
+    @classmethod
+    def validate_smtp_username(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if len(normalized) > 320 or any(
+            ord(character) < 32 or ord(character) == 127 for character in normalized
+        ):
+            raise ValueError("SMTP_USERNAME must be a single-line value.")
+        return normalized
+
+    @field_validator("smtp_password")
+    @classmethod
+    def validate_smtp_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        return value
+
+    @field_validator("bounce_webhook_secret")
+    @classmethod
+    def validate_bounce_webhook_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        secret = value.get_secret_value().strip()
+        if not secret:
+            return None
+        if len(secret) < 16:
+            raise ValueError("BOUNCE_WEBHOOK_SECRET must be at least 16 characters.")
+        return SecretStr(secret)
+
+    @field_validator("bounce_webhook_signing_secret")
+    @classmethod
+    def validate_bounce_signing_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        secret = value.get_secret_value().strip()
+        if not secret:
+            return None
+        if len(secret) < 32:
+            raise ValueError("BOUNCE_WEBHOOK_SIGNING_SECRET must be at least 32 characters.")
+        return SecretStr(secret)
+
+    @field_validator("bounce_inbox_host")
+    @classmethod
+    def validate_bounce_inbox_host(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if len(normalized) > 253 or any(
+            character.isspace() or ord(character) < 32 for character in normalized
+        ):
+            raise ValueError("BOUNCE_INBOX_HOST must be a non-empty hostname.")
+        return normalized
+
+    @field_validator("bounce_inbox_username")
+    @classmethod
+    def validate_bounce_inbox_username(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if len(normalized) > 320 or any(
+            ord(character) < 32 or ord(character) == 127 for character in normalized
+        ):
+            raise ValueError("BOUNCE_INBOX_USERNAME must be a single-line value.")
+        return normalized
+
+    @field_validator("bounce_inbox_password")
+    @classmethod
+    def validate_bounce_inbox_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        return value
+
+    @field_validator("bounce_inbox_mailbox")
+    @classmethod
+    def validate_bounce_inbox_mailbox(cls, value: str) -> str:
+        normalized = value.strip()
+        if (
+            not normalized
+            or len(normalized) > 200
+            or any(
+                character in {'"', "\\", "\r", "\n"} or ord(character) < 32
+                for character in normalized
+            )
+        ):
+            raise ValueError("BOUNCE_INBOX_MAILBOX contains invalid characters.")
+        return normalized
+
     @model_validator(mode="after")
     def validate_environment_safety(self) -> "Settings":
         if self.auth_mode is AuthMode.DEV and self.app_env not in {
@@ -228,6 +396,37 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Database URLs must not use the local demo database outside local/test."
             )
+
+        if self.app_env in {AppEnvironment.STAGING, AppEnvironment.PRODUCTION}:
+            if urlsplit(self.app_public_url).scheme != "https":
+                raise ValueError("APP_PUBLIC_URL must use https outside local/test.")
+            if self.smtp_security is SmtpSecurity.NONE:
+                raise ValueError("SMTP_SECURITY must use starttls or ssl outside local/test.")
+
+        if self.email_worker_retry_max_seconds < self.email_worker_retry_base_seconds:
+            raise ValueError(
+                "EMAIL_WORKER_RETRY_MAX_SECONDS must be greater than or equal to "
+                "EMAIL_WORKER_RETRY_BASE_SECONDS."
+            )
+        if self.email_worker_lease_seconds <= self.smtp_timeout_seconds:
+            raise ValueError(
+                "EMAIL_WORKER_LEASE_SECONDS must be greater than SMTP_TIMEOUT_SECONDS."
+            )
+
+        if self.smtp_username is not None and self.smtp_password is None:
+            raise ValueError("SMTP_PASSWORD is required when SMTP_USERNAME is set.")
+        if self.smtp_password is not None and self.smtp_username is None:
+            raise ValueError("SMTP_USERNAME is required when SMTP_PASSWORD is set.")
+
+        if self.bounce_inbox_host is not None and (
+            self.bounce_inbox_username is None or self.bounce_inbox_password is None
+        ):
+            raise ValueError(
+                "BOUNCE_INBOX_USERNAME and BOUNCE_INBOX_PASSWORD are required "
+                "when BOUNCE_INBOX_HOST is set."
+            )
+        if self.bounce_inbox_username is not None and self.bounce_inbox_host is None:
+            raise ValueError("BOUNCE_INBOX_HOST is required when BOUNCE_INBOX_USERNAME is set.")
 
         if self.database_admin_url is not None:
             app_role = unquote(urlsplit(self.database_url).username or "")

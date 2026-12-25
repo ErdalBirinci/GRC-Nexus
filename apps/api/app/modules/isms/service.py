@@ -5,7 +5,7 @@ import io
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,8 @@ from app.modules.isms.schemas import (
     MembershipRef,
     RequirementRead,
     RequirementSummary,
+    SoAApplicability,
+    SoAApprovalStatus,
     SoAControlRef,
     SoAItemRead,
     SoAUpsert,
@@ -92,6 +94,20 @@ async def _get_requirement(session: AsyncSession, requirement_id: uuid.UUID) -> 
     if requirement is None:
         raise AppError(422, "validation_error", "The selected requirement is not available.")
     return requirement
+
+
+def _search_pattern(query: str | None) -> str | None:
+    if query is None:
+        return None
+    normalized = query.strip()
+    if not normalized:
+        return None
+    escaped = normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _page_offset(page: int, page_size: int) -> int:
+    return (page - 1) * page_size
 
 
 def _requirement_read(requirement: Requirement, framework: Framework) -> RequirementRead:
@@ -159,16 +175,47 @@ async def list_requirements(
     context: TenantContext,
     *,
     framework_id: uuid.UUID | None = None,
-) -> list[RequirementRead]:
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> tuple[list[RequirementRead], int]:
     context.require(PermissionCode.FRAMEWORK_READ)
+    filters = []
     if framework_id is not None:
         framework = await session.get(Framework, framework_id)
         if framework is None:
             raise AppError(404, "not_found", "The requested framework was not found.")
-    return [
-        _requirement_read(requirement, framework)
-        for requirement, framework in await _requirement_rows(session, framework_id)
-    ]
+        filters.append(Requirement.framework_id == framework_id)
+    pattern = _search_pattern(q)
+    if pattern is not None:
+        filters.append(
+            or_(
+                Requirement.requirement_code.ilike(pattern, escape="\\"),
+                Requirement.title.ilike(pattern, escape="\\"),
+                Requirement.description_or_summary.ilike(pattern, escape="\\"),
+                Requirement.source_reference.ilike(pattern, escape="\\"),
+            )
+        )
+    total = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(Requirement)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .where(*filters)
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            select(Requirement, Framework)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .where(*filters)
+            .order_by(Framework.code, Requirement.requirement_code, Requirement.id)
+            .offset(_page_offset(page, page_size))
+            .limit(page_size)
+        )
+    ).all()
+    return [_requirement_read(requirement, framework) for requirement, framework in rows], total
 
 
 async def _control_reads(session: AsyncSession, controls: list[Control]) -> list[ControlRead]:
@@ -324,10 +371,46 @@ async def _control_detail(session: AsyncSession, control: Control) -> ControlDet
     )
 
 
-async def list_controls(session: AsyncSession, context: TenantContext) -> list[ControlRead]:
+async def list_controls(
+    session: AsyncSession,
+    context: TenantContext,
+    *,
+    q: str | None = None,
+    implementation_status: ControlStatus | None = None,
+    owner_membership_id: uuid.UUID | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> tuple[list[ControlRead], int]:
     context.require(PermissionCode.CONTROL_READ)
-    controls = list(await session.scalars(select(Control).order_by(Control.control_code)))
-    return await _control_reads(session, controls)
+    filters = []
+    pattern = _search_pattern(q)
+    if pattern is not None:
+        filters.append(
+            or_(
+                Control.control_code.ilike(pattern, escape="\\"),
+                Control.title.ilike(pattern, escape="\\"),
+                Control.description.ilike(pattern, escape="\\"),
+                Control.control_domain.ilike(pattern, escape="\\"),
+                Control.control_type.ilike(pattern, escape="\\"),
+            )
+        )
+    if implementation_status is not None:
+        filters.append(Control.implementation_status == implementation_status.value)
+    if owner_membership_id is not None:
+        filters.append(Control.owner_membership_id == owner_membership_id)
+    total = int(
+        await session.scalar(select(func.count()).select_from(Control).where(*filters)) or 0
+    )
+    controls = list(
+        await session.scalars(
+            select(Control)
+            .where(*filters)
+            .order_by(Control.control_code, Control.id)
+            .offset(_page_offset(page, page_size))
+            .limit(page_size)
+        )
+    )
+    return await _control_reads(session, controls), total
 
 
 async def get_control(
@@ -600,7 +683,12 @@ async def create_assessment(
 async def _build_soa_items(
     session: AsyncSession, requirement_rows: list[tuple[Requirement, Framework]]
 ) -> list[SoAItemRead]:
-    entries = (await session.scalars(select(SoAEntry))).all()
+    if not requirement_rows:
+        return []
+    requirement_ids = [requirement.id for requirement, _ in requirement_rows]
+    entries = (
+        await session.scalars(select(SoAEntry).where(SoAEntry.requirement_id.in_(requirement_ids)))
+    ).all()
     entry_by_requirement = {entry.requirement_id: entry for entry in entries}
     approval_refs = await _membership_refs(
         session,
@@ -614,6 +702,7 @@ async def _build_soa_items(
         await session.execute(
             select(ControlRequirementMapping, Control)
             .join(Control, Control.id == ControlRequirementMapping.control_id)
+            .where(ControlRequirementMapping.requirement_id.in_(requirement_ids))
             .order_by(Control.control_code)
         )
     ).all()
@@ -651,9 +740,70 @@ async def _build_soa_items(
     return items
 
 
-async def list_soa(session: AsyncSession, context: TenantContext) -> list[SoAItemRead]:
+async def list_soa(
+    session: AsyncSession,
+    context: TenantContext,
+    *,
+    q: str | None = None,
+    applicability: SoAApplicability | None = None,
+    approval_status: SoAApprovalStatus | None = None,
+    framework_id: uuid.UUID | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> tuple[list[SoAItemRead], int]:
     context.require(PermissionCode.CONTROL_READ)
-    return await _build_soa_items(session, await _requirement_rows(session))
+    filters = []
+    if framework_id is not None:
+        framework = await session.get(Framework, framework_id)
+        if framework is None:
+            raise AppError(404, "not_found", "The requested framework was not found.")
+        filters.append(Requirement.framework_id == framework_id)
+    pattern = _search_pattern(q)
+    if pattern is not None:
+        filters.append(
+            or_(
+                Requirement.requirement_code.ilike(pattern, escape="\\"),
+                Requirement.title.ilike(pattern, escape="\\"),
+                Requirement.description_or_summary.ilike(pattern, escape="\\"),
+                Requirement.source_reference.ilike(pattern, escape="\\"),
+            )
+        )
+    soa_join = and_(
+        SoAEntry.requirement_id == Requirement.id,
+        SoAEntry.tenant_id == context.organization_id,
+    )
+    if applicability is not None:
+        if applicability is SoAApplicability.NOT_ASSESSED:
+            filters.append(or_(SoAEntry.id.is_(None), SoAEntry.applicability == "not_assessed"))
+        else:
+            filters.append(SoAEntry.applicability == applicability.value)
+    if approval_status is not None:
+        if approval_status is SoAApprovalStatus.DRAFT:
+            filters.append(or_(SoAEntry.id.is_(None), SoAEntry.approval_status == "draft"))
+        else:
+            filters.append(SoAEntry.approval_status == approval_status.value)
+    total = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(Requirement)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .outerjoin(SoAEntry, soa_join)
+            .where(*filters)
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            select(Requirement, Framework)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .outerjoin(SoAEntry, soa_join)
+            .where(*filters)
+            .order_by(Framework.code, Requirement.requirement_code, Requirement.id)
+            .offset(_page_offset(page, page_size))
+            .limit(page_size)
+        )
+    ).all()
+    return await _build_soa_items(session, list(rows)), total
 
 
 async def update_soa(
@@ -700,8 +850,11 @@ async def update_soa(
             "approval_status": entry.approval_status,
         },
     )
-    items = await _build_soa_items(session, await _requirement_rows(session))
-    result = next(item for item in items if item.requirement.id == requirement.id)
+    framework = await session.get(Framework, requirement.framework_id)
+    if framework is None:
+        raise AppError(404, "not_found", "The requested framework was not found.")
+    items = await _build_soa_items(session, [(requirement, framework)])
+    result = items[0]
     await session.commit()
     return result
 

@@ -14,6 +14,7 @@ const MOBILE_LAYOUT_QUERY = "(max-width: 960px)";
 const administrationLinks = [
   { to: "/administration/memberships", label: "Memberships" },
   { to: "/administration/invitations", label: "Invitations" },
+  { to: "/administration/failed-addresses", label: "Failed addresses" },
   { to: "/administration/roles", label: "Roles" },
   { to: "/administration/audit-events", label: "Audit events" },
 ] as const;
@@ -22,11 +23,20 @@ function pageLabelForPath(pathname: string): string {
   if (pathname.startsWith("/controls")) {
     return "ISMS & Controls";
   }
+  if (pathname.startsWith("/risks")) {
+    return "Risk Management";
+  }
+  if (pathname.startsWith("/evidence")) {
+    return "Evidence";
+  }
   if (pathname.startsWith("/administration/memberships")) {
     return "Memberships";
   }
   if (pathname.startsWith("/administration/invitations")) {
     return "Invitations";
+  }
+  if (pathname.startsWith("/administration/failed-addresses")) {
+    return "Failed addresses";
   }
   if (pathname === "/invitations/accept") {
     return "Accept invitation";
@@ -127,6 +137,46 @@ function ControlsIcon() {
   );
 }
 
+function RisksIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 3.5 21 19.5H3L12 3.5Z" />
+      <path d="M12 9.5v4.5M12 16.8v.2" />
+    </svg>
+  );
+}
+
+function EvidenceIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M6 3.5h8l4 4V20.5H6V3.5Z" />
+      <path d="M14 3.5v4h4M9 12h6M9 15.5h6" />
+    </svg>
+  );
+}
+
 function MembersIcon() {
   return (
     <svg
@@ -165,6 +215,27 @@ function InvitationsIcon() {
       <rect x="3.5" y="5.5" width="17" height="13" rx="2" />
       <path d="m4 7 8 6 8-6" />
       <path d="M17 16.5h4M19 14.5v4" />
+    </svg>
+  );
+}
+
+function FailedAddressesIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+      <path d="M15.5 14.5h2.5M16.75 13.25v2.5" />
     </svg>
   );
 }
@@ -212,6 +283,7 @@ function AuditIcon() {
 const administrationIcons = {
   "/administration/memberships": MembersIcon,
   "/administration/invitations": InvitationsIcon,
+  "/administration/failed-addresses": FailedAddressesIcon,
   "/administration/roles": RolesIcon,
   "/administration/audit-events": AuditIcon,
 } as const;
@@ -333,6 +405,30 @@ export function AppShell() {
                   <ControlsIcon />
                 </span>
                 <span>ISMS &amp; Controls</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/risks"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <RisksIcon />
+                </span>
+                <span>Risk Management</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/evidence"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <EvidenceIcon />
+                </span>
+                <span>Evidence</span>
               </NavLink>
             </li>
           </ul>

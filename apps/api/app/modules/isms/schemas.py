@@ -105,6 +105,9 @@ class RequirementRead(BaseModel):
 
 class RequirementListResponse(BaseModel):
     items: list[RequirementRead]
+    total: int
+    page: int
+    page_size: int
 
 
 class RequirementSummary(BaseModel):
@@ -135,6 +138,9 @@ class ControlRead(BaseModel):
 
 class ControlListResponse(BaseModel):
     items: list[ControlRead]
+    total: int
+    page: int
+    page_size: int
 
 
 class MappingRead(BaseModel):
@@ -309,6 +315,9 @@ class SoAItemRead(BaseModel):
 
 class SoAListResponse(BaseModel):
     items: list[SoAItemRead]
+    total: int
+    page: int
+    page_size: int
 
 
 class SoAUpsert(BaseModel):

@@ -40,6 +40,13 @@ from app.modules.isms.models import (
     SoAEntry,
 )
 from app.modules.organizations.models import Organization
+from app.modules.risks.models import (
+    Risk,
+    RiskCategory,
+    RiskControl,
+    RiskStatusHistory,
+    RiskTreatment,
+)
 from app.platform.models import SeedRun
 
 ORGANIZATION_SPECS = (
@@ -273,6 +280,118 @@ SOA_SPECS = (
 )
 
 
+RISK_SCORING_MODEL = "likelihood-impact-v1"
+
+RISK_CATEGORY_SPECS = (
+    ("acme", "Access and identity", "Synthetic risks related to access and identity."),
+    (
+        "acme",
+        "Operational resilience",
+        "Synthetic risks related to operations and recovery.",
+    ),
+    (
+        "globex",
+        "Operational resilience",
+        "Synthetic risks related to operations and recovery.",
+    ),
+)
+
+RISK_SPECS = (
+    (
+        "acme",
+        "ACME-RSK-001",
+        "Privileged access misuse",
+        "Synthetic risk statement: excessive privileged access could be misused.",
+        "Access rights are not reviewed consistently.",
+        "A former synthetic administrator retains access.",
+        "Unauthorized changes to synthetic systems.",
+        "Access and identity",
+        "dev-acme-admin",
+        "mitigate",
+        "in_treatment",
+        4,
+        5,
+        2,
+        4,
+        date(2027, 6, 30),
+    ),
+    (
+        "acme",
+        "ACME-RSK-002",
+        "Backup restore failure",
+        "Synthetic risk statement: backup restoration may fail during a recovery event.",
+        "Restore procedures are tested infrequently.",
+        "A required synthetic backup cannot be restored.",
+        "Extended recovery time for synthetic services.",
+        "Operational resilience",
+        "dev-acme-member",
+        "mitigate",
+        "treatment_planned",
+        3,
+        4,
+        2,
+        3,
+        date(2027, 4, 30),
+    ),
+    (
+        "globex",
+        "GLX-RSK-001",
+        "Incident response delay",
+        "Synthetic risk statement: incident response may be delayed.",
+        "Response roles are not exercised regularly.",
+        "A synthetic incident remains uncontained.",
+        "Longer disruption to synthetic operations.",
+        "Operational resilience",
+        "dev-globex-admin",
+        "mitigate",
+        "identified",
+        3,
+        4,
+        None,
+        None,
+        date(2027, 9, 30),
+    ),
+)
+
+RISK_CONTROL_LINK_SPECS = (
+    ("acme", "ACME-RSK-001", "ACME-CTL-001", "mitigating"),
+    ("acme", "ACME-RSK-001", "ACME-CTL-002", "supporting"),
+    ("acme", "ACME-RSK-002", "ACME-CTL-002", "mitigating"),
+    ("globex", "GLX-RSK-001", "GLX-CTL-001", "mitigating"),
+)
+
+RISK_TREATMENT_SPECS = (
+    (
+        "acme",
+        "ACME-RSK-001",
+        "Continue quarterly access reviews and add synthetic monitoring alerts.",
+        "dev-acme-admin",
+        date(2027, 3, 31),
+        "in_progress",
+    ),
+    (
+        "acme",
+        "ACME-RSK-002",
+        "Run a synthetic restore test and document the result.",
+        "dev-acme-member",
+        date(2027, 5, 31),
+        "planned",
+    ),
+)
+
+PHASE3_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("risk.read", "risk.manage"),
+    "Auditor": ("risk.read",),
+    "Member": ("risk.read",),
+}
+
+PHASE4_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("evidence.read", "evidence.manage", "evidence.review"),
+    "Auditor": ("evidence.read", "evidence.review"),
+    "Member": (),
+}
+
+
 def _phase1_records() -> tuple[dict[str, object], ...]:
     records: list[dict[str, object]] = []
     for key, name, slug in ORGANIZATION_SPECS:
@@ -424,6 +543,92 @@ def _phase2_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase3_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for org_key, name, description in RISK_CATEGORY_SPECS:
+        records.append(
+            {
+                "kind": "risk_category",
+                "organization": org_key,
+                "name": name,
+                "description": description,
+            }
+        )
+    for (
+        org_key,
+        risk_code,
+        title,
+        statement,
+        cause,
+        event,
+        consequence,
+        category,
+        owner_subject,
+        treatment_option,
+        status,
+        inherent_likelihood,
+        inherent_impact,
+        residual_likelihood,
+        residual_impact,
+        review_date,
+    ) in RISK_SPECS:
+        records.append(
+            {
+                "kind": "risk",
+                "organization": org_key,
+                "risk_code": risk_code,
+                "title": title,
+                "statement": statement,
+                "cause": cause,
+                "event": event,
+                "consequence": consequence,
+                "category": category,
+                "owner": owner_subject,
+                "treatment_option": treatment_option,
+                "status": status,
+                "inherent_likelihood": inherent_likelihood,
+                "inherent_impact": inherent_impact,
+                "residual_likelihood": residual_likelihood,
+                "residual_impact": residual_impact,
+                "review_date": review_date.isoformat(),
+            }
+        )
+    for org_key, risk_code, control_code, relationship_type in RISK_CONTROL_LINK_SPECS:
+        records.append(
+            {
+                "kind": "risk_control_link",
+                "organization": org_key,
+                "risk_code": risk_code,
+                "control_code": control_code,
+                "relationship_type": relationship_type,
+            }
+        )
+    for org_key, risk_code, description, owner_subject, target_date, status in RISK_TREATMENT_SPECS:
+        records.append(
+            {
+                "kind": "risk_treatment",
+                "organization": org_key,
+                "risk_code": risk_code,
+                "description": description,
+                "owner": owner_subject,
+                "target_date": target_date.isoformat(),
+                "status": status,
+            }
+        )
+    for role_name, codes in PHASE3_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
+def _phase4_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE4_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -463,7 +668,25 @@ PHASE2_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase2_records(),
 )
-SEED_MANIFESTS = (FOUNDATION_SEED, PHASE1_DEMO_SEED, PHASE2_DEMO_SEED)
+PHASE3_DEMO_SEED = SeedManifest(
+    name="phase3-risk-demo",
+    version="phase3.1",
+    synthetic_only=True,
+    records=_phase3_records(),
+)
+PHASE4_DEMO_SEED = SeedManifest(
+    name="phase4-evidence-access",
+    version="phase4.1",
+    synthetic_only=True,
+    records=_phase4_records(),
+)
+SEED_MANIFESTS = (
+    FOUNDATION_SEED,
+    PHASE1_DEMO_SEED,
+    PHASE2_DEMO_SEED,
+    PHASE3_DEMO_SEED,
+    PHASE4_DEMO_SEED,
+)
 
 
 @dataclass(frozen=True)
@@ -748,11 +971,198 @@ async def _apply_phase2_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase3_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+
+    categories: dict[tuple[str, str], RiskCategory] = {}
+    for org_key, name, description in RISK_CATEGORY_SPECS:
+        category = RiskCategory(
+            id=_seed_uuid(f"phase3:risk_category:{org_key}:{name}"),
+            tenant_id=organization_ids[org_key],
+            name=name,
+            description=description,
+        )
+        session.add(category)
+        categories[(org_key, name)] = category
+        created += 1
+    await session.flush()
+
+    risks: dict[tuple[str, str], Risk] = {}
+    for (
+        org_key,
+        risk_code,
+        title,
+        statement,
+        cause,
+        event,
+        consequence,
+        category_name,
+        owner_subject,
+        treatment_option,
+        status,
+        inherent_likelihood,
+        inherent_impact,
+        residual_likelihood,
+        residual_impact,
+        review_date,
+    ) in RISK_SPECS:
+        owner_membership_id = _seed_uuid(f"membership:{org_key}:{owner_subject}")
+        risk = Risk(
+            id=_seed_uuid(f"phase3:risk:{org_key}:{risk_code}"),
+            tenant_id=organization_ids[org_key],
+            risk_code=risk_code,
+            title=title,
+            risk_statement=statement,
+            cause=cause,
+            event=event,
+            consequence=consequence,
+            category_id=categories[(org_key, category_name)].id,
+            owner_membership_id=owner_membership_id,
+            treatment_option=treatment_option,
+            status=status,
+            inherent_likelihood=inherent_likelihood,
+            inherent_impact=inherent_impact,
+            inherent_score=inherent_likelihood * inherent_impact,
+            residual_likelihood=residual_likelihood,
+            residual_impact=residual_impact,
+            residual_score=(
+                residual_likelihood * residual_impact
+                if residual_likelihood is not None and residual_impact is not None
+                else None
+            ),
+            scoring_model_version=RISK_SCORING_MODEL,
+            review_date=review_date,
+        )
+        session.add(risk)
+        risks[(org_key, risk_code)] = risk
+        session.add(
+            RiskStatusHistory(
+                id=_seed_uuid(f"phase3:risk_status_history:{org_key}:{risk_code}"),
+                tenant_id=organization_ids[org_key],
+                risk_id=risk.id,
+                from_status=None,
+                to_status=status,
+                changed_by_membership_id=owner_membership_id,
+                source="manual",
+                note="Risk created",
+            )
+        )
+        created += 2
+    await session.flush()
+
+    for org_key, risk_code, control_code, relationship_type in RISK_CONTROL_LINK_SPECS:
+        session.add(
+            RiskControl(
+                id=_seed_uuid(f"phase3:risk_control:{org_key}:{risk_code}:{control_code}"),
+                tenant_id=organization_ids[org_key],
+                risk_id=risks[(org_key, risk_code)].id,
+                control_id=_seed_uuid(f"phase2:control:{org_key}:{control_code}"),
+                relationship_type=relationship_type,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    for org_key, risk_code, description, owner_subject, target_date, status in RISK_TREATMENT_SPECS:
+        session.add(
+            RiskTreatment(
+                id=_seed_uuid(f"phase3:risk_treatment:{org_key}:{risk_code}:{target_date}"),
+                tenant_id=organization_ids[org_key],
+                risk_id=risks[(org_key, risk_code)].id,
+                treatment_description=description,
+                owner_membership_id=_seed_uuid(f"membership:{org_key}:{owner_subject}"),
+                target_date=target_date,
+                status=status,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_key, org_id in organization_ids.items():
+        for role_name, codes in PHASE3_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(f"Default role {role_name!r} is missing for {org_key}.")
+            for code in codes:
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
+async def _apply_phase4_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = list(await session.scalars(select(Organization.id)))
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_id in organization_ids:
+        for role_name, codes in PHASE4_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(
+                    f"Default role {role_name!r} is missing for organization {org_id}."
+                )
+            for code in codes:
+                if code not in permission_ids:
+                    raise RuntimeError(f"Permission {code!r} is missing. Run migrations first.")
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
     PHASE1_DEMO_SEED.name: _apply_phase1_demo,
     PHASE2_DEMO_SEED.name: _apply_phase2_demo,
+    PHASE3_DEMO_SEED.name: _apply_phase3_demo,
+    PHASE4_DEMO_SEED.name: _apply_phase4_demo,
 }
 
 

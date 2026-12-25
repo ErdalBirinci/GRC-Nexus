@@ -102,6 +102,13 @@ Key threat scenarios:
 
 ## 7. Evidence and upload security
 
+The first Phase 4 slice implements these controls with the local private storage adapter
+(`app/core/storage.py`): allowed content types and size limits, signature and UTF-8 checks,
+server-generated storage keys, private storage, attachment downloads with `no-store` and
+`nosniff`, tenant and permission checks before every download, SHA-256 version metadata, and
+audited upload/download/review events. Malware scanning, object storage and retention deletion
+for evidence remain later work.
+
 - Allowlist permitted file types and enforce size limits.
 - Validate extension, declared MIME type and file signature where practical.
 - Generate random object keys; never use user filenames as storage paths.

@@ -34,6 +34,7 @@ from app.modules.identity.oidc import (
 CSRF_HEADER = "X-CSRF-Token"
 SESSION_TRANSACTION_PATH = "/api/v1/auth"
 INVITATION_LOGIN_PATH = "/api/v1/auth/invitation-login"
+BOUNCE_WEBHOOK_PATH = "/api/v1/email/bounces"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 
@@ -384,7 +385,10 @@ async def csrf_protection(
     settings = cast(Settings, request.app.state.settings)
     if settings.auth_mode is not AuthMode.OIDC:
         return
-    if request.method.upper() in SAFE_METHODS or request.url.path == INVITATION_LOGIN_PATH:
+    if request.method.upper() in SAFE_METHODS or request.url.path in {
+        INVITATION_LOGIN_PATH,
+        BOUNCE_WEBHOOK_PATH,
+    }:
         return
     auth = await resolve_oidc_session(request, session, settings)
     header = request.headers.get(CSRF_HEADER, "")

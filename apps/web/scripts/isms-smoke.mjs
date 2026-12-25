@@ -177,7 +177,7 @@ async function main() {
     );
 
     const controlList = await jsonRequest(
-      `${apiUrl}/api/v1/organizations/${organization.id}/controls`,
+      `${apiUrl}/api/v1/organizations/${organization.id}/controls?q=${encodeURIComponent(controlCode)}`,
       { headers: adminHeaders },
     );
     const created = controlList.items.find((item) => item.control_code === controlCode);

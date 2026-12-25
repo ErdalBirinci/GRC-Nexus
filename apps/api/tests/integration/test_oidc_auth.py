@@ -17,8 +17,10 @@ from app.core.audit import AuditEvent
 from app.core.config import AppEnvironment, AuthMode, Settings
 from app.core.database import create_engine, create_session_factory
 from app.main import create_app
+from app.modules.identity.invitation_email_worker import InvitationEmailWorker
 from app.modules.identity.invitations import hash_invitation_token
 from app.modules.identity.models import (
+    InvitationEmailOutbox,
     MembershipRole,
     OidcLoginTransaction,
     OrganizationInvitation,
@@ -29,6 +31,7 @@ from app.modules.identity.models import (
 )
 from app.modules.identity.oidc import OidcClient
 from app.modules.identity.session import hash_token
+from tests.email_fake import RecordingEmailSender, invitation_token_from_email
 from tests.oidc_fake import FakeOidcProvider
 
 pytestmark = pytest.mark.integration
@@ -53,6 +56,7 @@ def oidc_settings(database_url: str, provider: FakeOidcProvider, **overrides: ob
         "session_idle_timeout_seconds": 60,
         "session_absolute_timeout_seconds": 3600,
         "oidc_transaction_ttl_seconds": 60,
+        "bounce_webhook_secret": "synthetic-bounce-secret",
     }
     values.update(overrides)
     return Settings(**values)  # type: ignore[arg-type]
@@ -65,6 +69,8 @@ class OidcTestContext:
     provider: FakeOidcProvider
     settings: Settings
     owner_session_factory: async_sessionmaker[AsyncSession]
+    email_sender: RecordingEmailSender
+    email_worker: InvitationEmailWorker
 
 
 @pytest.fixture
@@ -72,11 +78,14 @@ async def oidc_context(
     app_database_url: str,
     owner_session_factory: async_sessionmaker[AsyncSession],
     phase1_data: dict[str, object],
+    email_sender: RecordingEmailSender,
 ) -> AsyncIterator[OidcTestContext]:
     assert phase1_data
     provider = FakeOidcProvider()
     settings = oidc_settings(app_database_url, provider)
     application = create_app(settings)
+    email_worker = InvitationEmailWorker(application.state.session_factory, email_sender, settings)
+    application.state.email_worker = email_worker
     original_oidc_client = application.state.oidc_client
     if isinstance(original_oidc_client, OidcClient):
         await original_oidc_client.aclose()
@@ -93,6 +102,8 @@ async def oidc_context(
                 provider=provider,
                 settings=settings,
                 owner_session_factory=owner_session_factory,
+                email_sender=email_sender,
+                email_worker=email_worker,
             )
         finally:
             await oidc_client.aclose()
@@ -149,7 +160,7 @@ async def create_invitation_as_admin(
     organization_id: object,
     role_id: object,
     email: str,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], str]:
     await complete_login(context, subject="dev-acme-admin")
     session_response = await context.client.get("/api/v1/auth/session")
     assert session_response.status_code == 200
@@ -160,7 +171,13 @@ async def create_invitation_as_admin(
         headers={"X-CSRF-Token": csrf_token},
     )
     assert response.status_code == 201
-    return response.json()
+    assert context.email_sender.messages == []
+    assert await context.email_worker.process_next() is True
+    body = response.json()
+    assert "token" not in body
+    token = invitation_token_from_email(context.email_sender.messages[-1])
+    assert token not in response.text
+    return body, token
 
 
 async def platform_events(
@@ -648,16 +665,19 @@ async def test_invitation_login_provisions_user_membership_role_and_is_single_us
     assert isinstance(roles, dict)
     org_a = organizations["synthetic-acme"]
     auditor_role_id = roles[("synthetic-acme", "Auditor")]
-    invitation = await create_invitation_as_admin(
+    invitation, invite_token = await create_invitation_as_admin(
         oidc_context,
         organization_id=org_a,
         role_id=auditor_role_id,
         email="new.hire@example.test",
     )
     invitation_id = invitation["id"]
-    invite_token = invitation["token"]
     assert isinstance(invitation_id, str)
     assert isinstance(invite_token, str)
+    assert len(oidc_context.email_sender.messages) == 1
+    invitation_email = oidc_context.email_sender.messages[0]
+    assert invitation_email.recipient == "new.hire@example.test"
+    assert f"/invitations/accept#token={invite_token}" in invitation_email.text_body
 
     oidc_context.client.cookies.clear()
     oidc_context.provider.identity_claims["invitee-subject"] = {
@@ -781,13 +801,12 @@ async def test_invitation_login_rejects_unverified_and_mismatched_email(
     assert isinstance(roles, dict)
     org_a = organizations["synthetic-acme"]
     member_role_id = roles[("synthetic-acme", "Member")]
-    invitation = await create_invitation_as_admin(
+    invitation, invite_token = await create_invitation_as_admin(
         oidc_context,
         organization_id=org_a,
         role_id=member_role_id,
         email="target@example.test",
     )
-    invite_token = invitation["token"]
     assert isinstance(invite_token, str)
     invitation_id = uuid.UUID(str(invitation["id"]))
 
@@ -853,13 +872,12 @@ async def test_expired_invitation_login_is_rejected_and_audited(
     assert isinstance(roles, dict)
     org_a = organizations["synthetic-acme"]
     member_role_id = roles[("synthetic-acme", "Member")]
-    invitation = await create_invitation_as_admin(
+    invitation, invite_token = await create_invitation_as_admin(
         oidc_context,
         organization_id=org_a,
         role_id=member_role_id,
         email="late@example.test",
     )
-    invite_token = invitation["token"]
     assert isinstance(invite_token, str)
     invitation_id = uuid.UUID(str(invitation["id"]))
     now = datetime.now(UTC)
@@ -936,13 +954,12 @@ async def test_existing_user_can_accept_invitation_for_another_organization(
     org_a = organizations["synthetic-acme"]
     member_role_id = roles[("synthetic-acme", "Member")]
     globex_admin_id = users["dev-globex-admin"]
-    invitation = await create_invitation_as_admin(
+    invitation, invite_token = await create_invitation_as_admin(
         oidc_context,
         organization_id=org_a,
         role_id=member_role_id,
         email="admin@synthetic-globex.test",
     )
-    invite_token = invitation["token"]
     assert isinstance(invite_token, str)
 
     oidc_context.provider.identity_claims["dev-globex-admin"] = {
@@ -1011,17 +1028,25 @@ async def test_rotated_old_token_and_unknown_token_are_rejected_before_redirect(
     assert isinstance(roles, dict)
     org_a = organizations["synthetic-acme"]
     member_role_id = roles[("synthetic-acme", "Member")]
-    invitation = await create_invitation_as_admin(
+    invitation, old_token = await create_invitation_as_admin(
         oidc_context,
         organization_id=org_a,
         role_id=member_role_id,
         email="rotated@example.test",
     )
-    old_token = invitation["token"]
     invitation_id = invitation["id"]
     assert isinstance(old_token, str)
     assert isinstance(invitation_id, str)
 
+    async with oidc_context.owner_session_factory() as session:
+        outbox_job = await session.scalar(
+            select(InvitationEmailOutbox).where(
+                InvitationEmailOutbox.invitation_id == invitation_id
+            )
+        )
+        assert outbox_job is not None
+        outbox_job.requested_at = datetime.now(UTC) - timedelta(minutes=5)
+        await session.commit()
     session_response = await oidc_context.client.get("/api/v1/auth/session")
     csrf_token = session_response.json()["csrf_token"]
     resent = await oidc_context.client.post(
@@ -1029,9 +1054,19 @@ async def test_rotated_old_token_and_unknown_token_are_rejected_before_redirect(
         headers={"X-CSRF-Token": csrf_token},
     )
     assert resent.status_code == 200
-    new_token = resent.json()["token"]
+    assert "token" not in resent.json()
+    assert "token" not in resent.text
+    assert len(oidc_context.email_sender.messages) == 1
+    assert await oidc_context.email_worker.process_next() is True
+    assert len(oidc_context.email_sender.messages) == 2
+    new_token = invitation_token_from_email(oidc_context.email_sender.messages[1])
     assert isinstance(new_token, str)
+    assert new_token not in resent.text
+    assert old_token not in resent.text
     assert new_token != old_token
+    assert old_token in oidc_context.email_sender.messages[0].text_body
+    assert new_token in oidc_context.email_sender.messages[1].text_body
+    assert old_token not in oidc_context.email_sender.messages[1].text_body
 
     codes_before = set(oidc_context.provider.codes)
     async with new_client(oidc_context) as invitee_client:
@@ -1054,3 +1089,48 @@ async def test_rotated_old_token_and_unknown_token_are_rejected_before_redirect(
         assert new_token not in current_start.text
         assert set_cookie_value(current_start, "grc_oidc_tx") is not None
         assert set(oidc_context.provider.codes) == codes_before
+
+
+@pytest.mark.asyncio
+async def test_bounce_webhook_is_secret_authenticated_without_session_csrf(
+    oidc_context: OidcTestContext, phase1_data: dict[str, object]
+) -> None:
+    organizations = phase1_data["organizations"]
+    roles = phase1_data["roles"]
+    assert isinstance(organizations, dict)
+    assert isinstance(roles, dict)
+    org_a = organizations["synthetic-acme"]
+    member_role_id = roles[("synthetic-acme", "Member")]
+    invitation, _ = await create_invitation_as_admin(
+        oidc_context,
+        organization_id=org_a,
+        role_id=member_role_id,
+        email="oidc.bounce@example.test",
+    )
+    payload = {
+        "organization_id": str(org_a),
+        "invitation_id": str(invitation["id"]),
+        "recipient": "oidc.bounce@example.test",
+        "bounce_type": "hard",
+        "reason_code": "mailbox_unavailable",
+    }
+
+    wrong_secret = await oidc_context.client.post(
+        "/api/v1/email/bounces",
+        json=payload,
+        headers={"X-Bounce-Secret": "wrong-synthetic-secret"},
+    )
+    assert wrong_secret.status_code == 401
+    assert wrong_secret.json()["error"]["code"] == "authentication_failed"
+
+    accepted = await oidc_context.client.post(
+        "/api/v1/email/bounces",
+        json=payload,
+        headers={
+            "X-Bounce-Secret": "synthetic-bounce-secret",
+            "X-Request-ID": "req-bounce-oidc-1",
+        },
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["suppressed"] is True
+    assert accepted.json()["bounce_type"] == "hard"

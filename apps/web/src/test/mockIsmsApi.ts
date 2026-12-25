@@ -62,8 +62,11 @@ const defaultMemberships = [
 ];
 
 const frameworkId = "ffffffff-ffff-4fff-8fff-000000000001";
+const cloudFrameworkId = "ffffffff-ffff-4fff-8fff-000000000002";
 const govRequirementId = "12121212-1212-4121-8121-000000000001";
 const iamRequirementId = "12121212-1212-4121-8121-000000000002";
+const cloudBaselineRequirementId = "12121212-1212-4121-8121-000000000003";
+const cloudLoggingRequirementId = "12121212-1212-4121-8121-000000000004";
 const seededControlId = "34343434-3434-4343-8343-000000000001";
 
 const defaultFrameworks: Framework[] = [
@@ -71,6 +74,20 @@ const defaultFrameworks: Framework[] = [
     id: frameworkId,
     code: "SYN-BASE",
     name: "Synthetic Baseline",
+    publisher: "GRC Nexus Synthetic Catalog",
+    version: "2026.1",
+    jurisdiction: "Global",
+    source_url: null,
+    license_notes: "Synthetic requirements for local testing only.",
+    effective_from: "2026-01-01",
+    effective_to: null,
+    status: "active",
+    requirement_count: 2,
+  },
+  {
+    id: cloudFrameworkId,
+    code: "SYN-CLOUD",
+    name: "Synthetic Cloud Baseline",
     publisher: "GRC Nexus Synthetic Catalog",
     version: "2026.1",
     jurisdiction: "Global",
@@ -110,6 +127,36 @@ const defaultRequirements: Requirement[] = [
     description_or_summary: "Review privileged access regularly.",
     source_reference: "Synthetic IAM-01",
     applicability_notes: "Applies to all synthetic organizations.",
+    effective_from: "2026-01-01",
+    effective_to: null,
+    status: "active",
+  },
+  {
+    id: cloudBaselineRequirementId,
+    framework_id: cloudFrameworkId,
+    framework_code: "SYN-CLOUD",
+    framework_name: "Synthetic Cloud Baseline",
+    framework_version: "2026.1",
+    requirement_code: "CLD-01",
+    title: "Cloud configuration baselines",
+    description_or_summary: "Maintain approved synthetic cloud configuration baselines.",
+    source_reference: "Synthetic SYN-CLOUD 2026.1, requirement CLD-01",
+    applicability_notes: "Applies to synthetic cloud scope.",
+    effective_from: "2026-01-01",
+    effective_to: null,
+    status: "active",
+  },
+  {
+    id: cloudLoggingRequirementId,
+    framework_id: cloudFrameworkId,
+    framework_code: "SYN-CLOUD",
+    framework_name: "Synthetic Cloud Baseline",
+    framework_version: "2026.1",
+    requirement_code: "CLD-02",
+    title: "Cloud access logging",
+    description_or_summary: "Collect and review synthetic cloud access logs.",
+    source_reference: "Synthetic SYN-CLOUD 2026.1, requirement CLD-02",
+    applicability_notes: "Applies to synthetic cloud scope.",
     effective_from: "2026-01-01",
     effective_to: null,
     status: "active",
@@ -168,7 +215,55 @@ const defaultControl: Control = {
   updated_at: "2026-01-10T09:00:00Z",
 };
 
-const defaultControls: Control[] = [defaultControl];
+const fillerControls: Control[] = [
+  {
+    id: "34343434-3434-4343-8343-000000000101",
+    control_code: "ACME-CTL-101",
+    title: "Synthetic network filtering",
+    description: "Filter synthetic network traffic at the demo boundary.",
+    control_domain: "Network",
+    control_type: "Preventive",
+    owner: memberRef,
+    implementation_status: "planned",
+    review_date: null,
+    mapping_count: 0,
+    created_at: "2026-01-05T09:00:00Z",
+    updated_at: "2026-01-05T09:00:00Z",
+  },
+  {
+    id: "34343434-3434-4343-8343-000000000102",
+    control_code: "ACME-CTL-102",
+    title: "100% synthetic coverage review",
+    description: "Review synthetic coverage samples.",
+    control_domain: "Assurance",
+    control_type: "Detective",
+    owner: adminRef,
+    implementation_status: "implemented",
+    review_date: null,
+    mapping_count: 0,
+    created_at: "2026-01-05T09:00:00Z",
+    updated_at: "2026-01-05T09:00:00Z",
+  },
+  ...Array.from({ length: 9 }, (_, index): Control => {
+    const suffix = 103 + index;
+    return {
+      id: `34343434-3434-4343-8343-${String(suffix).padStart(12, "0")}`,
+      control_code: `ACME-CTL-${suffix}`,
+      title: `Synthetic filler control ${suffix}`,
+      description: `Synthetic filler description for control ${suffix}.`,
+      control_domain: "Operations",
+      control_type: "Preventive",
+      owner: adminRef,
+      implementation_status: "not_assessed",
+      review_date: null,
+      mapping_count: 0,
+      created_at: "2026-01-05T09:00:00Z",
+      updated_at: "2026-01-05T09:00:00Z",
+    };
+  }),
+];
+
+const defaultControls: Control[] = [defaultControl, ...fillerControls];
 
 const defaultDetails: ControlDetail[] = [
   {
@@ -278,6 +373,21 @@ export function stubIsmsApi(options: IsmsApiOptions = {}) {
     const method = (init?.method ?? "GET").toUpperCase();
     const bodyText = typeof init?.body === "string" ? init.body : "";
     const base = `/api/v1/organizations/${testOrganizationId}`;
+    const searchParams = url.searchParams;
+    const searchQuery = (searchParams.get("q") ?? "").trim().toLowerCase();
+    const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1);
+    const pageSize = Math.min(
+      100,
+      Math.max(1, Number(searchParams.get("page_size") ?? "25") || 25),
+    );
+    const paginate = <T>(items: T[]) => ({
+      items: items.slice((page - 1) * pageSize, page * pageSize),
+      total: items.length,
+      page,
+      page_size: pageSize,
+    });
+    const matches = (values: Array<string | null>, query: string) =>
+      !query || values.some((value) => value?.toLowerCase().includes(query));
 
     if (path === "/api/v1/auth/session" && method === "GET") {
       if (!options.session) {
@@ -325,11 +435,42 @@ export function stubIsmsApi(options: IsmsApiOptions = {}) {
     }
 
     if (path === `${base}/requirements` && method === "GET") {
-      return Promise.resolve(jsonResponse({ items: requirements }));
+      const frameworkId = searchParams.get("framework_id") ?? "";
+      const filtered = requirements.filter(
+        (requirement) =>
+          (!frameworkId || requirement.framework_id === frameworkId) &&
+          matches(
+            [
+              requirement.requirement_code,
+              requirement.title,
+              requirement.description_or_summary,
+              requirement.source_reference,
+            ],
+            searchQuery,
+          ),
+      );
+      return Promise.resolve(jsonResponse(paginate(filtered)));
     }
 
     if (path === `${base}/controls` && method === "GET") {
-      return Promise.resolve(jsonResponse({ items: controls }));
+      const status = searchParams.get("implementation_status") ?? "";
+      const ownerId = searchParams.get("owner_membership_id") ?? "";
+      const filtered = controls.filter(
+        (control) =>
+          matches(
+            [
+              control.control_code,
+              control.title,
+              control.description,
+              control.control_domain,
+              control.control_type,
+            ],
+            searchQuery,
+          ) &&
+          (!status || control.implementation_status === status) &&
+          (!ownerId || control.owner?.id === ownerId),
+      );
+      return Promise.resolve(jsonResponse(paginate(filtered)));
     }
 
     if (path === `${base}/controls` && method === "POST") {
@@ -597,7 +738,27 @@ export function stubIsmsApi(options: IsmsApiOptions = {}) {
     }
 
     if (path === `${base}/soa` && method === "GET") {
-      return Promise.resolve(jsonResponse({ items: soa }));
+      const applicability = searchParams.get("applicability") ?? "";
+      const approvalStatus = searchParams.get("approval_status") ?? "";
+      const frameworkId = searchParams.get("framework_id") ?? "";
+      const filtered = soa.filter(
+        (item) =>
+          matches(
+            [
+              item.requirement.requirement_code,
+              item.requirement.title,
+              item.requirement.description_or_summary,
+              item.requirement.source_reference,
+              item.requirement.framework_code,
+              item.requirement.framework_name,
+            ],
+            searchQuery,
+          ) &&
+          (!applicability || item.applicability === applicability) &&
+          (!approvalStatus || item.approval_status === approvalStatus) &&
+          (!frameworkId || item.requirement.framework_id === frameworkId),
+      );
+      return Promise.resolve(jsonResponse(paginate(filtered)));
     }
 
     if (path === `${base}/soa/export` && method === "GET") {

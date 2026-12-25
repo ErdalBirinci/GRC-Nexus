@@ -114,6 +114,10 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     throw apiErrorFromEnvelope(data, response.status, responseRequestId);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   if (data === null) {
     throw new ApiError("The API returned an unreadable response.", {
       status: response.status,

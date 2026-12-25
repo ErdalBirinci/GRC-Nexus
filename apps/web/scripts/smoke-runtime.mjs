@@ -10,6 +10,7 @@ export const apiDir = path.resolve(webDir, "..", "api");
 
 const processes = new Map();
 const logs = new Map();
+const servers = new Map();
 
 export function startProcess(name, command, args, options) {
   const child = spawn(command, args, {
@@ -53,6 +54,16 @@ function stopAllProcesses() {
   }
 }
 
+function stopAllServers() {
+  for (const [name, { server, sockets }] of servers.entries()) {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+    server.close();
+    servers.delete(name);
+  }
+}
+
 export async function runSmoke(main) {
   try {
     await main();
@@ -66,6 +77,7 @@ export async function runSmoke(main) {
     process.exitCode = 1;
   } finally {
     stopAllProcesses();
+    stopAllServers();
   }
 }
 
@@ -110,6 +122,66 @@ export function getFreePort() {
           reject(new Error("Could not get a free local port."));
         }
       });
+    });
+  });
+}
+
+export function startSmtpSink() {
+  const messages = [];
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    socket.setEncoding("utf8");
+    socket.write("220 localhost ESMTP smoke\r\n");
+    let buffer = "";
+    let inData = false;
+    let data = "";
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      let index = buffer.indexOf("\r\n");
+      while (index !== -1) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        if (inData) {
+          if (line === ".") {
+            inData = false;
+            messages.push(data);
+            data = "";
+            socket.write("250 2.0.0 Message accepted\r\n");
+          } else {
+            data += `${line.startsWith("..") ? line.slice(1) : line}\r\n`;
+          }
+          index = buffer.indexOf("\r\n");
+          continue;
+        }
+        const upper = line.toUpperCase();
+        if (upper.startsWith("EHLO") || upper.startsWith("HELO")) {
+          socket.write("250-localhost\r\n250 OK\r\n");
+        } else if (upper.startsWith("DATA")) {
+          inData = true;
+          socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+        } else if (upper.startsWith("QUIT")) {
+          socket.write("221 Bye\r\n");
+          socket.end();
+        } else {
+          socket.write("250 OK\r\n");
+        }
+        index = buffer.indexOf("\r\n");
+      }
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address !== "object") {
+        reject(new Error("Could not bind the local SMTP sink."));
+        return;
+      }
+      servers.set(`smtp-${address.port}`, { server, sockets });
+      resolve({ port: address.port, messages });
     });
   });
 }

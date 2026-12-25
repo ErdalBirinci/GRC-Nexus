@@ -1,12 +1,14 @@
 """Tenant-scoped invitation lifecycle and invitation-bound OIDC onboarding."""
 
 import hashlib
+import math
 import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,13 +19,18 @@ from app.core.audit import (
     validate_audit_metadata,
 )
 from app.core.errors import AppError
+from app.core.metrics import increment_metrics
 from app.core.permissions import PermissionCode
 from app.core.tenant_context import (
     TenantContext,
     set_current_tenant_setting,
     set_current_user_setting,
 )
+from app.modules.identity.email_bounces import ensure_recipient_can_receive_invitation
 from app.modules.identity.models import (
+    InvitationEmailOutbox,
+    InvitationEmailRateLimit,
+    InvitationEmailReminder,
     MembershipRole,
     OrganizationInvitation,
     OrganizationMembership,
@@ -33,7 +40,8 @@ from app.modules.identity.models import (
     User,
 )
 from app.modules.identity.schemas import (
-    InvitationIssuedRead,
+    InvitationEmailDeliveryRead,
+    InvitationEmailDeliveryStatus,
     InvitationRead,
     InvitationStatus,
     RoleRef,
@@ -41,6 +49,7 @@ from app.modules.identity.schemas import (
 )
 
 INVITATION_LOOKUP_SETTING = "app.invitation_token_hash"
+RATE_LIMIT_KEY_PREFIX = "invitation-email-rate-limit:"
 
 
 def generate_invitation_token() -> str:
@@ -49,6 +58,10 @@ def generate_invitation_token() -> str:
 
 def hash_invitation_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def hash_invitation_rate_limit_recipient(email: str) -> str:
+    return hashlib.sha256(f"{RATE_LIMIT_KEY_PREFIX}{email}".encode()).hexdigest()
 
 
 class InvitationAcceptanceError(Exception):
@@ -71,24 +84,86 @@ def _invitation_metadata(invitation: OrganizationInvitation) -> dict[str, object
     return {"email": invitation.email, "role_id": str(invitation.role_id)}
 
 
-def _issue_invitation_token(
+def _reset_invitation_token(
     invitation: OrganizationInvitation, *, now: datetime, ttl_seconds: int
-) -> str:
-    raw_token = generate_invitation_token()
+) -> None:
+    # The worker rotates the hash again when it generates the emailed token.
     invitation.status = "pending"
-    invitation.token_hash = hash_invitation_token(raw_token)
+    invitation.token_hash = hash_invitation_token(generate_invitation_token())
     invitation.expires_at = now + timedelta(seconds=ttl_seconds)
     invitation.accepted_at = None
     invitation.revoked_at = None
-    return raw_token
 
 
-def _invitation_read(invitation: OrganizationInvitation, role: Role) -> InvitationRead:
+def _email_delivery_read(
+    outbox: InvitationEmailOutbox | None,
+) -> InvitationEmailDeliveryRead:
+    if outbox is None:
+        return InvitationEmailDeliveryRead(
+            status=InvitationEmailDeliveryStatus.NOT_QUEUED,
+            attempts=0,
+            last_error_code=None,
+            next_attempt_at=None,
+            sent_at=None,
+        )
+    if outbox.status == "pending":
+        status = (
+            InvitationEmailDeliveryStatus.RETRYING
+            if outbox.attempts > 0
+            else InvitationEmailDeliveryStatus.QUEUED
+        )
+    else:
+        status = {
+            "processing": InvitationEmailDeliveryStatus.SENDING,
+            "sent": InvitationEmailDeliveryStatus.DELIVERED,
+            "failed": InvitationEmailDeliveryStatus.FAILED,
+            "cancelled": InvitationEmailDeliveryStatus.CANCELLED,
+        }[outbox.status]
+    return InvitationEmailDeliveryRead(
+        status=status,
+        attempts=outbox.attempts,
+        last_error_code=(
+            outbox.last_error_code
+            if status
+            in {
+                InvitationEmailDeliveryStatus.RETRYING,
+                InvitationEmailDeliveryStatus.FAILED,
+                InvitationEmailDeliveryStatus.CANCELLED,
+            }
+            else None
+        ),
+        next_attempt_at=(
+            outbox.next_attempt_at
+            if status
+            in {
+                InvitationEmailDeliveryStatus.QUEUED,
+                InvitationEmailDeliveryStatus.RETRYING,
+            }
+            else None
+        ),
+        sent_at=(outbox.sent_at if status is InvitationEmailDeliveryStatus.DELIVERED else None),
+    )
+
+
+async def _get_invitation_outbox(
+    session: AsyncSession, invitation_id: uuid.UUID
+) -> InvitationEmailOutbox | None:
+    return await session.scalar(
+        select(InvitationEmailOutbox).where(InvitationEmailOutbox.invitation_id == invitation_id)
+    )
+
+
+def _invitation_read(
+    invitation: OrganizationInvitation,
+    role: Role,
+    outbox: InvitationEmailOutbox | None,
+) -> InvitationRead:
     return InvitationRead(
         id=invitation.id,
         email=invitation.email,
         role=RoleRef(id=role.id, name=role.name),
         status=InvitationStatus(invitation.status),
+        email_delivery=_email_delivery_read(outbox),
         invited_by_membership_id=invitation.invited_by_membership_id,
         expires_at=invitation.expires_at,
         accepted_at=invitation.accepted_at,
@@ -164,6 +239,132 @@ async def _record_invitation_event(
     await session.flush()
 
 
+async def _cancel_invitation_emails(
+    session: AsyncSession, invitation_id: uuid.UUID, *, code: str
+) -> InvitationEmailOutbox | None:
+    job = await session.scalar(
+        select(InvitationEmailOutbox)
+        .where(InvitationEmailOutbox.invitation_id == invitation_id)
+        .with_for_update()
+    )
+    reminder = await session.scalar(
+        select(InvitationEmailReminder)
+        .where(InvitationEmailReminder.invitation_id == invitation_id)
+        .with_for_update()
+    )
+    if reminder is not None and reminder.status in {"pending", "processing"}:
+        reminder.status = "cancelled"
+        reminder.locked_at = None
+        reminder.last_error_code = code
+    if job is None or job.status not in {"pending", "processing"}:
+        return None
+    job.status = "cancelled"
+    job.locked_at = None
+    job.last_error_code = code
+    return job
+
+
+async def _lock_invitation_outbox(
+    session: AsyncSession, invitation_id: uuid.UUID
+) -> InvitationEmailOutbox | None:
+    return await session.scalar(
+        select(InvitationEmailOutbox)
+        .where(InvitationEmailOutbox.invitation_id == invitation_id)
+        .with_for_update()
+    )
+
+
+def _ensure_resend_cooldown(
+    job: InvitationEmailOutbox | None, *, now: datetime, cooldown_seconds: int
+) -> None:
+    if job is None:
+        return
+    remaining_seconds = cooldown_seconds - (now - job.requested_at).total_seconds()
+    if remaining_seconds <= 0:
+        return
+    retry_after = max(1, math.ceil(remaining_seconds))
+    raise AppError(
+        429,
+        "invitation_resend_cooldown",
+        f"This invitation email was queued recently. Try again in {retry_after} seconds.",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+async def _reserve_invitation_email_quota(
+    session: AsyncSession,
+    email: str,
+    *,
+    now: datetime,
+    max_sends: int,
+    window_seconds: int,
+) -> None:
+    recipient_hash = hash_invitation_rate_limit_recipient(email)
+    await session.execute(
+        pg_insert(InvitationEmailRateLimit)
+        .values(
+            recipient_hash=recipient_hash,
+            window_started_at=now,
+            send_count=0,
+            updated_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=["recipient_hash"])
+    )
+    rate = await session.scalar(
+        select(InvitationEmailRateLimit)
+        .where(InvitationEmailRateLimit.recipient_hash == recipient_hash)
+        .with_for_update()
+    )
+    if rate is None:
+        raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
+    window_end = rate.window_started_at + timedelta(seconds=window_seconds)
+    if now >= window_end:
+        rate.window_started_at = now
+        rate.send_count = 0
+        window_end = now + timedelta(seconds=window_seconds)
+    if rate.send_count >= max_sends:
+        retry_after = max(1, math.ceil((window_end - now).total_seconds()))
+        raise AppError(
+            429,
+            "invitation_rate_limited",
+            "Too many invitation emails were sent to this address. "
+            f"Try again in {retry_after} seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    rate.send_count += 1
+    rate.updated_at = now
+
+
+async def _enqueue_resend(
+    session: AsyncSession,
+    invitation: OrganizationInvitation,
+    *,
+    now: datetime,
+    job: InvitationEmailOutbox | None,
+) -> None:
+    if job is None:
+        session.add(
+            InvitationEmailOutbox(
+                tenant_id=invitation.tenant_id,
+                invitation_id=invitation.id,
+                generation=2,
+                status="pending",
+                attempts=0,
+                next_attempt_at=now,
+                requested_at=now,
+            )
+        )
+        return
+    job.generation += 1
+    job.status = "pending"
+    job.attempts = 0
+    job.next_attempt_at = now
+    job.locked_at = None
+    job.sent_at = None
+    job.last_error_code = None
+    job.requested_at = now
+
+
 async def _expire_invitation(
     session: AsyncSession,
     invitation: OrganizationInvitation,
@@ -178,6 +379,9 @@ async def _expire_invitation(
     )
     invitation.status = "expired"
     await session.flush()
+    cancelled_job = await _cancel_invitation_emails(
+        session, invitation.id, code="invitation_expired"
+    )
     if inviter_user_id is not None:
         await _record_invitation_event(
             session,
@@ -188,6 +392,22 @@ async def _expire_invitation(
             request_id=request_id,
             metadata=_invitation_metadata(invitation),
         )
+    if cancelled_job is not None:
+        await increment_metrics(session, {"cancelled_total": 1})
+        if inviter_user_id is not None:
+            await _record_invitation_event(
+                session,
+                invitation,
+                action=AuditAction.INVITATION_EMAIL_CANCELLED,
+                actor_user_id=inviter_user_id,
+                actor_membership_id=invitation.invited_by_membership_id,
+                request_id=request_id,
+                metadata={
+                    "role_id": str(invitation.role_id),
+                    "reason": "invitation_expired",
+                    "generation": cancelled_job.generation,
+                },
+            )
 
 
 async def _expire_pending_invitations(
@@ -224,12 +444,16 @@ async def list_invitations(session: AsyncSession, context: TenantContext) -> lis
         await set_current_user_setting(session, context.user.id)
     rows = (
         await session.execute(
-            select(OrganizationInvitation, Role)
+            select(OrganizationInvitation, Role, InvitationEmailOutbox)
             .join(Role, Role.id == OrganizationInvitation.role_id)
+            .outerjoin(
+                InvitationEmailOutbox,
+                InvitationEmailOutbox.invitation_id == OrganizationInvitation.id,
+            )
             .order_by(OrganizationInvitation.created_at.desc(), OrganizationInvitation.id.desc())
         )
     ).all()
-    return [_invitation_read(invitation, role) for invitation, role in rows]
+    return [_invitation_read(invitation, role, outbox) for invitation, role, outbox in rows]
 
 
 async def create_invitation(
@@ -239,9 +463,12 @@ async def create_invitation(
     email: str,
     role_id: uuid.UUID,
     ttl_seconds: int,
-) -> InvitationIssuedRead:
+    email_rate_limit_max_sends: int,
+    email_rate_limit_window_seconds: int,
+) -> InvitationRead:
     context.require(PermissionCode.USER_MANAGE)
     normalized_email = normalize_invitation_email(email)
+    await ensure_recipient_can_receive_invitation(session, normalized_email)
     await _expire_pending_invitations(session, context, now=datetime.now(UTC))
 
     role = await _get_invitation_role(session, role_id)
@@ -257,13 +484,20 @@ async def create_invitation(
         raise AppError(409, "conflict", "A pending invitation already exists for this email.")
 
     now = datetime.now(UTC)
+    await _reserve_invitation_email_quota(
+        session,
+        normalized_email,
+        now=now,
+        max_sends=email_rate_limit_max_sends,
+        window_seconds=email_rate_limit_window_seconds,
+    )
     invitation = OrganizationInvitation(
         tenant_id=context.organization_id,
         email=normalized_email,
         role_id=role.id,
         invited_by_membership_id=context.membership_id,
     )
-    raw_token = _issue_invitation_token(invitation, now=now, ttl_seconds=ttl_seconds)
+    _reset_invitation_token(invitation, now=now, ttl_seconds=ttl_seconds)
     session.add(invitation)
     try:
         await session.flush()
@@ -272,6 +506,17 @@ async def create_invitation(
         raise AppError(
             409, "conflict", "A pending invitation already exists for this email."
         ) from None
+    session.add(
+        InvitationEmailOutbox(
+            tenant_id=invitation.tenant_id,
+            invitation_id=invitation.id,
+            generation=1,
+            status="pending",
+            attempts=0,
+            next_attempt_at=now,
+            requested_at=now,
+        )
+    )
     await record_audit_event(
         session,
         context=context,
@@ -280,6 +525,7 @@ async def create_invitation(
         entity_id=invitation.id,
         metadata=_invitation_metadata(invitation),
     )
+    await increment_metrics(session, {"send_total": 1})
     try:
         await session.commit()
     except IntegrityError:
@@ -290,8 +536,8 @@ async def create_invitation(
     await set_current_tenant_setting(session, context.organization_id)
     await set_current_user_setting(session, context.user.id)
     await session.refresh(invitation)
-    read = _invitation_read(invitation, role)
-    return InvitationIssuedRead(**read.model_dump(), token=raw_token)
+    outbox = await _get_invitation_outbox(session, invitation.id)
+    return _invitation_read(invitation, role, outbox)
 
 
 async def resend_invitation(
@@ -300,7 +546,10 @@ async def resend_invitation(
     invitation_id: uuid.UUID,
     *,
     ttl_seconds: int,
-) -> InvitationIssuedRead:
+    resend_cooldown_seconds: int,
+    email_rate_limit_max_sends: int,
+    email_rate_limit_window_seconds: int,
+) -> InvitationRead:
     context.require(PermissionCode.USER_MANAGE)
     invitation = await session.scalar(
         select(OrganizationInvitation)
@@ -311,6 +560,7 @@ async def resend_invitation(
         raise AppError(404, "not_found", "The requested resource was not found.")
     if invitation.status in {"accepted", "revoked"}:
         raise AppError(409, "conflict", "Only pending or expired invitations can be resent.")
+    await ensure_recipient_can_receive_invitation(session, invitation.email)
 
     now = datetime.now(UTC)
     if invitation.status == "pending" and invitation.expires_at <= now:
@@ -331,8 +581,24 @@ async def resend_invitation(
     if duplicate is not None:
         raise AppError(409, "conflict", "A pending invitation already exists for this email.")
 
-    raw_token = _issue_invitation_token(invitation, now=now, ttl_seconds=ttl_seconds)
-    await session.flush()
+    outbox_job = await _lock_invitation_outbox(session, invitation.id)
+    _ensure_resend_cooldown(outbox_job, now=now, cooldown_seconds=resend_cooldown_seconds)
+    await _reserve_invitation_email_quota(
+        session,
+        invitation.email,
+        now=now,
+        max_sends=email_rate_limit_max_sends,
+        window_seconds=email_rate_limit_window_seconds,
+    )
+    _reset_invitation_token(invitation, now=now, ttl_seconds=ttl_seconds)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise AppError(
+            409, "conflict", "A pending invitation already exists for this email."
+        ) from None
+    await _enqueue_resend(session, invitation, now=now, job=outbox_job)
     await record_audit_event(
         session,
         context=context,
@@ -341,6 +607,7 @@ async def resend_invitation(
         entity_id=invitation.id,
         metadata=_invitation_metadata(invitation),
     )
+    await increment_metrics(session, {"resend_total": 1})
     try:
         await session.commit()
     except IntegrityError:
@@ -351,8 +618,8 @@ async def resend_invitation(
     await set_current_tenant_setting(session, context.organization_id)
     await set_current_user_setting(session, context.user.id)
     await session.refresh(invitation)
-    read = _invitation_read(invitation, role)
-    return InvitationIssuedRead(**read.model_dump(), token=raw_token)
+    outbox = await _get_invitation_outbox(session, invitation.id)
+    return _invitation_read(invitation, role, outbox)
 
 
 async def revoke_invitation(
@@ -381,6 +648,9 @@ async def revoke_invitation(
     invitation.status = "revoked"
     invitation.revoked_at = now
     await session.flush()
+    cancelled_job = await _cancel_invitation_emails(
+        session, invitation.id, code="invitation_revoked"
+    )
     await record_audit_event(
         session,
         context=context,
@@ -389,11 +659,26 @@ async def revoke_invitation(
         entity_id=invitation.id,
         metadata=_invitation_metadata(invitation),
     )
+    if cancelled_job is not None:
+        await record_audit_event(
+            session,
+            context=context,
+            action=AuditAction.INVITATION_EMAIL_CANCELLED,
+            entity_type="organization_invitation",
+            entity_id=invitation.id,
+            metadata={
+                "role_id": str(invitation.role_id),
+                "reason": "invitation_revoked",
+                "generation": cancelled_job.generation,
+            },
+        )
+        await increment_metrics(session, {"cancelled_total": 1})
     await session.commit()
     await set_current_tenant_setting(session, context.organization_id)
     await set_current_user_setting(session, context.user.id)
     await session.refresh(invitation)
-    return _invitation_read(invitation, role)
+    outbox = await _get_invitation_outbox(session, invitation.id)
+    return _invitation_read(invitation, role, outbox)
 
 
 async def _lock_invitation_by_token_hash(
@@ -513,6 +798,7 @@ async def accept_invitation_for_login(
     except IntegrityError:
         raise InvitationAcceptanceError("invitation_conflict") from None
 
+    await _cancel_invitation_emails(session, invitation.id, code="invitation_accepted")
     await _record_invitation_event(
         session,
         invitation,
