@@ -70,3 +70,35 @@ def test_workflow_create_and_update_validation() -> None:
         recipient_membership_id=uuid.UUID("00000000-0000-0000-0000-000000000002"),
     )
     assert parsed.recipient_membership_id == uuid.UUID("00000000-0000-0000-0000-000000000002")
+
+
+def test_scheduled_workflow_schema_validation() -> None:
+    created = WorkflowCreate(
+        template_key="manual-operator-reminder",
+        name="Scheduled reminder",
+        trigger_type=WorkflowTriggerType.SCHEDULED,
+        schedule_interval_minutes=60,
+    )
+    assert created.trigger_type is WorkflowTriggerType.SCHEDULED
+    assert created.schedule_interval_minutes == 60
+
+    with pytest.raises(ValidationError, match="require a schedule interval"):
+        WorkflowCreate(
+            template_key="manual-operator-reminder",
+            name="Missing interval",
+            trigger_type=WorkflowTriggerType.SCHEDULED,
+        )
+    with pytest.raises(ValidationError, match="requires the scheduled trigger"):
+        WorkflowCreate(
+            template_key="manual-operator-reminder",
+            name="Unexpected interval",
+            schedule_interval_minutes=30,
+        )
+    with pytest.raises(ValidationError):
+        WorkflowCreate(
+            template_key="manual-operator-reminder",
+            name="Too short",
+            trigger_type=WorkflowTriggerType.SCHEDULED,
+            schedule_interval_minutes=4,
+        )
+    assert WorkflowUpdate(schedule_interval_minutes=30).schedule_interval_minutes == 30

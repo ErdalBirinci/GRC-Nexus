@@ -335,3 +335,166 @@ class SoAUpsert(BaseModel):
         if self.approval_status is SoAApprovalStatus.APPROVED and not self.rationale:
             raise ValueError("An approved SoA entry requires a rationale.")
         return self
+
+
+class FrameworkVersionStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    RETIRED = "retired"
+
+
+class CrossFrameworkRelationship(StrEnum):
+    EQUIVALENT = "equivalent"
+    PARTIAL = "partial"
+    RELATED = "related"
+
+
+class MappingApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class FrameworkVersionRead(BaseModel):
+    id: uuid.UUID
+    framework_id: uuid.UUID
+    framework_code: str
+    framework_name: str
+    version_label: str
+    status: FrameworkVersionStatus
+    published_at: date | None
+    effective_from: date | None
+    effective_to: date | None
+    source_reference: str | None
+    change_summary: str | None
+    created_by: MembershipRef
+    created_at: datetime
+    updated_at: datetime
+
+
+class FrameworkVersionListResponse(BaseModel):
+    items: list[FrameworkVersionRead]
+    total: int
+    page: int
+    page_size: int
+
+
+class FrameworkVersionCreate(BaseModel):
+    framework_id: uuid.UUID
+    version_label: str = Field(min_length=1, max_length=64)
+    status: FrameworkVersionStatus = FrameworkVersionStatus.DRAFT
+    published_at: date | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    source_reference: str | None = Field(default=None, max_length=255)
+    change_summary: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("version_label")
+    @classmethod
+    def normalize_version_label(cls, value: str) -> str:
+        return _strip_required(value, "Version label")
+
+    @field_validator("source_reference", "change_summary")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def validate_effective_dates(self) -> "FrameworkVersionCreate":
+        if (
+            self.effective_from is not None
+            and self.effective_to is not None
+            and self.effective_to < self.effective_from
+        ):
+            raise ValueError("Effective end date must not be before the start date.")
+        return self
+
+
+class FrameworkVersionUpdate(BaseModel):
+    version_label: str | None = Field(default=None, min_length=1, max_length=64)
+    status: FrameworkVersionStatus | None = None
+    published_at: date | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    source_reference: str | None = Field(default=None, max_length=255)
+    change_summary: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("version_label")
+    @classmethod
+    def normalize_version_label(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _strip_required(value, "Version label")
+
+    @field_validator("source_reference", "change_summary")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def require_update(self) -> "FrameworkVersionUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field to update.")
+        if "version_label" in self.model_fields_set and self.version_label is None:
+            raise ValueError("Version label must not be null.")
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("Status must not be null.")
+        return self
+
+
+class CrossFrameworkMappingCreate(BaseModel):
+    source_requirement_id: uuid.UUID
+    target_requirement_id: uuid.UUID
+    relationship: CrossFrameworkRelationship
+    rationale: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("rationale")
+    @classmethod
+    def normalize_rationale(cls, value: str) -> str:
+        return _strip_required(value, "Rationale")
+
+    @model_validator(mode="after")
+    def validate_distinct_requirements(self) -> "CrossFrameworkMappingCreate":
+        if self.source_requirement_id == self.target_requirement_id:
+            raise ValueError("A requirement cannot be mapped to itself.")
+        return self
+
+
+class CrossFrameworkMappingReview(BaseModel):
+    status: MappingApprovalStatus
+    review_note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("review_note")
+    @classmethod
+    def normalize_review_note(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def validate_review(self) -> "CrossFrameworkMappingReview":
+        if self.status is MappingApprovalStatus.PENDING:
+            raise ValueError("Review status must be approved or rejected.")
+        if self.status is MappingApprovalStatus.REJECTED and not self.review_note:
+            raise ValueError("A rejected mapping requires a review note.")
+        return self
+
+
+class CrossFrameworkMappingRead(BaseModel):
+    id: uuid.UUID
+    source_requirement: RequirementSummary
+    target_requirement: RequirementSummary
+    relationship: CrossFrameworkRelationship
+    rationale: str
+    status: MappingApprovalStatus
+    created_by: MembershipRef
+    reviewed_by: MembershipRef | None
+    reviewed_at: datetime | None
+    review_note: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CrossFrameworkMappingListResponse(BaseModel):
+    items: list[CrossFrameworkMappingRead]
+    total: int
+    page: int
+    page_size: int

@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import type {
   AutomationRun,
   AutomationWorkflow,
+  BackgroundJob,
   RunStatus,
   WorkflowTemplate,
 } from "../api/automations";
@@ -59,6 +60,8 @@ const integrations: Integration[] = [
     last_test_message: "Demonstration record: simulation only, no external service was contacted.",
     last_sync_status: "completed",
     last_sync_at: "2026-12-20T09:05:00Z",
+    sync_interval_minutes: null,
+    next_sync_at: null,
     sync_count: 1,
     created_by: adminRef,
     created_at: "2026-12-20T09:00:00Z",
@@ -147,6 +150,8 @@ function seededWorkflows(): AutomationWorkflow[] {
       integration_name: "Synthetic Entra ID directory",
       recipient: adminRef,
       recipient_is_default: true,
+      schedule_interval_minutes: null,
+      next_run_at: null,
       status: "active",
       run_count: 1,
       last_run_status: "failed",
@@ -166,6 +171,8 @@ function seededWorkflows(): AutomationWorkflow[] {
       integration_name: null,
       recipient: adminRef,
       recipient_is_default: true,
+      schedule_interval_minutes: null,
+      next_run_at: null,
       status: "active",
       run_count: 1,
       last_run_status: "completed",
@@ -258,6 +265,37 @@ function seededRuns(): AutomationRun[] {
   ];
 }
 
+function seededJobs(): BackgroundJob[] {
+  return [
+    {
+      id: "c1c1c1c1-c1c1-41c1-81c1-000000000001",
+      job_type: "integration_sync",
+      status: "queued",
+      attempts: 0,
+      max_attempts: 5,
+      available_at: "2026-12-26T10:15:00Z",
+      locked_at: null,
+      last_error: null,
+      finished_at: null,
+      created_at: "2026-12-26T10:00:00Z",
+      updated_at: "2026-12-26T10:00:00Z",
+    },
+    {
+      id: "c1c1c1c1-c1c1-41c1-81c1-000000000002",
+      job_type: "automation_workflow",
+      status: "failed",
+      attempts: 5,
+      max_attempts: 5,
+      available_at: "2026-12-26T09:30:00Z",
+      locked_at: null,
+      last_error: "workflow_inactive: Activate the workflow first.",
+      finished_at: "2026-12-26T09:30:00Z",
+      created_at: "2026-12-26T09:00:00Z",
+      updated_at: "2026-12-26T09:30:00Z",
+    },
+  ];
+}
+
 export interface AutomationsApiOptions {
   permissions?: string[];
 }
@@ -266,6 +304,7 @@ export function stubAutomationsApi(options: AutomationsApiOptions = {}) {
   const permissions = options.permissions ?? ["automation.read", "automation.manage"];
   const workflows = seededWorkflows();
   const runs = seededRuns();
+  const jobs = seededJobs();
   let newIdCounter = 100;
 
   function nextId(prefix: string) {
@@ -388,6 +427,8 @@ export function stubAutomationsApi(options: AutomationsApiOptions = {}) {
       const body = JSON.parse(bodyText) as {
         template_key: string;
         name: string;
+        trigger_type?: string | null;
+        schedule_interval_minutes?: number | null;
         integration_id?: string | null;
         recipient_membership_id?: string | null;
       };
@@ -434,6 +475,44 @@ export function stubAutomationsApi(options: AutomationsApiOptions = {}) {
           ),
         );
       }
+      if (body.trigger_type === "scheduled") {
+        const interval = body.schedule_interval_minutes;
+        if (
+          typeof interval !== "number" ||
+          !Number.isInteger(interval) ||
+          interval < 5 ||
+          interval > 10080
+        ) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                error: {
+                  code: "validation_error",
+                  message: "Scheduled workflows require an interval between 5 and 10080 minutes.",
+                  request_id: "r",
+                },
+              },
+              { status: 422 },
+            ),
+          );
+        }
+      } else if (
+        body.schedule_interval_minutes !== undefined &&
+        body.schedule_interval_minutes !== null
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              error: {
+                code: "validation_error",
+                message: "Schedule interval requires the scheduled trigger type.",
+                request_id: "r",
+              },
+            },
+            { status: 422 },
+          ),
+        );
+      }
       const integration = body.integration_id
         ? integrations.find((item) => item.id === body.integration_id)
         : null;
@@ -472,17 +551,26 @@ export function stubAutomationsApi(options: AutomationsApiOptions = {}) {
         );
       }
       const now = "2026-12-26T10:00:00Z";
+      const triggerType = body.trigger_type === "scheduled" ? "scheduled" : template.trigger_type;
       const created: AutomationWorkflow = {
         id: nextId("f"),
         name: body.name,
         template_key: template.key,
         template_name: template.name,
         description: template.description,
-        trigger_type: template.trigger_type,
+        trigger_type: triggerType,
         integration_id: integration ? integration.id : null,
         integration_name: integration ? integration.name : null,
         recipient: recipient ?? adminRef,
         recipient_is_default: !body.recipient_membership_id,
+        schedule_interval_minutes:
+          triggerType === "scheduled" ? (body.schedule_interval_minutes ?? null) : null,
+        next_run_at:
+          triggerType === "scheduled" && body.schedule_interval_minutes
+            ? new Date(
+                new Date(now).getTime() + body.schedule_interval_minutes * 60_000,
+              ).toISOString()
+            : null,
         status: "active",
         run_count: 0,
         last_run_status: null,
@@ -629,6 +717,14 @@ export function stubAutomationsApi(options: AutomationsApiOptions = {}) {
       });
       runs.unshift(retry);
       return Promise.resolve(jsonResponse(retry, { status: 201 }));
+    }
+    if (path === "/api/v1/jobs" && method === "GET") {
+      const status = url.searchParams.get("status") ?? "";
+      const jobType = url.searchParams.get("job_type") ?? "";
+      const items = jobs.filter(
+        (job) => (!status || job.status === status) && (!jobType || job.job_type === jobType),
+      );
+      return Promise.resolve(jsonResponse({ items, total: items.length, limit: 50, offset: 0 }));
     }
     const runMatch = path.match(/^\/api\/v1\/automations\/runs\/([^/]+)$/);
     if (runMatch && method === "GET") {

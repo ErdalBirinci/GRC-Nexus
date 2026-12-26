@@ -492,3 +492,256 @@ async def test_dpia_and_data_subject_request_workflows(
         json={**dsr_payload, "request_code": "D/1"},
     )
     assert invalid_dsr_code.status_code == 422
+
+    custom_deadline = await client.post(
+        "/api/v1/privacy/data-subject-requests",
+        headers=admin,
+        params=acme_params,
+        json={
+            **dsr_payload,
+            "request_code": "DSR-2026-045",
+            "received_at": "2026-12-10",
+            "due_days": 45,
+        },
+    )
+    assert custom_deadline.status_code == 201, custom_deadline.text
+    assert custom_deadline.json()["due_at"] == "2027-01-24"
+
+
+async def test_privacy_breach_transfer_and_consent_registers(
+    privacy_context: dict[str, object],
+) -> None:
+    client = privacy_context["client"]
+    assert isinstance(client, httpx.AsyncClient)
+    phase1 = privacy_context["phase1"]
+    assert isinstance(phase1, dict)
+    org_a = phase1["organizations"]["synthetic-acme"]
+    org_b = phase1["organizations"]["synthetic-globex"]
+    acme_params = {"organization_id": str(org_a)}
+    globex_params = {"organization_id": str(org_b)}
+    admin = headers("dev-acme-admin")
+    member = headers("dev-acme-member")
+    globex_admin = headers("dev-globex-admin")
+
+    activities = await client.get(
+        "/api/v1/privacy/processing-activities", headers=admin, params=acme_params
+    )
+    hr = next(item for item in activities.json()["items"] if item["activity_code"] == "HR-PROC-001")
+
+    forbidden_breach = await client.post(
+        "/api/v1/privacy/breaches",
+        headers=member,
+        params=acme_params,
+        json={
+            "breach_code": "BR-2026-001",
+            "title": "Synthetic lost device",
+            "description": "Synthetic incident description.",
+            "discovered_at": "2026-12-20T09:00:00Z",
+            "risk_level": "high",
+            "affected_data_categories": "Synthetic contact details",
+        },
+    )
+    assert forbidden_breach.status_code == 403
+
+    breach_payload = {
+        "breach_code": " br-2026-001 ",
+        "title": "Synthetic lost device",
+        "description": "Synthetic incident description.",
+        "discovered_at": "2026-12-20T09:00:00Z",
+        "occurred_at": "2026-12-19T18:00:00Z",
+        "risk_level": "high",
+        "status": "assessing",
+        "supervisory_notification_required": True,
+        "notification_due_at": "2026-12-23T09:00:00Z",
+        "affected_data_categories": "Synthetic contact details",
+        "affected_individuals_estimate": 12,
+    }
+    created_breach = await client.post(
+        "/api/v1/privacy/breaches", headers=admin, params=acme_params, json=breach_payload
+    )
+    assert created_breach.status_code == 201, created_breach.text
+    breach = created_breach.json()
+    assert breach["breach_code"] == "BR-2026-001"
+    assert breach["status"] == "assessing"
+    assert breach["risk_level"] == "high"
+    breach_id = breach["id"]
+
+    duplicate_breach = await client.post(
+        "/api/v1/privacy/breaches", headers=admin, params=acme_params, json=breach_payload
+    )
+    assert duplicate_breach.status_code == 409
+
+    missing_notice = await client.patch(
+        f"/api/v1/privacy/breaches/{breach_id}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "notified"},
+    )
+    assert missing_notice.status_code == 422
+    assert "supervisory notification date" in missing_notice.json()["error"]["message"]
+
+    notified = await client.patch(
+        f"/api/v1/privacy/breaches/{breach_id}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "notified", "supervisory_notified_at": "2026-12-22T10:00:00Z"},
+    )
+    assert notified.status_code == 200, notified.text
+    assert notified.json()["status"] == "notified"
+    assert notified.json()["supervisory_notified_at"] is not None
+
+    bad_occurred = await client.patch(
+        f"/api/v1/privacy/breaches/{breach_id}",
+        headers=admin,
+        params=acme_params,
+        json={"occurred_at": "2026-12-21T09:00:00Z"},
+    )
+    assert bad_occurred.status_code == 422
+    invalid_code = await client.post(
+        "/api/v1/privacy/breaches",
+        headers=admin,
+        params=acme_params,
+        json={**breach_payload, "breach_code": "BR/1"},
+    )
+    assert invalid_code.status_code == 422
+    cross_breach = await client.get(
+        f"/api/v1/privacy/breaches/{breach_id}", headers=globex_admin, params=globex_params
+    )
+    assert cross_breach.status_code == 404
+    breach_list = await client.get("/api/v1/privacy/breaches", headers=member, params=acme_params)
+    assert breach_list.status_code == 200
+    assert [item["breach_code"] for item in breach_list.json()["items"]] == ["BR-2026-001"]
+
+    transfer_payload = {
+        "transfer_code": " tr-2026-001 ",
+        "recipient_name": "Synthetic Payroll Cloud",
+        "recipient_country": "US",
+        "mechanism": "scc",
+        "tia_summary": "Synthetic transfer impact assessment.",
+        "safeguard_reference": "Synthetic SCC reference",
+        "processing_activity_id": hr["id"],
+    }
+    created_transfer = await client.post(
+        "/api/v1/privacy/transfers", headers=admin, params=acme_params, json=transfer_payload
+    )
+    assert created_transfer.status_code == 201, created_transfer.text
+    transfer = created_transfer.json()
+    assert transfer["transfer_code"] == "TR-2026-001"
+    assert transfer["activity_code"] == "HR-PROC-001"
+    assert transfer["status"] == "draft"
+    duplicate_transfer = await client.post(
+        "/api/v1/privacy/transfers", headers=admin, params=acme_params, json=transfer_payload
+    )
+    assert duplicate_transfer.status_code == 409
+    activated_transfer = await client.patch(
+        f"/api/v1/privacy/transfers/{transfer['id']}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "active"},
+    )
+    assert activated_transfer.status_code == 200, activated_transfer.text
+    assert activated_transfer.json()["status"] == "active"
+    bad_transfer = await client.post(
+        "/api/v1/privacy/transfers",
+        headers=admin,
+        params=acme_params,
+        json={**transfer_payload, "transfer_code": "TR-2026-002", "mechanism": "unknown"},
+    )
+    assert bad_transfer.status_code == 422
+    bad_transfer_activity = await client.post(
+        "/api/v1/privacy/transfers",
+        headers=admin,
+        params=acme_params,
+        json={
+            **transfer_payload,
+            "transfer_code": "TR-2026-003",
+            "processing_activity_id": "00000000-0000-0000-0000-000000000009",
+        },
+    )
+    assert bad_transfer_activity.status_code == 404
+    cross_transfer = await client.get(
+        f"/api/v1/privacy/transfers/{transfer['id']}", headers=globex_admin, params=globex_params
+    )
+    assert cross_transfer.status_code == 404
+
+    consent_payload = {
+        "consent_code": " con-2026-001 ",
+        "subject_reference": "subject-pseudonym-001",
+        "purpose": "Synthetic analytics consent.",
+        "lawful_basis": "consent",
+        "processing_activity_id": hr["id"],
+        "granted_at": "2026-01-01",
+    }
+    created_consent = await client.post(
+        "/api/v1/privacy/consents", headers=admin, params=acme_params, json=consent_payload
+    )
+    assert created_consent.status_code == 201, created_consent.text
+    consent = created_consent.json()
+    assert consent["consent_code"] == "CON-2026-001"
+    assert consent["status"] == "active"
+    duplicate_consent = await client.post(
+        "/api/v1/privacy/consents", headers=admin, params=acme_params, json=consent_payload
+    )
+    assert duplicate_consent.status_code == 409
+    withdrawal_without_date = await client.patch(
+        f"/api/v1/privacy/consents/{consent['id']}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "withdrawn"},
+    )
+    assert withdrawal_without_date.status_code == 422
+    withdrawn = await client.patch(
+        f"/api/v1/privacy/consents/{consent['id']}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "withdrawn", "withdrawn_at": "2026-02-01"},
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "withdrawn"
+    active_with_date = await client.patch(
+        f"/api/v1/privacy/consents/{consent['id']}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "active"},
+    )
+    assert active_with_date.status_code == 422
+    bad_consent_date = await client.patch(
+        f"/api/v1/privacy/consents/{consent['id']}",
+        headers=admin,
+        params=acme_params,
+        json={"status": "withdrawn", "withdrawn_at": "2025-12-01"},
+    )
+    assert bad_consent_date.status_code == 422
+    cross_consent = await client.get(
+        f"/api/v1/privacy/consents/{consent['id']}", headers=globex_admin, params=globex_params
+    )
+    assert cross_consent.status_code == 404
+    consent_list = await client.get(
+        "/api/v1/privacy/consents",
+        headers=member,
+        params={**acme_params, "status": "withdrawn"},
+    )
+    assert consent_list.status_code == 200
+    assert [item["consent_code"] for item in consent_list.json()["items"]] == ["CON-2026-001"]
+
+    owner_sessions = privacy_context["owner_sessions"]
+    assert isinstance(owner_sessions, async_sessionmaker)
+    async with owner_sessions() as session:
+        actions = (
+            (
+                await session.execute(
+                    text("SELECT action FROM audit_events WHERE tenant_id = :tenant_id"),
+                    {"tenant_id": org_a},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert {
+        "privacy.breach_created",
+        "privacy.breach_updated",
+        "privacy.transfer_created",
+        "privacy.transfer_updated",
+        "privacy.consent_created",
+        "privacy.consent_updated",
+    }.issubset(set(actions))

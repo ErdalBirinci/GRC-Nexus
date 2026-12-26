@@ -10,6 +10,7 @@ class WorkflowTriggerType(StrEnum):
     MANUAL = "manual"
     INTEGRATION_SYNC_COMPLETED = "integration_sync_completed"
     INTEGRATION_SYNC_FAILED = "integration_sync_failed"
+    SCHEDULED = "scheduled"
 
 
 class TemplateAction(StrEnum):

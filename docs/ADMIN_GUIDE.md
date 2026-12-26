@@ -77,6 +77,12 @@ Open **Administration → Roles** with `role.read`/`role.manage`.
 - `finding.close` is separate from audit-program management. `audit_program.manage` covers audit
   plans, scope, tests and findings; action owners can update their own action progress, comments
   and evidence links.
+- Follow-up permissions: `remediation.read` / `remediation.manage` control the Remediation SLA
+  workspace; `framework.manage` controls framework versions and cross-framework mapping
+  creation/review; `governance.read` / `governance.manage` control AI systems and regulatory
+  updates. Organization Administrator receives all new codes; Auditor and Member receive
+  `remediation.read` and `governance.read` (seed manifest `phase13-followup-grants`; operator
+  provisioning applies the same defaults).
 - Phase 8 permissions: `asset.read` / `asset.manage` control the asset register and risk-to-asset
   links; `risk.accept` decides risk acceptance requests (a requester cannot approve their own
   request); `approval.decide` opens the approval queue and records decisions; `report.schedule`
@@ -100,10 +106,13 @@ external store before production use (see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIO
 
 - The release version is in `VERSION`. `/api/v1/health/live` reports the runtime service version
   (`0.7.0-rc.1`) and `/api/v1/health/ready` checks PostgreSQL.
-- `/api/v1/health/metrics` returns invitation email counters and alert codes
-  (`high_bounce_rate`, `repeated_delivery_failures`). Thresholds come from `OPS_ALERT_*` settings.
+- `/api/v1/health/metrics` returns invitation email counters, `operations` counters
+  (integration sync, automation run, job, audit shipper and remediation escalation failures) and
+  alert codes (`high_bounce_rate`, `repeated_delivery_failures`, `background_job_failures`,
+  `audit_shipping_failures`). Thresholds come from `OPS_ALERT_*` settings.
 - `/api/v1/health/metrics/prometheus` returns Prometheus text format with build info, database
-  readiness, email counters and alerts. It contains no tenant or personal data.
+  readiness, email counters, operations counters and alerts. It contains no tenant or personal
+  data.
 - Follow [OPERATIONS.md](OPERATIONS.md) for the monitoring baseline, logs, request IDs and incident
   handling.
 
@@ -130,8 +139,10 @@ external store before production use (see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIO
   prefix and listed at `/api/v1/organizations/{org}/quarantine` (`quarantine.read` for
   Administrator/Auditor). Administrators with `quarantine.manage` can purge an item (blob
   deleted, register row kept as `purged`); no download is offered. Optional audit log shipping
-  emits safe fields on logger `grc_nexus.audit.ship`; the durable independent-store design is in
-  [ADR-009](decisions/ADR-009-independent-audit-log-store.md) and is not implemented yet.
+  emits safe fields on logger `grc_nexus.audit.ship`; durable outbox shipping is implemented
+  with `python -m app.audit_shipper` as described in Section 13 and
+  [ADR-009](decisions/ADR-009-independent-audit-log-store.md). No external collector is
+  provisioned yet.
 
 ### Database migrations
 
@@ -220,10 +231,28 @@ synchronize connections (Organization Administrator has both; Auditor and Member
 
 - Configure `INTEGRATION_ENCRYPTION_KEY` (base64-encoded 32 random bytes) before storing
   credentials. Without it, credential-bearing requests return HTTP 503 and no secret is saved.
+- For rotation, set `INTEGRATION_ENCRYPTION_KEYS` to `id:base64key` entries containing both the
+  old and new keys (each 32 bytes; IDs are short ASCII tokens), leave the legacy variable set
+  only if needed, and set `INTEGRATION_ACTIVE_KEY_ID` to the new ID. New credentials use the
+  active key; existing ones decrypt with their stored `credentials_key_id`. Run
+  `uv run --no-sync python -m app.rotate_integration_keys --dry-run` first, then run it without
+  `--dry-run`. The CLI needs `DATABASE_ADMIN_URL` with RLS bypass and re-encrypts per tenant.
+- Optional sync schedules: set `sync_interval_minutes` (5–10080) on create/update; the API
+  records `next_sync_at` and the worker enqueues due syncs. Active integrations only.
 - Only `generic-rest` makes real requests. Add approved hostnames to
   `INTEGRATION_ALLOWED_HOSTS`; requests require https and hosts must resolve only to public IP
   addresses. Requests time out after `INTEGRATION_HTTP_TIMEOUT_SECONDS`; responses over
   `INTEGRATION_MAX_RESPONSE_BYTES` are rejected and redirects are refused.
+- Generic REST authentication is one of: bearer token, API key, basic auth, or OAuth2 client
+  credentials (`oauth_client_id`, `oauth_client_secret`, `oauth_token_url`, optional
+  `oauth_scope`). The token URL must also be allowlisted and public, and the token is fetched at
+  test/sync time and never returned. Interactive authorization-code consent is not implemented.
+- Pagination follows `Link: rel="next"` headers or JSON next-link fields only on allowlisted
+  public hosts, up to `INTEGRATION_MAX_PAGES` and `INTEGRATION_MAX_RECORDS`. A request limiter
+  applies `INTEGRATION_RATE_LIMIT_PER_MINUTE` between pages and retries HTTP 429 once, waiting at
+  most `INTEGRATION_MAX_RETRY_AFTER_SECONDS`. Sync summaries report pages, truncation and the
+  canonical normalized fields (`external_id`, `title`, `status`, `owner`, `updated_at`,
+  `attributes`) without storing raw records.
 - All other connectors are simulation shells. Their test and sync results are marked
   "Simulation only" / "Not verified" and never prove real connectivity or permissions.
 - Rotate credentials with the Edit form (leave fields blank to keep the stored values, or tick
@@ -241,9 +270,12 @@ records (Organization Administrator has both; Auditor and Member are read-only).
   shared vendor register. Vendor links are tenant-scoped.
 - A DPIA cannot be approved or rejected without a recorded DPO opinion. This is an application
   control, not a legal determination.
-- Data subject requests store a default 30-day due date from the received date. Overdue status is
-  shown while the request is open. Completing a request requires a resolution summary; closing
-  sets the completion time. Reopening clears it.
+- Data subject requests store a due date from the received date. The UI/API accepts `due_days`
+  from 7 to 90 (default 30). Overdue status is shown while the request is open. Completing a
+  request requires a resolution summary; closing sets the completion time and reopening clears
+  it.
+- Breach, international transfer and consent registers track statuses, owners and key dates.
+  They are operational registers, not legal determinations.
 - The workspace does not send notifications to supervisory authorities. All demonstration rows
   are synthetic and must not be replaced with real personal data in shared environments.
 
@@ -267,5 +299,72 @@ Auditor and Member are read-only).
   step marks the run as failed and records the error on the run and step; later steps are logged as
   skipped. Retry creates a new attempt linked to the failed run and uses the original trigger
   snapshot. Only failed runs can be retried, and the workflow must be active.
-- Scheduled triggers, approval steps, arbitrary actions and external service calls are not part
-  of this foundation slice.
+- Schedules are supported: create a workflow with `trigger_type=scheduled` and
+  `schedule_interval_minutes` (5–10080). The worker enqueues due active scheduled workflows and
+  executes them with the creator's current roles. Manual runs remain limited to manual
+  templates. Approval steps, arbitrary actions and external service calls are not implemented.
+
+## 10. Remediation SLA
+
+The `/remediation` workspace lists overdue escalations. Reads need `remediation.read`; scanning
+and status changes need `remediation.manage` (Organization Administrator; Auditor and Member
+are read-only).
+
+- **Scan overdue items** checks overdue corrective actions, open data subject requests,
+  DPIA/processing-activity reviews and vendor reviews. Each source and due date creates at most
+  one escalation. The API accepts an optional `as_of` date; the UI defaults to today.
+- Update status to `open`, `notified` or `resolved`. Resolving sets `resolved_at`; reopening
+  clears it. Mutations are audited. No external notifications are sent automatically.
+
+## 11. Framework versions and governance
+
+- **Framework versions:** users with `framework.read` view versions under `/framework-versions`;
+  `framework.manage` creates versions (`draft`, `active`, `retired`) with effective dates,
+  source reference and change summary. Labels are unique per framework.
+- **Cross-framework mappings:** create `equivalent`, `partial` or `related` mappings between two
+  requirements; they start `pending` and require a one-time review (`approved` or `rejected`;
+  rejection requires a note). Only `framework.manage` can create or review.
+- **AI systems and regulatory updates:** `/governance` uses `governance.read` and
+  `governance.manage` to maintain an AI inventory (lifecycle, risk classification, screening,
+  oversight, data categories, owner) and a manual regulatory update register. These are
+  registers, not automated regulatory feeds or legal advice.
+
+## 12. Durable jobs and worker
+
+- Scheduled Integration Hub syncs and scheduled automation workflows are queued in the
+  tenant-scoped `job_queue` table. The API exposes read-only `GET /api/v1/jobs` (`automation.read`)
+  and the `/automations` page shows job history.
+- Run the worker as a separate process: `uv run --no-sync python -m app.worker` (continuous) or
+  `... --once` for a single pass. It requires `DATABASE_ADMIN_URL` with RLS bypass to enumerate
+  tenants and uses the limited `DATABASE_URL` role inside each tenant context. In local Compose
+  the `worker` service runs it.
+- Worker poll/batch settings: `WORKER_POLL_INTERVAL_SECONDS` (default 5), `WORKER_BATCH_SIZE`
+  (default 20) and `JOB_MAX_ATTEMPTS` (default 5). Failed jobs retry with backoff and record a
+  bounded error; no credential fields are accepted in job payloads.
+
+## 13. Audit outbox shipping (ADR-009)
+
+- Migration `0033_audit_shipping` creates `audit_outbox` and a `SECURITY DEFINER` trigger on
+  `audit_events`. The runtime app role has no direct grants on the outbox; an operator process
+  with an RLS-bypass `DATABASE_ADMIN_URL` claims rows per tenant with leases.
+- Run `uv run --no-sync python -m app.audit_shipper` as a controlled process (the continuous
+  loop requires `AUDIT_SHIPPER_ENABLED=true`), or use `--once` for one batch per tenant. Local
+  Compose provides an opt-in `audit-shipper` profile that writes JSONL to a volume.
+- Configure `AUDIT_SHIPPER_URL` (HTTPS only) and optionally `AUDIT_SHIPPER_TOKEN` (Bearer) for
+  a collector. When URL is empty, the shipper appends JSONL to `AUDIT_SHIPPER_FILE_PATH`.
+  Other settings: `AUDIT_SHIPPER_BATCH_SIZE` (100), `AUDIT_SHIPPER_LEASE_SECONDS` (60) and
+  `AUDIT_SHIPPER_TIMEOUT_SECONDS` (10). Failures retry with backoff up to 10 attempts, then
+  become `dead_letter`; `audit_shipper_failures_total` and alert `audit_shipping_failures`
+  surface failures. Delivery is at-least-once; no collector is selected or provisioned yet.
+
+## 14. Search, import/export and interface language
+
+- **Global search** at `/search` calls `GET /api/v1/search` and only returns record groups the
+  caller has read permission for. It is a bounded lookup, not a full-text analytics index.
+- **CSV import / XLSX export:** `/controls` and `/risks` expose dry-run/commit CSV import panels
+  with row-level errors and download XLSX templates/exports. Imports need `control.manage` or
+  `risk.manage`; templates/exports need the matching read permission. Limits: 256 KiB and
+  500 rows per import.
+- **Interface language:** the shell, navigation and common labels support English and Turkish
+  with a topbar toggle persisted in browser local storage. Module page content remains English;
+  this is a partial i18n foundation, not a fully translated product or native mobile app.

@@ -24,6 +24,29 @@ export const reviewStates = [
 ] as const;
 export type ReviewState = (typeof reviewStates)[number];
 
+export const evidenceEntityTypes = ["risk", "vendor", "processing_activity", "audit"] as const;
+export type EvidenceEntityType = (typeof evidenceEntityTypes)[number];
+
+export interface EvidenceLinkMembershipRef {
+  id: string;
+  display_name: string;
+  email: string;
+}
+
+export interface EvidenceLink {
+  id: string;
+  evidence_id: string;
+  entity_type: EvidenceEntityType;
+  entity_id: string;
+  linked_by: EvidenceLinkMembershipRef;
+  created_at: string;
+}
+
+export interface EvidenceLinkInput {
+  entity_type: EvidenceEntityType;
+  entity_id: string;
+}
+
 export interface EvidenceVersion {
   id: string;
   version_number: number;
@@ -111,6 +134,23 @@ function parseVersion(value: unknown): EvidenceVersion {
   };
 }
 
+function parseLink(value: unknown): EvidenceLink {
+  const record = parser.record(value);
+  const linkedBy = parser.record(record.linked_by);
+  return {
+    id: parser.string(record, "id"),
+    evidence_id: parser.string(record, "evidence_id"),
+    entity_type: oneOf(record.entity_type, evidenceEntityTypes),
+    entity_id: parser.string(record, "entity_id"),
+    linked_by: {
+      id: parser.string(linkedBy, "id"),
+      display_name: parser.string(linkedBy, "display_name"),
+      email: parser.string(linkedBy, "email"),
+    },
+    created_at: parser.string(record, "created_at"),
+  };
+}
+
 function parseEvidence(value: unknown): EvidenceItem {
   const record = parser.record(value);
   if (!Array.isArray(record.versions)) {
@@ -144,6 +184,45 @@ function parseEvidence(value: unknown): EvidenceItem {
 export async function fetchEvidence(organizationId: string): Promise<EvidenceItem[]> {
   const raw = await apiRequest<unknown>(evidencePath(organizationId));
   return parser.items(raw).map(parseEvidence);
+}
+
+export async function fetchEvidenceLinks(
+  organizationId: string,
+  evidenceId: string,
+): Promise<EvidenceLink[]> {
+  const raw = await apiRequest<unknown>(
+    `${evidencePath(organizationId)}/${encodeURIComponent(evidenceId)}/links`,
+  );
+  return parser.items(raw).map(parseLink);
+}
+
+export async function addEvidenceLink(
+  organizationId: string,
+  evidenceId: string,
+  payload: EvidenceLinkInput,
+  csrfToken: string | null,
+): Promise<EvidenceLink> {
+  const raw = await apiRequest<unknown>(
+    `${evidencePath(organizationId)}/${encodeURIComponent(evidenceId)}/links`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      csrfToken,
+    },
+  );
+  return parseLink(raw);
+}
+
+export async function removeEvidenceLink(
+  organizationId: string,
+  evidenceId: string,
+  linkId: string,
+  csrfToken: string | null,
+): Promise<void> {
+  await apiRequest<void>(
+    `${evidencePath(organizationId)}/${encodeURIComponent(evidenceId)}/links/${encodeURIComponent(linkId)}`,
+    { method: "DELETE", csrfToken },
+  );
 }
 
 export async function createEvidence(

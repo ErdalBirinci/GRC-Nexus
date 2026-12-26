@@ -11,6 +11,9 @@ from app.core.tenant_context import TenantContext
 from app.modules.privacy import service
 from app.modules.privacy.dependencies import get_privacy_tenant_context
 from app.modules.privacy.schemas import (
+    BreachStatus,
+    ConsentLawfulBasis,
+    ConsentStatus,
     DpiaCreate,
     DpiaListResponse,
     DpiaRead,
@@ -23,11 +26,26 @@ from app.modules.privacy.schemas import (
     DsrType,
     DsrUpdate,
     LawfulBasis,
+    PrivacyBreachCreate,
+    PrivacyBreachListResponse,
+    PrivacyBreachRead,
+    PrivacyBreachUpdate,
+    PrivacyConsentCreate,
+    PrivacyConsentListResponse,
+    PrivacyConsentRead,
+    PrivacyConsentUpdate,
+    PrivacyRiskRating,
+    PrivacyTransferCreate,
+    PrivacyTransferListResponse,
+    PrivacyTransferRead,
+    PrivacyTransferUpdate,
     ProcessingActivityCreate,
     ProcessingActivityListResponse,
     ProcessingActivityRead,
     ProcessingActivityStatus,
     ProcessingActivityUpdate,
+    TransferMechanism,
+    TransferStatus,
 )
 
 router = APIRouter(prefix="/privacy", tags=["privacy"])
@@ -169,3 +187,144 @@ async def update_data_subject_request(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DsrRead:
     return await service.update_data_subject_request(session, context, dsr_id, payload)
+
+
+@router.get("/breaches", response_model=PrivacyBreachListResponse)
+async def list_breaches(
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    status: BreachStatus | None = None,
+    risk_level: PrivacyRiskRating | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> PrivacyBreachListResponse:
+    return await service.list_breaches(
+        session,
+        context,
+        status=status,
+        risk_level=risk_level,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/breaches", response_model=PrivacyBreachRead, status_code=201)
+async def create_breach(
+    payload: PrivacyBreachCreate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyBreachRead:
+    return await service.create_breach(session, context, payload)
+
+
+@router.get("/breaches/{breach_id}", response_model=PrivacyBreachRead)
+async def get_breach(
+    breach_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyBreachRead:
+    return await service.get_breach(session, context, breach_id)
+
+
+@router.patch("/breaches/{breach_id}", response_model=PrivacyBreachRead)
+async def update_breach(
+    breach_id: uuid.UUID,
+    payload: PrivacyBreachUpdate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyBreachRead:
+    return await service.update_breach(session, context, breach_id, payload)
+
+
+@router.get("/transfers", response_model=PrivacyTransferListResponse)
+async def list_transfers(
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    status: TransferStatus | None = None,
+    mechanism: TransferMechanism | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> PrivacyTransferListResponse:
+    return await service.list_transfers(
+        session,
+        context,
+        status=status,
+        mechanism=mechanism,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/transfers", response_model=PrivacyTransferRead, status_code=201)
+async def create_transfer(
+    payload: PrivacyTransferCreate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyTransferRead:
+    return await service.create_transfer(session, context, payload)
+
+
+@router.get("/transfers/{transfer_id}", response_model=PrivacyTransferRead)
+async def get_transfer(
+    transfer_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyTransferRead:
+    return await service.get_transfer(session, context, transfer_id)
+
+
+@router.patch("/transfers/{transfer_id}", response_model=PrivacyTransferRead)
+async def update_transfer(
+    transfer_id: uuid.UUID,
+    payload: PrivacyTransferUpdate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyTransferRead:
+    return await service.update_transfer(session, context, transfer_id, payload)
+
+
+@router.get("/consents", response_model=PrivacyConsentListResponse)
+async def list_consents(
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    status: ConsentStatus | None = None,
+    lawful_basis: ConsentLawfulBasis | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> PrivacyConsentListResponse:
+    return await service.list_consents(
+        session,
+        context,
+        status=status,
+        lawful_basis=lawful_basis,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/consents", response_model=PrivacyConsentRead, status_code=201)
+async def create_consent(
+    payload: PrivacyConsentCreate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyConsentRead:
+    return await service.create_consent(session, context, payload)
+
+
+@router.get("/consents/{consent_id}", response_model=PrivacyConsentRead)
+async def get_consent(
+    consent_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyConsentRead:
+    return await service.get_consent(session, context, consent_id)
+
+
+@router.patch("/consents/{consent_id}", response_model=PrivacyConsentRead)
+async def update_consent(
+    consent_id: uuid.UUID,
+    payload: PrivacyConsentUpdate,
+    context: Annotated[TenantContext, Depends(get_privacy_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PrivacyConsentRead:
+    return await service.update_consent(session, context, consent_id, payload)

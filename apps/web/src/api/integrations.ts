@@ -81,6 +81,8 @@ export interface Integration {
   last_test_message: string | null;
   last_sync_status: IntegrationSyncStatus;
   last_sync_at: string | null;
+  sync_interval_minutes: number | null;
+  next_sync_at: string | null;
   sync_count: number;
   created_by: IntegrationMembershipRef;
   created_at: string;
@@ -146,6 +148,7 @@ export interface IntegrationCreateInput {
   description: string | null;
   config: Record<string, string>;
   credentials: Record<string, string>;
+  sync_interval_minutes?: number | null;
 }
 
 export interface IntegrationUpdateInput {
@@ -154,6 +157,7 @@ export interface IntegrationUpdateInput {
   status?: IntegrationStatus;
   config?: Record<string, string>;
   credentials?: Record<string, string>;
+  sync_interval_minutes?: number | null;
 }
 
 const parser = createResponseParser("The API returned an unexpected integration response.");
@@ -248,6 +252,8 @@ function parseIntegration(value: unknown): Integration {
     last_test_message: parser.nullableString(record, "last_test_message"),
     last_sync_status: oneOf(record.last_sync_status, integrationSyncStatuses),
     last_sync_at: parser.nullableString(record, "last_sync_at"),
+    sync_interval_minutes: parseNullableNumber(record, "sync_interval_minutes"),
+    next_sync_at: parser.nullableString(record, "next_sync_at"),
     sync_count: parser.number(record, "sync_count"),
     created_by: parseMembershipRef(record.created_by),
     created_at: parser.string(record, "created_at"),

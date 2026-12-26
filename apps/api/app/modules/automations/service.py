@@ -3,7 +3,7 @@
 import logging
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
@@ -240,6 +240,8 @@ async def _workflow_reads(
                 else None,
                 recipient=refs[recipient_id],
                 recipient_is_default=workflow.recipient_membership_id is None,
+                schedule_interval_minutes=workflow.schedule_interval_minutes,
+                next_run_at=workflow.next_run_at,
                 status=WorkflowStatus(workflow.status),
                 run_count=int(run_counts.get(workflow.id, 0)),
                 last_run_status=RunStatus(last_run[0]) if last_run else None,
@@ -412,11 +414,23 @@ async def create_workflow(
 ) -> WorkflowRead:
     context.require(PermissionCode.AUTOMATION_MANAGE)
     template = _resolve_template(payload.template_key)
+    if payload.trigger_type is None:
+        trigger_type = template.trigger_type
+    elif payload.trigger_type is WorkflowTriggerType.SCHEDULED:
+        trigger_type = WorkflowTriggerType.SCHEDULED
+    elif payload.trigger_type is template.trigger_type:
+        trigger_type = template.trigger_type
+    else:
+        raise AppError(
+            422,
+            "validation_error",
+            "Trigger type does not match the selected template.",
+        )
     if payload.integration_id is not None and not template.integration_scope_allowed:
         raise AppError(
             422,
             "validation_error",
-            "Manual workflows do not accept an integration scope.",
+            "This template does not accept an integration scope.",
         )
     integration_id = (
         await _require_integration(session, context, payload.integration_id)
@@ -428,13 +442,22 @@ async def create_workflow(
         if payload.recipient_membership_id is not None
         else None
     )
+    now = datetime.now(UTC)
+    schedule_interval = (
+        payload.schedule_interval_minutes if trigger_type is WorkflowTriggerType.SCHEDULED else None
+    )
+    next_run_at = (
+        now + timedelta(minutes=schedule_interval) if schedule_interval is not None else None
+    )
     workflow = AutomationWorkflow(
         tenant_id=context.organization_id,
         template_key=template.key,
         name=payload.name,
-        trigger_type=template.trigger_type.value,
+        trigger_type=trigger_type.value,
         integration_id=integration_id,
         recipient_membership_id=recipient_id,
+        schedule_interval_minutes=schedule_interval,
+        next_run_at=next_run_at,
         status=WorkflowStatus.ACTIVE.value,
         created_by_membership_id=context.membership_id,
     )
@@ -452,8 +475,9 @@ async def create_workflow(
         entity_id=workflow.id,
         metadata={
             "template_key": template.key,
-            "trigger_type": template.trigger_type.value,
+            "trigger_type": trigger_type.value,
             "integration_id": str(integration_id) if integration_id is not None else None,
+            "schedule_interval_minutes": schedule_interval,
             "status": workflow.status,
         },
     )
@@ -483,7 +507,7 @@ async def update_workflow(
             raise AppError(
                 422,
                 "validation_error",
-                "Manual workflows do not accept an integration scope.",
+                "This template does not accept an integration scope.",
             )
         new_integration_id = (
             await _require_integration(session, context, payload.integration_id)
@@ -497,7 +521,23 @@ async def update_workflow(
             if payload.recipient_membership_id is not None
             else None
         )
+    new_schedule_interval = workflow.schedule_interval_minutes
+    if "schedule_interval_minutes" in fields:
+        if workflow.trigger_type != WorkflowTriggerType.SCHEDULED.value:
+            raise AppError(
+                422,
+                "validation_error",
+                "Only scheduled workflows accept a schedule interval.",
+            )
+        if payload.schedule_interval_minutes is None:
+            raise AppError(
+                422,
+                "validation_error",
+                "Scheduled workflows require a schedule interval.",
+            )
+        new_schedule_interval = payload.schedule_interval_minutes
     changes: dict[str, object] = {}
+    now = datetime.now(UTC)
     if "name" in fields and payload.name is not None and payload.name != workflow.name:
         changes["name"] = payload.name
         workflow.name = payload.name
@@ -516,9 +556,29 @@ async def update_workflow(
             str(new_recipient_id) if new_recipient_id is not None else None
         )
         workflow.recipient_membership_id = new_recipient_id
-    if not changes:
+    if new_schedule_interval != workflow.schedule_interval_minutes:
+        changes["schedule_interval_minutes"] = new_schedule_interval
+        workflow.schedule_interval_minutes = new_schedule_interval
+    schedule_recomputed = False
+    if workflow.trigger_type == WorkflowTriggerType.SCHEDULED.value:
+        previous_next_run = workflow.next_run_at
+        if workflow.status == WorkflowStatus.ACTIVE.value:
+            if (
+                "status" in changes
+                or "schedule_interval_minutes" in changes
+                or workflow.next_run_at is None
+            ) and workflow.schedule_interval_minutes is not None:
+                workflow.next_run_at = now + timedelta(minutes=workflow.schedule_interval_minutes)
+        else:
+            workflow.next_run_at = None
+        schedule_recomputed = workflow.next_run_at != previous_next_run
+    if not changes and not schedule_recomputed:
         return (await _workflow_reads(session, context, [workflow]))[0]
-    workflow.updated_at = datetime.now(UTC)
+    if schedule_recomputed and not changes:
+        changes["next_run_at"] = (
+            workflow.next_run_at.isoformat() if workflow.next_run_at is not None else None
+        )
+    workflow.updated_at = now
     await record_audit_event(
         session,
         context=context,
@@ -713,9 +773,13 @@ async def _execute_workflow(
 
 
 async def _manual_trigger_payload(
-    session: AsyncSession, context: TenantContext, workflow: AutomationWorkflow
+    session: AsyncSession,
+    context: TenantContext,
+    workflow: AutomationWorkflow,
+    *,
+    source_key: str = "manual",
 ) -> dict[str, object]:
-    payload: dict[str, object] = {"manual": True}
+    payload: dict[str, object] = {source_key: True}
     if workflow.integration_id is None:
         return payload
     integration = await session.scalar(
@@ -754,7 +818,11 @@ async def run_workflow_manually(
     if workflow.status != WorkflowStatus.ACTIVE.value:
         raise AppError(409, "workflow_inactive", "Activate the workflow before running it.")
     template = _template_or_none(workflow.template_key)
-    if template is None or template.trigger_type is not WorkflowTriggerType.MANUAL:
+    if (
+        workflow.trigger_type != WorkflowTriggerType.MANUAL.value
+        or template is None
+        or template.trigger_type is not WorkflowTriggerType.MANUAL
+    ):
         raise AppError(409, "workflow_not_manual", "Only manual workflows can be started manually.")
     payload = await _manual_trigger_payload(session, context, workflow)
     run = await _execute_workflow(
@@ -762,6 +830,46 @@ async def run_workflow_manually(
         context,
         workflow,
         trigger="manual",
+        trigger_payload=payload,
+        attempt=1,
+        retried_from_run_id=None,
+    )
+    result = (await _run_reads(session, context, [run]))[0]
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise AppError(409, "conflict", "The automation run could not be saved.") from None
+    await restore_tenant_context(session, context)
+    return result
+
+
+async def run_scheduled_workflow(
+    session: AsyncSession, context: TenantContext, workflow_id: uuid.UUID
+) -> AutomationRunRead:
+    """Execute one scheduled workflow for the background worker.
+
+    The worker builds the tenant context for the workflow creator. This function is not exposed
+    through an API route; scheduled runs still require an active scheduled workflow.
+    """
+
+    workflow = await _get_workflow(session, context, workflow_id)
+    if workflow.status != WorkflowStatus.ACTIVE.value:
+        raise AppError(409, "workflow_inactive", "Activate the workflow before running it.")
+    if workflow.trigger_type != WorkflowTriggerType.SCHEDULED.value:
+        raise AppError(
+            409,
+            "workflow_not_scheduled",
+            "Only scheduled workflows can be started by the worker.",
+        )
+    if _template_or_none(workflow.template_key) is None:
+        raise AppError(409, "unknown_template", "Workflow template is no longer available.")
+    payload = await _manual_trigger_payload(session, context, workflow, source_key="scheduled")
+    run = await _execute_workflow(
+        session,
+        context,
+        workflow,
+        trigger="scheduled",
         trigger_payload=payload,
         attempt=1,
         retried_from_run_id=None,

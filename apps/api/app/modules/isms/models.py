@@ -371,3 +371,138 @@ class SoAEntry(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class FrameworkVersion(Base):
+    __tablename__ = "framework_versions"
+    __table_args__ = (
+        CheckConstraint("version_label <> ''", name="version_label_not_blank"),
+        CheckConstraint("status IN ('draft', 'active', 'retired')", name="status_valid"),
+        CheckConstraint(
+            "effective_to IS NULL OR effective_from IS NULL OR effective_to >= effective_from",
+            name="effective_dates_valid",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_framework_versions_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["framework_id"],
+            ["frameworks.id"],
+            ondelete="RESTRICT",
+            name="fk_framework_versions_framework_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "created_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_framework_versions_tenant_creator",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "framework_id",
+            "version_label",
+            name="uq_framework_versions_tenant_framework_label",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_framework_versions_tenant_id_id"),
+        Index("ix_framework_versions_tenant_framework", "tenant_id", "framework_id"),
+        Index("ix_framework_versions_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    framework_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    version_label: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="draft", server_default="draft"
+    )
+    published_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    change_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CrossFrameworkMapping(Base):
+    __tablename__ = "cross_framework_mappings"
+    __table_args__ = (
+        CheckConstraint(
+            "relationship IN ('equivalent', 'partial', 'related')", name="relationship_valid"
+        ),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="status_valid"),
+        CheckConstraint("source_requirement_id <> target_requirement_id", name="not_self_mapping"),
+        CheckConstraint(
+            "(status = 'pending') = (reviewed_by_membership_id IS NULL) "
+            "AND (status = 'pending') = (reviewed_at IS NULL)",
+            name="review_pair_valid",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_cross_framework_mappings_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["source_requirement_id"],
+            ["requirements.id"],
+            ondelete="RESTRICT",
+            name="fk_cross_framework_mappings_source",
+        ),
+        ForeignKeyConstraint(
+            ["target_requirement_id"],
+            ["requirements.id"],
+            ondelete="RESTRICT",
+            name="fk_cross_framework_mappings_target",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "created_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_cross_framework_mappings_tenant_creator",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "reviewed_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_cross_framework_mappings_tenant_reviewer",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "source_requirement_id",
+            "target_requirement_id",
+            name="uq_cross_framework_mappings_pair",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_cross_framework_mappings_tenant_id_id"),
+        Index("ix_cross_framework_mappings_tenant_status", "tenant_id", "status"),
+        Index("ix_cross_framework_mappings_source", "tenant_id", "source_requirement_id"),
+        Index("ix_cross_framework_mappings_target", "tenant_id", "target_requirement_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    source_requirement_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    target_requirement_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    relationship: Mapped[str] = mapped_column(String(20), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    reviewed_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

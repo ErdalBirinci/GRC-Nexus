@@ -1,6 +1,6 @@
 # GRC Nexus — Operations, Monitoring and Rollback Baseline
 
-**Applies to:** working tree after 0.7.0-rc.1, Alembic head `0023_upload_quarantine`
+**Applies to:** working tree after 0.7.0-rc.1, Alembic head `0034_key_rotation`
 
 **Scope:** local Compose profile, repository-side backup/restore helpers and deployment profiles
 described in [DEPLOYMENT.md](DEPLOYMENT.md). No production monitoring backend, paging account,
@@ -39,11 +39,24 @@ backup schedule, off-host target or isolated production-like restore environment
 | `retry_total` | Retries scheduled for temporary failures. |
 | `bounced_total` | Hard and soft bounce reports recorded. |
 
+The response also includes an `operations` object with durable counters shared by API and worker
+processes:
+
+| Counter | Meaning |
+| --- | --- |
+| `integration_sync_failures_total` | Integration Hub syncs that ended in failure. |
+| `automation_run_failures_total` | Automation workflow job attempts that failed in the worker. |
+| `job_failures_total` | Background job attempts that failed (including attempts later retried). |
+| `audit_shipper_failures_total` | Audit outbox batches that failed delivery. |
+| `remediation_escalations_total` | Counts escalation rows created by remediation scans. |
+
 The response also includes an `alerts` array derived from configuration thresholds:
 
 - `high_bounce_rate`: `bounced_total / sent_total >= OPS_ALERT_BOUNCE_RATE` once
   `sent_total >= OPS_ALERT_MIN_SAMPLES`.
 - `repeated_delivery_failures`: `failed_total >= OPS_ALERT_FAILED_THRESHOLD`.
+- `background_job_failures`: `operations.job_failures_total >= OPS_ALERT_FAILED_THRESHOLD`.
+- `audit_shipping_failures`: `operations.audit_shipper_failures_total >= OPS_ALERT_FAILED_THRESHOLD`.
 - `OPS_ALERT_STUCK_SECONDS` is the threshold for stuck email work; workers also log stuck jobs.
 
 Example:
@@ -65,6 +78,9 @@ personal data:
 - `grc_nexus_database_ready` (`1` ready, `0` not ready).
 - Durable `grc_nexus_invitation_email_*` counters (`send_total`, `sent_total`, `resend_total`,
   `cancelled_total`, `failed_total`, `retry_total`, `bounced_total`).
+- Durable `grc_nexus_operations_<counter>` counters (`integration_sync_failures_total`,
+  `automation_run_failures_total`, `job_failures_total`, `audit_shipper_failures_total`,
+  `remediation_escalations_total`).
 - `grc_nexus_operational_alert{alert="..."} 1` for each active alert code.
 
 ```bash
@@ -120,10 +136,12 @@ are placeholders and contain no secrets.
   private storage backend and quarantine prefix, and restrict access to that prefix to operators.
   Automatic expiry is not implemented; define a manual or external retention procedure.
 - Set `AUDIT_SHIPPING_ENABLED=true` to emit safe audit fields on logger `grc_nexus.audit.ship`.
+  This stdout stream is best-effort; durable shipping uses the `audit_outbox` table, trigger and
+  `python -m app.audit_shipper` CLI described below.
   Collect that stream in an approved append-only store; it contains identifiers and actions, not
-  secrets or raw request bodies. This stdout path is best-effort. Durable outbox/worker shipping
-  is designed in [ADR-009](decisions/ADR-009-independent-audit-log-store.md) and is not yet
-  implemented; when it is, alert on outbox lag, dead-letter rows and worker freshness.
+  secrets or raw request bodies. This stdout path is best-effort. Durable outbox shipping is
+  implemented by the `audit_outbox` trigger and `python -m app.audit_shipper` (ADR-009); no
+  external collector is provisioned yet, and outbox lag/dead-letter gauges are future work.
 
 ## 3. Logs and request correlation
 
@@ -220,6 +238,25 @@ schedules, off-host credentials, key custody, remote retention or production res
 Object storage is not included in a PostgreSQL dump. The local Compose stack uses Silo for
 development; production must use an approved private store with its own versioning/snapshot,
 access-control and backup design.
+
+### Durable worker and audit outbox shipper
+
+- Run `python -m app.worker` (or `python -m app.worker --once`) as a supervised process with
+  `DATABASE_ADMIN_URL` (RLS-bypass role) and the limited `DATABASE_URL`. It enqueues due
+  Integration Hub syncs and scheduled workflows into `job_queue`, processes jobs per tenant and
+  writes `operations.job_failures_total` / `automation_run_failures_total` on failures. Local
+  Compose runs it as the `worker` service. Tune `WORKER_POLL_INTERVAL_SECONDS`,
+  `WORKER_BATCH_SIZE` and `JOB_MAX_ATTEMPTS`.
+- Run `python -m app.audit_shipper` as a separate supervised process or `--once` from a scheduler
+  with `DATABASE_ADMIN_URL`. The continuous loop requires `AUDIT_SHIPPER_ENABLED=true`. It
+  claims `audit_outbox` rows per tenant with leases, retries with backoff and dead-letters after
+  10 attempts. Configure `AUDIT_SHIPPER_URL` (HTTPS only) and optionally `AUDIT_SHIPPER_TOKEN`
+  for a collector, or leave URL empty to append JSONL to `AUDIT_SHIPPER_FILE_PATH` (mode 0600)
+  for local/staging use. Protect the file/volume and monitor `audit_shipper_failures_total` and
+  the `audit_shipping_failures` alert. Local Compose provides the opt-in `audit-shipper` profile.
+- No independent collector is selected in this repository; production needs an approved
+  append-only HTTPS endpoint, secret-managed token, retention policy and lag/dead-letter
+  monitoring. See [ADR-009](decisions/ADR-009-independent-audit-log-store.md).
 
 ### Scheduled reports and AI boundary
 

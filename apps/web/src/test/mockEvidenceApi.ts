@@ -1,13 +1,15 @@
 import { vi } from "vitest";
 
-import type { EvidenceItem, EvidenceStatus } from "../api/evidence";
+import type { EvidenceItem, EvidenceLink, EvidenceStatus } from "../api/evidence";
 import { testOrganizationId } from "./mockAdminApi";
 import { jsonResponse } from "./mockApi";
 
 const versionId = "f4f4f4f4-f4f4-44f4-84f4-000000000001";
 const evidenceId = "e4e4e4e4-e4e4-44e4-84e4-000000000001";
+const linkId = "a5a5a5a5-a5a5-45a5-85a5-000000000001";
+const linkedRiskId = "11111111-1111-4111-8111-000000000001";
 
-export const evidenceTestIds = { evidenceId, versionId };
+export const evidenceTestIds = { evidenceId, versionId, linkId, linkedRiskId };
 
 function baseEvidence(): EvidenceItem {
   return {
@@ -60,6 +62,20 @@ export function stubEvidenceApi(options: EvidenceApiOptions = {}) {
     "evidence.review",
   ];
   const items: EvidenceItem[] = [baseEvidence()];
+  const links: EvidenceLink[] = [
+    {
+      id: linkId,
+      evidence_id: evidenceId,
+      entity_type: "risk",
+      entity_id: linkedRiskId,
+      linked_by: {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+        display_name: "Avery Admin",
+        email: "admin@synthetic-acme.test",
+      },
+      created_at: "2026-12-12T10:00:00Z",
+    },
+  ];
   const base = `/api/v1/organizations/${testOrganizationId}`;
 
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -155,6 +171,50 @@ export function stubEvidenceApi(options: EvidenceApiOptions = {}) {
       return Promise.resolve(jsonResponse(created, { status: 201 }));
     }
 
+    const linksMatch = path.match(new RegExp(`^${base}/evidence/([^/]+)/links$`));
+    if (linksMatch && method === "GET") {
+      return Promise.resolve(
+        jsonResponse({ items: links.filter((link) => link.evidence_id === linksMatch[1]) }),
+      );
+    }
+    if (linksMatch && method === "POST") {
+      const body = JSON.parse(bodyText) as {
+        entity_type: EvidenceLink["entity_type"];
+        entity_id: string;
+      };
+      if (links.some((link) => link.entity_id === body.entity_id)) {
+        return Promise.resolve(
+          jsonResponse(
+            { error: { code: "conflict", message: "This record is already linked." } },
+            { status: 409 },
+          ),
+        );
+      }
+      const created: EvidenceLink = {
+        id: "a5a5a5a5-a5a5-45a5-85a5-000000000002",
+        evidence_id: linksMatch[1] ?? evidenceId,
+        entity_type: body.entity_type,
+        entity_id: body.entity_id,
+        linked_by: {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+          display_name: "Avery Admin",
+          email: "admin@synthetic-acme.test",
+        },
+        created_at: "2026-12-13T10:00:00Z",
+      };
+      links.push(created);
+      return Promise.resolve(jsonResponse(created, { status: 201 }));
+    }
+    const removeLinkMatch = path.match(new RegExp(`^${base}/evidence/([^/]+)/links/([^/]+)$`));
+    if (removeLinkMatch && method === "DELETE") {
+      const index = links.findIndex((link) => link.id === removeLinkMatch[2]);
+      if (index === -1) {
+        return Promise.resolve(jsonResponse({ error: { code: "not_found" } }, { status: 404 }));
+      }
+      links.splice(index, 1);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+
     const versionMatch = path.match(new RegExp(`^${base}/evidence/([^/]+)/versions$`));
     if (versionMatch && method === "POST") {
       const target = items.find((item) => item.id === versionMatch[1]);
@@ -219,5 +279,5 @@ export function stubEvidenceApi(options: EvidenceApiOptions = {}) {
   });
 
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, items };
+  return { fetchMock, items, links };
 }

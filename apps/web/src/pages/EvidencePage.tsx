@@ -5,11 +5,16 @@ import { Link } from "react-router-dom";
 import { fetchMyPermissions } from "../api/administration";
 import { devIdentityOptions, getDevIdentity, setDevIdentity } from "../api/devIdentity";
 import {
+  addEvidenceLink,
   createEvidence,
   downloadEvidenceVersion,
+  evidenceEntityTypes,
   fetchEvidence,
+  fetchEvidenceLinks,
+  removeEvidenceLink,
   reviewEvidence,
   uploadEvidenceVersion,
+  type EvidenceEntityType,
   type EvidenceInput,
   type EvidenceItem,
   type EvidenceReviewInput,
@@ -45,6 +50,15 @@ const statusLabels: Record<EvidenceStatus, string> = {
   archived: "Archived",
 };
 
+const entityTypeLabels: Record<EvidenceEntityType, string> = {
+  risk: "Risk",
+  vendor: "Vendor",
+  processing_activity: "Processing activity",
+  audit: "Audit",
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function statusTone(status: EvidenceStatus): BadgeTone {
   switch (status) {
     case "reviewed":
@@ -65,6 +79,16 @@ function formatDate(value: string): string {
     return value;
   }
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+}
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
+    date,
+  );
 }
 
 function formatSize(bytes: number): string {
@@ -207,6 +231,8 @@ function NewEvidenceForm({ isPending, error, onSubmit }: NewEvidenceFormProps) {
 
 interface EvidenceCardProps {
   item: EvidenceItem;
+  organizationId: string;
+  csrfToken: string | null;
   canManage: boolean;
   canReview: boolean;
   canRead: boolean;
@@ -222,6 +248,8 @@ interface EvidenceCardProps {
 
 function EvidenceCard({
   item,
+  organizationId,
+  csrfToken,
   canManage,
   canReview,
   canRead,
@@ -234,11 +262,55 @@ function EvidenceCard({
   onReview,
   onDownload,
 }: EvidenceCardProps) {
+  const queryClient = useQueryClient();
   const fileId = useId();
   const noteId = useId();
+  const linkTypeId = useId();
+  const linkEntityIdId = useId();
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [linkType, setLinkType] = useState<EvidenceEntityType>("risk");
+  const [linkEntityId, setLinkEntityId] = useState("");
+  const [linkFormError, setLinkFormError] = useState<string | null>(null);
+
+  const linksQuery = useQuery({
+    queryKey: ["evidence", "links", organizationId, item.id],
+    queryFn: () => fetchEvidenceLinks(organizationId, item.id),
+    enabled: Boolean(organizationId && canRead),
+    retry: false,
+  });
+  const invalidateLinks = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["evidence", "links", organizationId, item.id],
+    });
+  };
+  const addLinkMutation = useMutation({
+    mutationFn: (payload: { entity_type: EvidenceEntityType; entity_id: string }) =>
+      addEvidenceLink(organizationId, item.id, payload, csrfToken),
+    onSuccess: () => {
+      setLinkEntityId("");
+      setLinkFormError(null);
+      invalidateLinks();
+    },
+  });
+  const removeLinkMutation = useMutation({
+    mutationFn: (linkId: string) => removeEvidenceLink(organizationId, item.id, linkId, csrfToken),
+    onSuccess: invalidateLinks,
+  });
+
+  const handleAddLink = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = linkEntityId.trim();
+    addLinkMutation.reset();
+    removeLinkMutation.reset();
+    if (!UUID_PATTERN.test(trimmed)) {
+      setLinkFormError("Enter a valid record ID (UUID).");
+      return;
+    }
+    setLinkFormError(null);
+    addLinkMutation.mutate({ entity_type: linkType, entity_id: trimmed });
+  };
 
   const handleFileChange = (selected: File | null) => {
     setFile(null);
@@ -337,6 +409,109 @@ function EvidenceCard({
         )}
         {downloadError ? (
           <ApiErrorAlert title="Evidence could not be downloaded" error={downloadError} />
+        ) : null}
+
+        <h4>Linked records</h4>
+        {linksQuery.isPending ? (
+          <p className="field-hint" role="status">
+            Loading linked records...
+          </p>
+        ) : null}
+        {linksQuery.isError ? (
+          <ApiErrorAlert title="Linked records could not be loaded" error={linksQuery.error} />
+        ) : null}
+        {linksQuery.isSuccess && (linksQuery.data ?? []).length === 0 ? (
+          <p className="empty-note">No linked records yet.</p>
+        ) : null}
+        {(linksQuery.data ?? []).length > 0 ? (
+          <ul>
+            {(linksQuery.data ?? []).map((link) => (
+              <li key={link.id}>
+                <span className="cell-primary">{entityTypeLabels[link.entity_type]}</span>{" "}
+                <span className="mono-break">{link.entity_id}</span>{" "}
+                <span className="cell-subtle">
+                  Linked by {link.linked_by.display_name} · {formatDateTime(link.created_at)}
+                </span>{" "}
+                {canManage ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={
+                      removeLinkMutation.isPending && removeLinkMutation.variables === link.id
+                    }
+                    aria-label={`Remove link ${entityTypeLabels[link.entity_type]} ${link.entity_id}`}
+                    onClick={() => {
+                      addLinkMutation.reset();
+                      removeLinkMutation.reset();
+                      removeLinkMutation.mutate(link.id);
+                    }}
+                  >
+                    Remove link
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {removeLinkMutation.error ? (
+          <ApiErrorAlert title="Link could not be removed" error={removeLinkMutation.error} />
+        ) : null}
+        {canManage ? (
+          <form
+            className="form-stack"
+            aria-label={`Link record to ${item.title}`}
+            onSubmit={handleAddLink}
+          >
+            <div className="filter-row">
+              <div className="field">
+                <label htmlFor={linkTypeId}>Record type</label>
+                <select
+                  id={linkTypeId}
+                  className="select"
+                  value={linkType}
+                  onChange={(event) => {
+                    setLinkType(event.target.value as EvidenceEntityType);
+                    setLinkFormError(null);
+                    addLinkMutation.reset();
+                  }}
+                >
+                  {evidenceEntityTypes.map((entityType) => (
+                    <option key={entityType} value={entityType}>
+                      {entityTypeLabels[entityType]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor={linkEntityIdId}>Record ID</label>
+                <input
+                  id={linkEntityIdId}
+                  className="input"
+                  value={linkEntityId}
+                  placeholder="00000000-0000-0000-0000-000000000000"
+                  onChange={(event) => {
+                    setLinkEntityId(event.target.value);
+                    setLinkFormError(null);
+                    addLinkMutation.reset();
+                  }}
+                />
+              </div>
+            </div>
+            {linkFormError ? (
+              <p className="field-error" role="alert">
+                {linkFormError}
+              </p>
+            ) : null}
+            {addLinkMutation.error ? (
+              <ApiErrorAlert title="Link could not be added" error={addLinkMutation.error} />
+            ) : null}
+            <div className="form-actions">
+              <Button type="submit" variant="secondary" disabled={addLinkMutation.isPending}>
+                {addLinkMutation.isPending ? "Adding..." : "Add link"}
+              </Button>
+            </div>
+          </form>
         ) : null}
 
         {canManage && item.status !== "archived" ? (
@@ -673,6 +848,8 @@ export function EvidencePage() {
                 <div className="admin-section" key={item.id}>
                   <EvidenceCard
                     item={item}
+                    organizationId={organizationId}
+                    csrfToken={csrfToken}
                     canManage={canManage}
                     canReview={canReview}
                     canRead={canRead}

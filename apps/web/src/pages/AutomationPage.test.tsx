@@ -157,6 +157,77 @@ describe("AutomationPage", () => {
     });
   });
 
+  it("creates a scheduled workflow and shows its interval and next run", async () => {
+    const { fetchMock } = stubAutomationsApi();
+    const { user } = renderApp(["/automations"]);
+
+    await screen.findByRole("region", { name: "Workflow templates table" });
+    await user.click(screen.getByRole("button", { name: "Add workflow" }));
+    const form = await screen.findByRole("form", { name: "Create workflow" });
+    await user.selectOptions(within(form).getByLabelText("Trigger type"), "scheduled");
+    await user.type(within(form).getByLabelText("Schedule interval (minutes)"), "60");
+    await user.click(within(form).getByRole("button", { name: "Create workflow" }));
+
+    expect(await screen.findByText("Workflow created: Sync failure alert")).toBeInTheDocument();
+    const table = await screen.findByRole("region", { name: "Automation workflows table" });
+    expect(within(table).getByText("Scheduled")).toBeInTheDocument();
+    expect(within(table).getByText(/Every 60 min/)).toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/api/v1/automations/workflows?") &&
+          (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body.trigger_type).toBe("scheduled");
+      expect(body.schedule_interval_minutes).toBe(60);
+    });
+  });
+
+  it("requires a valid schedule interval for scheduled workflows", async () => {
+    const { fetchMock } = stubAutomationsApi();
+    const { user } = renderApp(["/automations"]);
+
+    await screen.findByRole("region", { name: "Workflow templates table" });
+    await user.click(screen.getByRole("button", { name: "Add workflow" }));
+    const form = await screen.findByRole("form", { name: "Create workflow" });
+    await user.selectOptions(within(form).getByLabelText("Trigger type"), "scheduled");
+    await user.clear(within(form).getByLabelText("Schedule interval (minutes)"));
+    await user.type(within(form).getByLabelText("Schedule interval (minutes)"), "4");
+    await user.click(within(form).getByRole("button", { name: "Create workflow" }));
+
+    expect(
+      await screen.findByText(
+        "Scheduled workflows need a whole-number interval between 5 and 10080 minutes.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).includes("/api/v1/automations/workflows?") &&
+          (init?.method ?? "GET") === "POST",
+      ),
+    ).toBe(false);
+  });
+
+  it("shows background jobs and filters them by status", async () => {
+    stubAutomationsApi();
+    const { user } = renderApp(["/automations"]);
+
+    const table = await screen.findByRole("region", { name: "Background jobs table" });
+    expect(within(table).getByText("Integration sync")).toBeInTheDocument();
+    expect(within(table).getByText("Queued")).toBeInTheDocument();
+    expect(within(table).getByText(/workflow_inactive/)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Job status filter"), "failed");
+    await waitFor(() => {
+      const filtered = screen.getByRole("region", { name: "Background jobs table" });
+      expect(within(filtered).queryByText("Integration sync")).not.toBeInTheDocument();
+      expect(within(filtered).getByText("Automation workflow")).toBeInTheDocument();
+    });
+  });
+
   it("replaces the default workflow name when the template changes", async () => {
     stubAutomationsApi();
     const { user } = renderApp(["/automations"]);

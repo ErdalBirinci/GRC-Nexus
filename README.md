@@ -289,11 +289,19 @@ register and risk acceptance approval workflow) and future roadmap items remain 
 The `/integrations` workspace adds a 35-connector catalog, tenant-scoped connections, write-only
 credentials encrypted with AES-256-GCM (`INTEGRATION_ENCRYPTION_KEY`), connection tests, manual
 syncs with history and audit events. Only `generic-rest` makes live read-only HTTPS GET requests to
-hosts in `INTEGRATION_ALLOWED_HOSTS` that resolve to public addresses. All other connectors are
+hosts in `INTEGRATION_ALLOWED_HOSTS` that resolve to public addresses. The connector framework
+supports optional OAuth2 client-credentials tokens (token URL must also be allowlisted and
+public), bounded link/body pagination (`INTEGRATION_MAX_PAGES`, `INTEGRATION_MAX_RECORDS`),
+per-run rate limiting with one bounded 429 retry (`INTEGRATION_RATE_LIMIT_PER_MINUTE`,
+`INTEGRATION_MAX_RETRY_AFTER_SECONDS`), and shared canonical record normalization for sync
+summaries. Responses are normalized and summarized, not stored. All other connectors are
 clearly labeled simulation shells that never contact external services. This slice adds migration
-`0024_integration_hub` (current Alembic head is `0026_automation_engine`); seed manifest
-`phase10-integration-hub` adds synthetic demonstration connections. Live provider connectors,
-OAuth authorization flows, scheduled syncs and non-sync event triggers remain future work.
+`0024_integration_hub`; seed manifest
+`phase10-integration-hub` adds synthetic demonstration connections. Follow-up migrations through
+`0034_key_rotation` add optional sync schedules executed by the durable worker and
+keyring-based credential rotation (see
+"Follow-up slices" below). Interactive OAuth authorization-code consent flows, provider-specific
+live connectors and non-sync event triggers remain future work.
 
 ## Privacy Operations (Phase 12 slice)
 
@@ -301,10 +309,11 @@ The `/privacy` workspace adds records of processing activities (RoPA), data prot
 assessments (DPIA) and data subject requests (DSR). Processing activities can link to active
 members and existing vendors. DPIAs require a DPO opinion before approval or rejection. DSRs
 track identity verification, a default 30-day due date, overdue state and a resolution summary.
-This slice adds migration `0025_privacy_operations` (current Alembic head is
-`0026_automation_engine`); seed manifest `phase11-privacy-operations` adds synthetic demonstration
-rows. Consent management, transfer registers, breach records, document
-analysis and automated regulatory notifications are not implemented.
+This slice adds migration `0025_privacy_operations`; seed manifest `phase11-privacy-operations`
+adds synthetic demonstration rows. Follow-up migration `0027_privacy_extensions` adds breach,
+international transfer and consent registers, and DSRs accept a configurable `due_days` value
+(7–90, default 30). Document analysis and automated regulatory notifications are not
+implemented.
 
 ## Automation Engine (Phase 13 slice)
 
@@ -313,9 +322,56 @@ logged runs with per-step results and manual retry of failed runs as a new attem
 in-app actions: create a notification for the configured recipient and count inactive Integration
 Hub connections. Active workflows can be triggered by Integration Hub sync results (sync completed
 or sync failed, optionally scoped to one integration), and every sync-triggered run records its
-safe trigger snapshot. Migrations end at `0026_automation_engine`; seed manifest
-`phase12-automation-engine` adds synthetic demonstration workflows. Scheduled triggers, approval
-steps, arbitrary actions and an external event bus are not implemented yet.
+safe trigger snapshot. Migration `0026_automation_engine` adds the foundation; follow-up
+migrations add durable jobs and scheduled workflow triggers run by the worker. Seed manifest
+`phase12-automation-engine` adds synthetic demonstration workflows. Approval steps, arbitrary
+actions and an external event bus are not implemented yet.
+
+## Follow-up slices (working tree, head `0034_key_rotation`)
+
+These slices extend the Phase 8–13 foundation. They are synthetic-data development work, not a
+production approval.
+
+- **Evidence graph links** (`0028_evidence_links`): link evidence records to risks, vendors,
+  processing activities and audits with `GET/POST/DELETE .../evidence/{id}/links`; links are
+  tenant-scoped and returned on evidence detail and the `/evidence` page.
+- **Privacy remainder** (`0027_privacy_extensions`): `/privacy/breaches`, `/privacy/transfers`
+  and `/privacy/consents` registers with workflow statuses; DSR creation accepts `due_days`
+  from 7 to 90 (default 30).
+- **Durable jobs and worker** (`0030_durable_jobs`): PostgreSQL `job_queue`, read-only
+  `GET /api/v1/jobs`, schedule fields on integrations (`sync_interval_minutes`, `next_sync_at`)
+  and automation workflows (`trigger_type=scheduled`, `schedule_interval_minutes`,
+  `next_run_at`). Run `uv run --no-sync python -m app.worker [--once]` or the Compose `worker`
+  service; it uses `DATABASE_ADMIN_URL` to enumerate tenants and the limited role per tenant.
+- **Remediation SLA** (`0029_remediation_sla`): scan actions, DSRs, DPIA/processing-activity
+  reviews and vendor reviews for overdue items; `/remediation` shows escalations.
+  Permissions: `remediation.read` / `remediation.manage`.
+- **Key rotation** (`0034_key_rotation`): `INTEGRATION_ENCRYPTION_KEYS` (comma-separated
+  `id:base64` 32-byte keys) and `INTEGRATION_ACTIVE_KEY_ID`; legacy
+  `INTEGRATION_ENCRYPTION_KEY` still works under the active ID. Operator CLI:
+  `python -m app.rotate_integration_keys --dry-run` then without `--dry-run` using
+  `DATABASE_ADMIN_URL` with RLS bypass.
+- **Framework versioning and cross-mapping approval** (`0031_framework_versioning`):
+  `/framework-versions` and `/cross-framework-mappings` (with `/review`); permission
+  `framework.manage`.
+- **AI governance and regulatory intelligence** (`0032_governance_registers`):
+  `/api/v1/governance/ai-systems` and `/regulatory-updates`, `/governance` page;
+  permissions `governance.read` / `governance.manage`.
+- **Independent audit shipping (ADR-009)** (`0033_audit_shipping`): `audit_outbox` trigger and
+  operator CLI `python -m app.audit_shipper [--once]` with lease/retry, local JSONL sink or
+  HTTPS collector (`AUDIT_SHIPPER_*`). No collector is provisioned yet.
+- **Search and import/export**: `GET /api/v1/search` returns permission-filtered results across
+  registers; `/api/v1/imports` supports CSV dry-run/commit for controls and risks plus XLSX
+  templates and exports. The `/search` page and register import/export panels use these APIs.
+- **Observability**: durable `operations` counters and alerts in `/health/metrics` and
+  Prometheus (`integration_sync_failures_total`, `automation_run_failures_total`,
+  `job_failures_total`, `audit_shipper_failures_total`, `remediation_escalations_total`).
+- **Partial i18n**: shell, navigation and common labels have an `en`/`tr` catalog with a
+  language toggle persisted in local storage. Module page content remains English; there is no
+  native mobile app.
+- **Seed grants**: `phase13-followup-grants` gives Organization Administrator all new codes
+  and gives Auditor/Member `remediation.read` and `governance.read`. Operator provisioning
+  applies the same defaults.
 
 ## Quick start with Docker Compose
 
@@ -642,16 +698,17 @@ customer, supplier or infrastructure data.
 
 ## Known limitations
 
-- Privacy Operations limitations: RoPA, DPIA and DSR records are implemented with tenant RLS
-  and audit events. Consent, legitimate interest assessments, transfer register, breach
-  readiness, DPA/template document analysis, automated deadlines escalation and regulatory
-  notifications are not implemented. Deadlines use a fixed 30-day default from the received date,
-  not a legal determination.
+- Privacy Operations limitations: RoPA, DPIA, DSR, breach, transfer and consent registers are
+  implemented with tenant RLS and audit events. DPA/template document analysis, automated
+  regulatory notifications and legal determinations are not implemented. DSR deadlines are
+  operator-configurable from 7 to 90 days (default 30) and are not legal advice.
 - Integration Hub limitations: only the Generic REST connector makes live
-  requests (allowlisted public https hosts, read-only GET, summary only). Other catalog
-  connectors are simulation shells with encrypted configuration and clearly labeled synthetic
-  results. OAuth authorization flows, scheduled syncs, inbound webhooks and workflow triggers other
-  than Integration Hub sync completion or failure are not implemented yet.
+  requests (allowlisted public https hosts, read-only GET, summary only). It supports OAuth2
+  client-credentials tokens, bounded pagination, per-run rate limiting/429 retry and shared
+  normalization; interactive OAuth authorization-code consent, provider-specific connectors,
+  inbound webhooks and workflow triggers other than scheduled, manual and Integration Hub sync
+  completion/failure are not implemented. Scheduled syncs require the separate worker to be
+  running.
 - Minimal frontend OIDC login, logout and invitation screens exist. Invitation email delivery
   uses SMTP; local Compose captures messages in Mailpit instead of delivering them externally.
   Production SMTP credentials and automatic relay bounce ingestion are not implemented; bounce
@@ -681,15 +738,18 @@ customer, supplier or infrastructure data.
   reference existing evidence records. Audit and finding approval workflows beyond the documented
   permissions are not implemented.
 - Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
-  official `minio/minio` images are no longer published. No Redis or separate worker deployment
-  yet. Invitation email uses an in-process worker and a PostgreSQL outbox. Export jobs and other
-  background work remain future additions.
+  official `minio/minio` images are no longer published. Scheduled Integration Hub syncs and
+  automation workflows use PostgreSQL `job_queue` and the separate `worker` service/CLI; there
+  is no Redis. Invitation email still uses an in-process worker and a PostgreSQL outbox.
+  Scheduled report exports remain an operator CLI job.
 - CI builds the container images, scans fixed high/critical vulnerabilities with pinned Trivy
   0.77.0 and uploads CycloneDX SBOMs. The `0.7.0-rc.1` images passed the local Trivy scan.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production
   configuration. Malware scanning and manual quarantine handling are implemented; automatic
-  quarantine retention and the independent audit-log shipping design (ADR-009) are not yet
-  implemented.
+  quarantine retention is not implemented. Audit outbox shipping (ADR-009) is implemented with
+  local JSONL and HTTPS sinks, but no independent collector is provisioned or verified.
+  Shell/navigation i18n is partial (`en`/`tr`); module pages remain English and there is no
+  native mobile app.
 - A disposable PostgreSQL restore drill passed locally and runs in CI. Production backup policy,
   RPO/RTO, object-storage backup, tenant provisioning and production monitoring remain open gates.
   Use synthetic demo data only; production rollout is not approved.
@@ -723,3 +783,5 @@ Architecture decisions:
 - [ADR-005: AI provider abstraction](docs/decisions/ADR-005-ai-provider-abstraction.md)
 - [ADR-006: Deployment profiles](docs/decisions/ADR-006-deployment-profiles.md)
 - [ADR-007: Domain model conflict resolutions](docs/decisions/ADR-007-domain-model-resolutions.md)
+- [ADR-008: Upload quarantine flow](docs/decisions/ADR-008-upload-quarantine-flow.md)
+- [ADR-009: Independent audit log store](docs/decisions/ADR-009-independent-audit-log-store.md)

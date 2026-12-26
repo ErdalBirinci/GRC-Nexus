@@ -3,7 +3,7 @@
 **Current scope:** local Docker Compose profile plus repository-side backup, restore-drill and
 monitoring helpers; production targets remain gated
 
-**Status:** working tree after release candidate 0.7.0-rc.1, Alembic head `0023_upload_quarantine`
+**Status:** working tree after release candidate 0.7.0-rc.1, Alembic head `0034_key_rotation`
 
 **Release data:** synthetic demo data only; not approved for real company or personal data
 
@@ -340,8 +340,10 @@ a synthetic organization request, then record the drill result.
   application role, real object store, measured RTO and post-restore smoke tests.
 - Deployed Prometheus/Alertmanager/node_exporter/log backend, dashboards, TLS probe, paging/ticket
   receiver accounts and credentials, and a real test alert delivery.
-- Independent append-only audit-log shipping (design only in
-  [ADR-009](decisions/ADR-009-independent-audit-log-store.md)).
+- Durable audit outbox shipping to an independently operated append-only collector is implemented
+  in the working tree (`audit_outbox` trigger and `python -m app.audit_shipper`); an approved
+  external collector, retention verification and restore/failover rehearsal remain open
+  ([ADR-009](decisions/ADR-009-independent-audit-log-store.md)).
 - Real staging/production rollback rehearsal with the previous image tag and database rollback or
   restore.
 

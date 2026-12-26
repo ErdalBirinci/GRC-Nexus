@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.database import DatabaseHealthChecker, get_session
 from app.core.errors import ErrorResponse
-from app.core.metrics import INVITATION_EMAIL_METRIC_KEYS, read_metrics
+from app.core.metrics import (
+    INVITATION_EMAIL_METRIC_KEYS,
+    OPERATION_METRIC_KEYS,
+    empty_metrics_snapshot,
+    read_metrics,
+)
 
 router = APIRouter()
 
@@ -42,21 +47,36 @@ class InvitationEmailMetricsResponse(BaseModel):
     bounced_total: int
 
 
+class OperationsMetricsResponse(BaseModel):
+    integration_sync_failures_total: int
+    automation_run_failures_total: int
+    job_failures_total: int
+    audit_shipper_failures_total: int
+    remediation_escalations_total: int
+
+
 class MetricsResponse(BaseModel):
     invitation_email: InvitationEmailMetricsResponse
+    operations: OperationsMetricsResponse
     alerts: list[str]
 
 
 def compute_metric_alerts(metrics: dict[str, dict[str, int]], settings: Settings) -> list[str]:
-    values = metrics["invitation_email"]
+    values = metrics.get("invitation_email", {})
+    operations = metrics.get("operations", {})
     alerts: list[str] = []
+    sent_total = values.get("sent_total", 0)
     if (
-        values["sent_total"] >= settings.ops_alert_min_samples
-        and values["bounced_total"] / values["sent_total"] >= settings.ops_alert_bounce_rate
+        sent_total >= settings.ops_alert_min_samples
+        and values.get("bounced_total", 0) / sent_total >= settings.ops_alert_bounce_rate
     ):
         alerts.append("high_bounce_rate")
-    if values["failed_total"] >= settings.ops_alert_failed_threshold:
+    if values.get("failed_total", 0) >= settings.ops_alert_failed_threshold:
         alerts.append("repeated_delivery_failures")
+    if operations.get("job_failures_total", 0) >= settings.ops_alert_failed_threshold:
+        alerts.append("background_job_failures")
+    if operations.get("audit_shipper_failures_total", 0) >= settings.ops_alert_failed_threshold:
+        alerts.append("audit_shipping_failures")
     return alerts
 
 
@@ -112,9 +132,13 @@ async def metrics(
 ) -> MetricsResponse:
     settings = cast(Settings, request.app.state.settings)
     snapshot = await read_metrics(session)
+    operations = snapshot.get("operations", {})
     return MetricsResponse(
         invitation_email=InvitationEmailMetricsResponse.model_validate(
             snapshot["invitation_email"]
+        ),
+        operations=OperationsMetricsResponse.model_validate(
+            {key: operations.get(key, 0) for key in OPERATION_METRIC_KEYS}
         ),
         alerts=compute_metric_alerts(snapshot, settings),
     )
@@ -143,7 +167,7 @@ def render_prometheus_metrics(
         "# TYPE grc_nexus_database_ready gauge",
         f"grc_nexus_database_ready {1 if database_ready else 0}",
     ]
-    values = snapshot["invitation_email"]
+    values = snapshot.get("invitation_email", {})
     for key in INVITATION_EMAIL_METRIC_KEYS:
         metric_name = f"grc_nexus_invitation_email_{key}"
         lines.extend(
@@ -151,6 +175,16 @@ def render_prometheus_metrics(
                 f"# HELP {metric_name} Durable aggregate counter for {key}.",
                 f"# TYPE {metric_name} counter",
                 f"{metric_name} {values.get(key, 0)}",
+            ]
+        )
+    operations = snapshot.get("operations", {})
+    for key in OPERATION_METRIC_KEYS:
+        metric_name = f"grc_nexus_operations_{key}"
+        lines.extend(
+            [
+                f"# HELP {metric_name} Durable aggregate counter for {key}.",
+                f"# TYPE {metric_name} counter",
+                f"{metric_name} {operations.get(key, 0)}",
             ]
         )
     if alerts:
@@ -185,9 +219,7 @@ async def metrics_prometheus(
     except Exception:  # noqa: BLE001 - scrape endpoint must report readiness, not fail
         database_ready = False
 
-    empty_snapshot: dict[str, dict[str, int]] = {
-        "invitation_email": {key: 0 for key in INVITATION_EMAIL_METRIC_KEYS}
-    }
+    empty_snapshot: dict[str, dict[str, int]] = empty_metrics_snapshot()
     if database_ready:
         try:
             snapshot = await read_metrics(session)

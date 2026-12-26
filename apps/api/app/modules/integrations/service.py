@@ -4,7 +4,7 @@ import json
 import logging
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
@@ -16,6 +16,7 @@ from app.core import secret_box
 from app.core.audit import AuditAction, record_audit_event
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.metrics import increment_metrics
 from app.core.permissions import PermissionCode
 from app.core.tenant_context import TenantContext, restore_tenant_context
 from app.modules.identity.models import OrganizationMembership, User
@@ -170,30 +171,43 @@ def _validate_credentials_or_error(
         raise AppError(422, "validation_error", str(exc)) from None
 
 
-def _encrypt_non_empty(
-    credentials: dict[str, str], tenant_id: uuid.UUID, settings: Settings
-) -> tuple[bytes, bytes, list[str]]:
-    key = settings.integration_encryption_key
-    if key is None:
+def _keyring(settings: Settings) -> tuple[dict[str, str], str]:
+    try:
+        return secret_box.load_keyring(
+            settings.integration_encryption_keys,
+            settings.integration_encryption_key,
+            settings.integration_active_key_id,
+        )
+    except secret_box.SecretBoxError:
         raise AppError(
             503,
             "integration_encryption_unconfigured",
-            "Credential storage is not configured. Set INTEGRATION_ENCRYPTION_KEY first.",
-        )
+            "Credential storage is not configured. Set INTEGRATION_ENCRYPTION_KEY "
+            "or INTEGRATION_ENCRYPTION_KEYS first.",
+        ) from None
+
+
+def _encrypt_non_empty(
+    credentials: dict[str, str], tenant_id: uuid.UUID, settings: Settings
+) -> tuple[bytes, bytes, str, list[str]]:
+    keys, active_key_id = _keyring(settings)
+    key = keys[active_key_id]
     plaintext = json.dumps(credentials, sort_keys=True, separators=(",", ":"))
     encrypted = secret_box.encrypt_secret(plaintext, key, aad=secret_box.tenant_aad(tenant_id))
-    return encrypted.ciphertext, encrypted.nonce, sorted(credentials)
+    return encrypted.ciphertext, encrypted.nonce, active_key_id, sorted(credentials)
 
 
 def _decrypt_credentials(integration: Integration, settings: Settings) -> dict[str, str]:
     if integration.credentials_ciphertext is None or integration.credentials_nonce is None:
         return {}
-    key = settings.integration_encryption_key
+    keys, _active_key_id = _keyring(settings)
+    key_id = integration.credentials_key_id or "v1"
+    key = keys.get(key_id)
     if key is None:
         raise AppError(
             503,
-            "integration_encryption_unconfigured",
-            "Stored credentials cannot be read. Set INTEGRATION_ENCRYPTION_KEY first.",
+            "integration_encryption_key_missing",
+            "The stored credential key is not configured in INTEGRATION_ENCRYPTION_KEYS.",
         )
     try:
         plaintext = secret_box.decrypt_secret(
@@ -261,6 +275,8 @@ async def _integration_reads(
                 last_test_message=item.last_test_message,
                 last_sync_status=IntegrationSyncStatus(item.last_sync_status),
                 last_sync_at=item.last_sync_at,
+                sync_interval_minutes=item.sync_interval_minutes,
+                next_sync_at=item.next_sync_at,
                 sync_count=sync_counts.get(item.id, 0),
                 created_by=creator_refs[item.created_by_membership_id],
                 created_at=item.created_at,
@@ -363,12 +379,18 @@ async def create_integration(
     connector = _resolve_connector(payload.connector_key)
     config = _validate_config_or_error(connector, payload.config)
     credentials = _validate_credentials_or_error(connector, payload.credentials)
-    ciphertext = nonce = None
+    ciphertext = nonce = key_id = None
     fields: list[str] = []
     if credentials:
-        ciphertext, nonce, fields = _encrypt_non_empty(
+        ciphertext, nonce, key_id, fields = _encrypt_non_empty(
             credentials, context.organization_id, settings
         )
+    now = datetime.now(UTC)
+    next_sync_at = (
+        now + timedelta(minutes=payload.sync_interval_minutes)
+        if payload.sync_interval_minutes is not None
+        else None
+    )
     integration = Integration(
         tenant_id=context.organization_id,
         connector_key=connector.key,
@@ -378,7 +400,10 @@ async def create_integration(
         config=config,
         credentials_ciphertext=ciphertext,
         credentials_nonce=nonce,
+        credentials_key_id=key_id,
         credentials_fields=fields,
+        sync_interval_minutes=payload.sync_interval_minutes,
+        next_sync_at=next_sync_at,
         created_by_membership_id=context.membership_id,
     )
     session.add(integration)
@@ -398,6 +423,7 @@ async def create_integration(
             "simulated": connector.simulated,
             "status": integration.status,
             "credential_field_names": fields,
+            "sync_interval_minutes": integration.sync_interval_minutes,
         },
     )
     result = (await _integration_reads(session, [integration]))[0]
@@ -425,6 +451,8 @@ async def update_integration(
     changed: list[str] = []
     credentials_rotated = False
     host_changed = False
+    schedule_changed = False
+    now = datetime.now(UTC)
 
     if "name" in fields and payload.name is not None and payload.name != integration.name:
         integration.name = payload.name
@@ -446,26 +474,43 @@ async def update_integration(
                 host_changed = True
                 integration.credentials_ciphertext = None
                 integration.credentials_nonce = None
+                integration.credentials_key_id = None
                 integration.credentials_fields = []
             integration.config = config
             changed.append("config")
     if "credentials" in fields and payload.credentials is not None:
         credentials = _validate_credentials_or_error(connector, payload.credentials)
         if credentials:
-            ciphertext, nonce, configured_fields = _encrypt_non_empty(
+            ciphertext, nonce, key_id, configured_fields = _encrypt_non_empty(
                 credentials, context.organization_id, settings
             )
             integration.credentials_ciphertext = ciphertext
             integration.credentials_nonce = nonce
+            integration.credentials_key_id = key_id
             integration.credentials_fields = configured_fields
         else:
             integration.credentials_ciphertext = None
             integration.credentials_nonce = None
+            integration.credentials_key_id = None
             integration.credentials_fields = []
         credentials_rotated = True
         changed.append("credentials")
     if host_changed and not credentials_rotated:
         changed.append("credentials_cleared")
+    if (
+        "sync_interval_minutes" in fields
+        and payload.sync_interval_minutes != integration.sync_interval_minutes
+    ):
+        integration.sync_interval_minutes = payload.sync_interval_minutes
+        schedule_changed = True
+        changed.append("sync_interval_minutes")
+    if "status" in changed:
+        schedule_changed = True
+    if integration.status != "active" or integration.sync_interval_minutes is None:
+        if integration.next_sync_at is not None:
+            integration.next_sync_at = None
+    elif schedule_changed or integration.next_sync_at is None:
+        integration.next_sync_at = now + timedelta(minutes=integration.sync_interval_minutes)
 
     if not changed:
         return (await _integration_reads(session, [integration]))[0]
@@ -486,6 +531,7 @@ async def update_integration(
             "changed_fields": changed,
             "credentials_rotated": credentials_rotated,
             "host_changed": host_changed,
+            "sync_interval_minutes": integration.sync_interval_minutes,
         },
     )
     await session.refresh(integration)
@@ -568,8 +614,11 @@ async def run_sync(
     integration_id: uuid.UUID,
     *,
     settings: Settings,
+    trigger: str = "manual",
 ) -> IntegrationSyncRead:
     context.require(PermissionCode.INTEGRATION_MANAGE)
+    if trigger not in {"manual", "scheduled"}:
+        raise AppError(422, "validation_error", "Unsupported sync trigger.")
     integration = await _get_integration(session, context, integration_id)
     if integration.status != "active":
         raise AppError(
@@ -596,7 +645,9 @@ async def run_sync(
                 summary={},
             )
         else:
-            outcome = await connectors.run_rest_sync(target, credentials, settings)
+            outcome = await connectors.run_rest_sync(
+                target, credentials, settings, connector=connector
+            )
     else:
         outcome = connectors.run_simulated_sync(connector)
     duration_ms = int((time.perf_counter() - started) * 1000)
@@ -604,7 +655,7 @@ async def run_sync(
     run = IntegrationSyncRun(
         tenant_id=context.organization_id,
         integration_id=integration.id,
-        trigger="manual",
+        trigger=trigger,
         mode=outcome.mode,
         status=outcome.status,
         records_fetched=outcome.records_fetched,
@@ -618,6 +669,8 @@ async def run_sync(
     session.add(run)
     integration.last_sync_at = finished_at
     integration.last_sync_status = outcome.status
+    if outcome.status == "failed":
+        await increment_metrics(session, {"integration_sync_failures_total": 1})
     await session.flush()
     audit_action = (
         IntegrationAuditAction.INTEGRATION_SYNC_COMPLETED

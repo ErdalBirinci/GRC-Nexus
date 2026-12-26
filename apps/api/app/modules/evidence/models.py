@@ -25,6 +25,7 @@ from app.core.base import Base
 EVIDENCE_STATUSES = "'draft', 'submitted', 'reviewed', 'rejected', 'expired', 'archived'"
 REVIEWED_STATUSES = "'reviewed', 'rejected'"
 SCAN_STATUSES = "'not_scanned', 'clean', 'infected', 'scan_failed'"
+EVIDENCE_LINK_ENTITY_TYPES = "'risk', 'vendor', 'processing_activity', 'audit'"
 
 
 class EvidenceItem(Base):
@@ -143,5 +144,55 @@ class EvidenceVersion(Base):
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     uploaded_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class EvidenceLink(Base):
+    __tablename__ = "evidence_links"
+    __table_args__ = (
+        CheckConstraint(f"entity_type IN ({EVIDENCE_LINK_ENTITY_TYPES})", name="entity_type_valid"),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_links_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "evidence_id"],
+            ["evidence_items.tenant_id", "evidence_items.id"],
+            ondelete="CASCADE",
+            name="fk_evidence_links_tenant_evidence",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "linked_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_links_tenant_linked_by",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "evidence_id",
+            "entity_type",
+            "entity_id",
+            name="uq_evidence_links_target",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_evidence_links_tenant_id_id"),
+        Index("ix_evidence_links_tenant_evidence", "tenant_id", "evidence_id"),
+        Index(
+            "ix_evidence_links_tenant_entity",
+            "tenant_id",
+            "entity_type",
+            "entity_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    evidence_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    linked_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

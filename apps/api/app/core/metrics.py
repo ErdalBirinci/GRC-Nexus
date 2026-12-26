@@ -19,12 +19,28 @@ INVITATION_EMAIL_METRIC_KEYS = (
     "retry_total",
     "bounced_total",
 )
+OPERATION_METRIC_KEYS = (
+    "integration_sync_failures_total",
+    "automation_run_failures_total",
+    "job_failures_total",
+    "audit_shipper_failures_total",
+    "remediation_escalations_total",
+)
 
 
 def _metric_name(key: str) -> str:
-    if key not in INVITATION_EMAIL_METRIC_KEYS:
-        raise ValueError(f"Unknown metric: {key}")
-    return f"invitation_email.{key}"
+    if key in INVITATION_EMAIL_METRIC_KEYS:
+        return f"invitation_email.{key}"
+    if key in OPERATION_METRIC_KEYS:
+        return f"operations.{key}"
+    raise ValueError(f"Unknown metric: {key}")
+
+
+def empty_metrics_snapshot() -> dict[str, dict[str, int]]:
+    return {
+        "invitation_email": dict.fromkeys(INVITATION_EMAIL_METRIC_KEYS, 0),
+        "operations": dict.fromkeys(OPERATION_METRIC_KEYS, 0),
+    }
 
 
 class ApplicationMetric(Base):
@@ -61,7 +77,14 @@ async def increment_metrics(session: AsyncSession, increments: Mapping[str, int]
 
 
 async def read_metrics(session: AsyncSession) -> dict[str, dict[str, int]]:
-    names = {_metric_name(key): key for key in INVITATION_EMAIL_METRIC_KEYS}
+    names = {
+        _metric_name(key): (group, key)
+        for group, keys in (
+            ("invitation_email", INVITATION_EMAIL_METRIC_KEYS),
+            ("operations", OPERATION_METRIC_KEYS),
+        )
+        for key in keys
+    }
     rows = (
         await session.execute(
             select(ApplicationMetric.name, ApplicationMetric.value).where(
@@ -69,7 +92,8 @@ async def read_metrics(session: AsyncSession) -> dict[str, dict[str, int]]:
             )
         )
     ).all()
-    values = dict.fromkeys(INVITATION_EMAIL_METRIC_KEYS, 0)
+    snapshot = empty_metrics_snapshot()
     for name, value in rows:
-        values[names[name]] = int(value)
-    return {"invitation_email": values}
+        group, key = names[name]
+        snapshot[group][key] = int(value)
+    return snapshot

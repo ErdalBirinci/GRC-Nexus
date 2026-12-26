@@ -32,6 +32,7 @@ interface IntegrationFormState {
   description: string;
   config: Record<string, string>;
   credentials: Record<string, string>;
+  sync_interval_minutes: string;
   clearCredentials: boolean;
 }
 
@@ -42,6 +43,7 @@ function emptyForm(): IntegrationFormState {
     description: "",
     config: {},
     credentials: {},
+    sync_interval_minutes: "",
     clearCredentials: false,
   };
 }
@@ -182,12 +184,18 @@ export function IntegrationsPage() {
           credentials[key] = value;
         }
       }
+      const syncInterval = state.sync_interval_minutes.trim()
+        ? Number(state.sync_interval_minutes)
+        : null;
       if (editing) {
         const update: IntegrationUpdateInput = {
           name: state.name.trim(),
           description: state.description.trim() || null,
           config,
         };
+        if ((editing.sync_interval_minutes ?? null) !== syncInterval) {
+          update.sync_interval_minutes = syncInterval;
+        }
         if (state.clearCredentials) {
           update.credentials = {};
         } else if (Object.keys(credentials).length > 0) {
@@ -202,6 +210,9 @@ export function IntegrationsPage() {
         config,
         credentials,
       };
+      if (syncInterval !== null) {
+        create.sync_interval_minutes = syncInterval;
+      }
       return createIntegration(access.organizationId, create, access.csrfToken);
     },
     onSuccess: async (saved) => {
@@ -285,6 +296,8 @@ export function IntegrationsPage() {
       description: integration.description ?? "",
       config: { ...integration.config },
       credentials: {},
+      sync_interval_minutes:
+        integration.sync_interval_minutes === null ? "" : String(integration.sync_interval_minutes),
       clearCredentials: false,
     });
     setFormError(null);
@@ -309,6 +322,13 @@ export function IntegrationsPage() {
     if (!form.name.trim()) {
       setFormError("Enter an integration name.");
       return;
+    }
+    if (form.sync_interval_minutes.trim()) {
+      const minutes = Number(form.sync_interval_minutes);
+      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 10080) {
+        setFormError("Sync interval must be a whole number between 5 and 10080 minutes.");
+        return;
+      }
     }
     setFormError(null);
     saveMutation.mutate(form);
@@ -686,6 +706,24 @@ export function IntegrationsPage() {
                       onChange={(event) => setForm({ ...form, description: event.target.value })}
                     />
                   </div>
+                  <div className="field">
+                    <label htmlFor={`${fieldId}-sync-interval`}>Sync interval (minutes)</label>
+                    <input
+                      id={`${fieldId}-sync-interval`}
+                      className="input"
+                      type="number"
+                      step={1}
+                      value={form.sync_interval_minutes}
+                      placeholder="Leave blank for manual sync only"
+                      onChange={(event) =>
+                        setForm({ ...form, sync_interval_minutes: event.target.value })
+                      }
+                    />
+                    <p className="meta-text">
+                      Optional. When set on an active integration, the operator worker queues a sync
+                      at this interval. Leave blank to keep manual syncs only.
+                    </p>
+                  </div>
 
                   {selectedConnectorForForm ? (
                     <>
@@ -864,6 +902,14 @@ export function IntegrationsPage() {
                     <dd>
                       {labelFor(selectedIntegration.last_sync_status)} ·{" "}
                       {formatDateTime(selectedIntegration.last_sync_at)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Sync schedule</dt>
+                    <dd>
+                      {selectedIntegration.sync_interval_minutes !== null
+                        ? `Every ${selectedIntegration.sync_interval_minutes} min · next ${formatDateTime(selectedIntegration.next_sync_at)}`
+                        : "Manual only"}
                     </dd>
                   </div>
                   <div>

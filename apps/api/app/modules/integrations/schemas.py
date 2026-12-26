@@ -81,6 +81,8 @@ class IntegrationRead(BaseModel):
     last_test_message: str | None
     last_sync_status: IntegrationSyncStatus
     last_sync_at: datetime | None
+    sync_interval_minutes: int | None
+    next_sync_at: datetime | None
     sync_count: int
     created_by: MembershipRef
     created_at: datetime
@@ -107,6 +109,7 @@ class IntegrationCreate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     config: dict[str, str] = Field(default_factory=dict)
     credentials: dict[str, str] = Field(default_factory=dict)
+    sync_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
 
     @field_validator("connector_key")
     @classmethod
@@ -142,6 +145,7 @@ class IntegrationUpdate(BaseModel):
     status: IntegrationStatus | None = None
     config: dict[str, str] | None = None
     credentials: dict[str, str] | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
 
     @field_validator("name")
     @classmethod

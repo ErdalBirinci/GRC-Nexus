@@ -3,8 +3,11 @@
 import hashlib
 import uuid
 from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, cast
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -17,9 +20,14 @@ from app.core.review_state import compute_review_state
 from app.core.storage import EvidenceStorage
 from app.core.tenant_context import TenantContext, restore_tenant_context
 from app.core.uploads import decode_upload_bytes, validate_file_content
-from app.modules.evidence.models import EvidenceItem, EvidenceVersion
+from app.modules.audits.models import Audit
+from app.modules.evidence.models import EvidenceItem, EvidenceLink, EvidenceVersion
 from app.modules.evidence.schemas import (
     EvidenceCreate,
+    EvidenceLinkCreate,
+    EvidenceLinkListResponse,
+    EvidenceLinkMembershipRef,
+    EvidenceLinkRead,
     EvidenceRead,
     EvidenceReviewCreate,
     EvidenceVersionCreate,
@@ -27,7 +35,15 @@ from app.modules.evidence.schemas import (
 )
 from app.modules.identity.models import OrganizationMembership, User
 from app.modules.isms.models import Control, Requirement
+from app.modules.privacy.models import ProcessingActivity
 from app.modules.quarantine.service import quarantine_infected_upload
+from app.modules.risks.models import Risk
+from app.modules.vendors.models import Vendor
+
+
+class EvidenceLinkAuditAction(StrEnum):
+    LINK_ADDED = "evidence.link_added"
+    LINK_REMOVED = "evidence.link_removed"
 
 
 def _version_read(version: EvidenceVersion) -> EvidenceVersionRead:
@@ -365,3 +381,187 @@ async def download_evidence_version(
     await session.commit()
     await restore_tenant_context(session, context)
     return version.filename, version.content_type, data
+
+
+_TARGET_MODELS: dict[str, tuple[type[Any], str]] = {
+    "risk": (Risk, "The selected risk was not found in this organization."),
+    "vendor": (Vendor, "The selected vendor was not found in this organization."),
+    "processing_activity": (
+        ProcessingActivity,
+        "The selected processing activity was not found in this organization.",
+    ),
+    "audit": (Audit, "The selected audit was not found in this organization."),
+}
+
+
+async def _require_evidence(
+    session: AsyncSession, context: TenantContext, evidence_id: uuid.UUID
+) -> None:
+    found = await session.scalar(
+        select(EvidenceItem.id).where(
+            EvidenceItem.id == evidence_id,
+            EvidenceItem.tenant_id == context.organization_id,
+        )
+    )
+    if found is None:
+        raise AppError(404, "not_found", "The requested evidence item was not found.")
+
+
+async def _link_reads(session: AsyncSession, links: list[EvidenceLink]) -> list[EvidenceLinkRead]:
+    if not links:
+        return []
+    membership_ids = {link.linked_by_membership_id for link in links}
+    rows = (
+        await session.execute(
+            select(OrganizationMembership.id, User.display_name, User.email)
+            .join(User, User.id == OrganizationMembership.user_id)
+            .where(
+                OrganizationMembership.tenant_id == links[0].tenant_id,
+                OrganizationMembership.id.in_(membership_ids),
+            )
+        )
+    ).all()
+    refs = {
+        row[0]: EvidenceLinkMembershipRef(id=row[0], display_name=row[1], email=row[2])
+        for row in rows
+    }
+    result: list[EvidenceLinkRead] = []
+    for link in links:
+        ref = refs.get(link.linked_by_membership_id)
+        if ref is None:
+            raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
+        result.append(
+            EvidenceLinkRead(
+                id=link.id,
+                evidence_id=link.evidence_id,
+                entity_type=link.entity_type,
+                entity_id=link.entity_id,
+                linked_by=ref,
+                created_at=link.created_at,
+            )
+        )
+    return result
+
+
+async def list_evidence_links(
+    session: AsyncSession, context: TenantContext, evidence_id: uuid.UUID
+) -> EvidenceLinkListResponse:
+    context.require(PermissionCode.EVIDENCE_READ)
+    await _require_evidence(session, context, evidence_id)
+    links = list(
+        await session.scalars(
+            select(EvidenceLink)
+            .where(
+                EvidenceLink.tenant_id == context.organization_id,
+                EvidenceLink.evidence_id == evidence_id,
+            )
+            .order_by(EvidenceLink.created_at.desc(), EvidenceLink.id.desc())
+        )
+    )
+    return EvidenceLinkListResponse(items=await _link_reads(session, links))
+
+
+async def add_evidence_link(
+    session: AsyncSession,
+    context: TenantContext,
+    evidence_id: uuid.UUID,
+    payload: EvidenceLinkCreate,
+) -> EvidenceLinkRead:
+    context.require(PermissionCode.EVIDENCE_MANAGE)
+    await _require_evidence(session, context, evidence_id)
+    model, error_message = _TARGET_MODELS[payload.entity_type]
+    target_id = await session.scalar(
+        select(model.id).where(
+            model.id == payload.entity_id,
+            model.tenant_id == context.organization_id,
+        )
+    )
+    if target_id is None:
+        raise AppError(422, "validation_error", error_message)
+    existing = await session.scalar(
+        select(EvidenceLink.id).where(
+            EvidenceLink.tenant_id == context.organization_id,
+            EvidenceLink.evidence_id == evidence_id,
+            EvidenceLink.entity_type == payload.entity_type,
+            EvidenceLink.entity_id == payload.entity_id,
+        )
+    )
+    if existing is not None:
+        raise AppError(409, "conflict", "This record is already linked to the evidence item.")
+    link = EvidenceLink(
+        tenant_id=context.organization_id,
+        evidence_id=evidence_id,
+        entity_type=payload.entity_type,
+        entity_id=payload.entity_id,
+        linked_by_membership_id=context.membership_id,
+    )
+    session.add(link)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        await restore_tenant_context(session, context)
+        raise AppError(
+            409, "conflict", "This record is already linked to the evidence item."
+        ) from None
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, EvidenceLinkAuditAction.LINK_ADDED),
+        entity_type="evidence",
+        entity_id=evidence_id,
+        metadata={
+            "link_id": str(link.id),
+            "entity_type": payload.entity_type,
+            "entity_id": str(payload.entity_id),
+        },
+    )
+    link_id = link.id
+    await session.commit()
+    await restore_tenant_context(session, context)
+    stored = await session.scalar(
+        select(EvidenceLink).where(
+            EvidenceLink.id == link_id,
+            EvidenceLink.tenant_id == context.organization_id,
+        )
+    )
+    if stored is None:
+        raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
+    return (await _link_reads(session, [stored]))[0]
+
+
+async def remove_evidence_link(
+    session: AsyncSession,
+    context: TenantContext,
+    evidence_id: uuid.UUID,
+    link_id: uuid.UUID,
+) -> None:
+    context.require(PermissionCode.EVIDENCE_MANAGE)
+    await _require_evidence(session, context, evidence_id)
+    link = await session.scalar(
+        select(EvidenceLink).where(
+            EvidenceLink.id == link_id,
+            EvidenceLink.evidence_id == evidence_id,
+            EvidenceLink.tenant_id == context.organization_id,
+        )
+    )
+    if link is None:
+        raise AppError(404, "not_found", "The requested evidence link was not found.")
+    entity_type = link.entity_type
+    entity_id = link.entity_id
+    await session.delete(link)
+    await session.flush()
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, EvidenceLinkAuditAction.LINK_REMOVED),
+        entity_type="evidence",
+        entity_id=evidence_id,
+        metadata={
+            "link_id": str(link_id),
+            "entity_type": entity_type,
+            "entity_id": str(entity_id),
+        },
+    )
+    await session.commit()
+    await restore_tenant_context(session, context)

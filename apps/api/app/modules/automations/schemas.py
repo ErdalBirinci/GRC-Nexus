@@ -18,6 +18,7 @@ class RunTrigger(StrEnum):
     MANUAL = "manual"
     INTEGRATION_SYNC = "integration_sync"
     RETRY = "retry"
+    SCHEDULED = "scheduled"
 
 
 class RunStatus(StrEnum):
@@ -69,6 +70,8 @@ class WorkflowRead(BaseModel):
     integration_name: str | None
     recipient: MembershipRef
     recipient_is_default: bool
+    schedule_interval_minutes: int | None
+    next_run_at: datetime | None
     status: WorkflowStatus
     run_count: int
     last_run_status: RunStatus | None
@@ -95,6 +98,8 @@ def _strip_required(value: str, field: str) -> str:
 class WorkflowCreate(BaseModel):
     template_key: str = Field(min_length=2, max_length=64)
     name: str = Field(min_length=1, max_length=150)
+    trigger_type: WorkflowTriggerType | None = None
+    schedule_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
     integration_id: uuid.UUID | None = None
     recipient_membership_id: uuid.UUID | None = None
 
@@ -108,12 +113,22 @@ class WorkflowCreate(BaseModel):
     def clean_name(cls, value: str) -> str:
         return _strip_required(value, "Name")
 
+    @model_validator(mode="after")
+    def validate_schedule(self) -> "WorkflowCreate":
+        if self.trigger_type is WorkflowTriggerType.SCHEDULED:
+            if self.schedule_interval_minutes is None:
+                raise ValueError("Scheduled workflows require a schedule interval.")
+        elif self.schedule_interval_minutes is not None:
+            raise ValueError("Schedule interval requires the scheduled trigger type.")
+        return self
+
 
 class WorkflowUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     status: WorkflowStatus | None = None
     integration_id: uuid.UUID | None = None
     recipient_membership_id: uuid.UUID | None = None
+    schedule_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
 
     @field_validator("name")
     @classmethod

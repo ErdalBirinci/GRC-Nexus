@@ -464,7 +464,11 @@ tenant-scoped with RLS tenant isolation and composite tenant foreign keys.
 - safe_metadata (JSONB; allowlisted fields only)
 - integrity_reference (optional future tamper-evidence mechanism)
 
-Audit events should be append-only for application users. Restrict database privileges for update/delete. Consider exporting to an independently protected log destination for production.
+Audit events should be append-only for application users. Restrict database privileges for
+update/delete. Migration `0033_audit_shipping` adds an `AFTER INSERT` trigger on `audit_events`
+that copies an allowlisted payload to `audit_outbox`; the runtime application role has no direct
+grants on the outbox. Exporting to an independently protected store requires an operated
+collector (ADR-009).
 
 **oidc_login_transactions**
 - id
@@ -516,6 +520,45 @@ limited application role with only the required privileges.
 - updated_at
 
 Do not store raw integration secrets in ordinary application tables.
+
+### 2.8 Follow-up tables (migrations 0027–0034)
+
+All tenant-owned tables below use forced RLS with `tenant_id = app_current_tenant_id()` and
+composite tenant foreign keys; timestamps are UTC.
+
+- **Privacy (`0027_privacy_extensions`):** `privacy_breaches` (status, discovered/occurred dates,
+  risk level, supervisory/individual notification fields, owner), `privacy_transfers`
+  (recipient country, mechanism, TIA summary, safeguard reference, processing activity link,
+  review date, owner, status), `privacy_consents` (subject reference, purpose, lawful basis,
+  status, granted/withdrawn/expiry dates, activity link). DSRs keep `due_at` computed from
+  received date plus configurable `due_days` (7–90).
+- **Evidence links (`0028_evidence_links`):** `evidence_links` (evidence_id, entity_type in
+  `risk`/`vendor`/`processing_activity`/`audit`, entity_id, linked_by_membership_id); unique
+  `(tenant_id, evidence_id, entity_type, entity_id)`.
+- **Remediation (`0029_remediation_sla`):** `remediation_escalations` (source_type
+  `action`/`dsr`/`dpia_review`/`processing_activity_review`/`vendor_review`, source_id/reference,
+  title, due_on, owner, severity, status open/notified/resolved, notified/resolved timestamps);
+  unique `(tenant_id, source_type, source_id, due_on)`.
+- **Durable jobs (`0030_durable_jobs`):** `job_queue` (job_type `integration_sync` or
+  `automation_workflow`, JSONB scalar payload with no credential keys, status
+  queued/running/completed/failed, attempts/max_attempts, available_at, lease
+  locked_at/locked_by, last_error, finished_at); schedule columns `sync_interval_minutes`/
+  `next_sync_at` on `integration_connections` and `trigger_type`/`schedule_interval_minutes`/
+  `next_run_at` on `automation_workflows`.
+- **Framework versions and mappings (`0031_framework_versioning`):** `framework_versions`
+  (framework_id, unique version_label per tenant/framework, status draft/active/retired,
+  published/effective dates, source reference, change summary, creator) and
+  `cross_framework_mappings` (source/target requirement, relationship, rationale, status
+  pending/approved/rejected, review note/reviewer/time).
+- **Governance (`0032_governance_registers`):** `ai_systems` (system code, purpose, provider,
+  lifecycle status, risk classification, screening outcome, oversight, data categories, model
+  reference, owner, next review) and `regulatory_updates` (reference code, regulator,
+  jurisdiction, dates, impact level, status, impact assessment, optional framework/owner).
+- **Audit outbox (`0033_audit_shipping`):** `audit_outbox` (audit_event_id unique, tenant_id,
+  allowlisted JSONB payload, status pending/leased/shipped/dead_letter, attempts, available_at,
+  lease fields, shipped_at, last_error, created_at). No grants for the runtime app role.
+- **Key rotation (`0034_key_rotation`):** `credentials_key_id` on integration connection
+  credential storage identifies which keyring entry decrypts the ciphertext.
 
 ## 3. Relationships
 

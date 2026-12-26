@@ -120,6 +120,67 @@ describe("EvidencePage", () => {
     expect(screen.queryByRole("form", { name: "Create evidence" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Upload new version")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve evidence" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove link/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: /Link record to/ })).not.toBeInTheDocument();
     expect(screen.getByText("Read-only evidence access")).toBeInTheDocument();
+  });
+
+  it("lists, adds and removes linked records", async () => {
+    const { fetchMock } = stubEvidenceApi();
+    const { user } = renderApp(["/evidence"]);
+
+    expect(
+      await screen.findByRole("heading", { name: "Quarterly access review evidence" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", {
+        name: `Remove link Risk ${evidenceTestIds.linkedRiskId}`,
+      }),
+    ).toBeInTheDocument();
+
+    const form = screen.getByRole("form", {
+      name: "Link record to Quarterly access review evidence",
+    });
+    await user.click(within(form).getByRole("button", { name: "Add link" }));
+    expect(await screen.findByText("Enter a valid record ID (UUID).")).toBeInTheDocument();
+
+    const vendorId = "44444444-4444-4444-8444-000000000001";
+    await user.selectOptions(within(form).getByLabelText("Record type"), "vendor");
+    await user.type(within(form).getByLabelText("Record ID"), vendorId);
+    await user.click(within(form).getByRole("button", { name: "Add link" }));
+    expect(
+      await screen.findByRole("button", { name: `Remove link Vendor ${vendorId}` }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(`/evidence/${evidenceTestIds.evidenceId}/links`) &&
+          (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(new Headers(call?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-test-token");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        entity_type: "vendor",
+        entity_id: vendorId,
+      });
+    });
+    expect(within(form).getByLabelText("Record ID")).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: `Remove link Vendor ${vendorId}` }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(
+            `/evidence/${evidenceTestIds.evidenceId}/links/a5a5a5a5-a5a5-45a5-85a5-000000000002`,
+          ) && init?.method === "DELETE",
+      );
+      expect(call).toBeDefined();
+      expect(new Headers(call?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-test-token");
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: `Remove link Vendor ${vendorId}` }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

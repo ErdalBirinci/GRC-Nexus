@@ -54,6 +54,21 @@ export const dsrStatuses = [
 ] as const;
 export type DsrStatus = (typeof dsrStatuses)[number];
 
+export const breachStatuses = ["identified", "assessing", "notified", "closed"] as const;
+export type BreachStatus = (typeof breachStatuses)[number];
+
+export const transferMechanisms = ["adequacy", "scc", "bcr", "derogation", "other"] as const;
+export type TransferMechanism = (typeof transferMechanisms)[number];
+
+export const transferStatuses = ["draft", "active", "suspended", "retired"] as const;
+export type TransferStatus = (typeof transferStatuses)[number];
+
+export const consentLawfulBases = ["consent", "legitimate_interests"] as const;
+export type ConsentLawfulBasis = (typeof consentLawfulBases)[number];
+
+export const consentStatuses = ["active", "withdrawn", "expired"] as const;
+export type ConsentStatus = (typeof consentStatuses)[number];
+
 export interface MembershipRef {
   id: string;
   display_name: string;
@@ -187,8 +202,144 @@ export interface DsrCreateInput {
   requester_name: string;
   identity_verified: boolean;
   received_at: string;
+  due_days: number;
   processing_activity_id: string | null;
 }
+
+export interface PrivacyBreach {
+  id: string;
+  breach_code: string;
+  title: string;
+  description: string;
+  discovered_at: string;
+  occurred_at: string | null;
+  risk_level: PrivacyRiskRating;
+  status: BreachStatus;
+  supervisory_notification_required: boolean;
+  supervisory_notified_at: string | null;
+  notification_due_at: string | null;
+  individuals_notified_at: string | null;
+  affected_data_categories: string;
+  affected_individuals_estimate: number | null;
+  root_cause: string | null;
+  remediation_summary: string | null;
+  owner: MembershipRef | null;
+  created_by: MembershipRef;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrivacyBreachList {
+  items: PrivacyBreach[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PrivacyBreachCreateInput {
+  breach_code: string;
+  title: string;
+  description: string;
+  discovered_at: string;
+  occurred_at: string | null;
+  risk_level: PrivacyRiskRating;
+  status: BreachStatus;
+  supervisory_notification_required: boolean;
+  supervisory_notified_at: string | null;
+  notification_due_at: string | null;
+  individuals_notified_at: string | null;
+  affected_data_categories: string;
+  affected_individuals_estimate: number | null;
+  root_cause: string | null;
+  remediation_summary: string | null;
+  owner_membership_id: string | null;
+}
+
+export type PrivacyBreachUpdateInput = Partial<PrivacyBreachCreateInput>;
+
+export interface PrivacyTransfer {
+  id: string;
+  transfer_code: string;
+  recipient_name: string;
+  recipient_country: string;
+  mechanism: TransferMechanism;
+  tia_summary: string | null;
+  safeguard_reference: string | null;
+  processing_activity_id: string | null;
+  activity_code: string | null;
+  activity_name: string | null;
+  status: TransferStatus;
+  review_at: string | null;
+  owner: MembershipRef | null;
+  created_by: MembershipRef;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrivacyTransferList {
+  items: PrivacyTransfer[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PrivacyTransferCreateInput {
+  transfer_code: string;
+  recipient_name: string;
+  recipient_country: string;
+  mechanism: TransferMechanism;
+  tia_summary: string | null;
+  safeguard_reference: string | null;
+  processing_activity_id: string | null;
+  status: TransferStatus;
+  review_at: string | null;
+  owner_membership_id: string | null;
+}
+
+export type PrivacyTransferUpdateInput = Partial<PrivacyTransferCreateInput>;
+
+export interface PrivacyConsent {
+  id: string;
+  consent_code: string;
+  subject_reference: string;
+  purpose: string;
+  lawful_basis: ConsentLawfulBasis;
+  processing_activity_id: string | null;
+  activity_code: string | null;
+  activity_name: string | null;
+  status: ConsentStatus;
+  granted_at: string;
+  withdrawn_at: string | null;
+  expires_at: string | null;
+  evidence_reference: string | null;
+  notes: string | null;
+  created_by: MembershipRef;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PrivacyConsentList {
+  items: PrivacyConsent[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PrivacyConsentCreateInput {
+  consent_code: string;
+  subject_reference: string;
+  purpose: string;
+  lawful_basis: ConsentLawfulBasis;
+  processing_activity_id: string | null;
+  status: ConsentStatus;
+  granted_at: string;
+  withdrawn_at: string | null;
+  expires_at: string | null;
+  evidence_reference: string | null;
+  notes: string | null;
+}
+
+export type PrivacyConsentUpdateInput = Partial<PrivacyConsentCreateInput>;
 
 export interface DsrUpdateInput {
   status?: DsrStatus;
@@ -288,6 +439,90 @@ function parseDsr(value: unknown): DataSubjectRequest {
       updated_at: parser.string(record, "updated_at"),
     };
   })();
+}
+
+function parseOptionalNumber(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  return typeof value === "number" ? value : null;
+}
+
+function parseOptionalMembership(
+  record: Record<string, unknown>,
+  key: string,
+): MembershipRef | null {
+  const value = record[key];
+  return value === null || value === undefined ? null : parseMembershipRef(value);
+}
+
+function parseBreach(value: unknown): PrivacyBreach {
+  const record = parser.record(value);
+  return {
+    id: parser.string(record, "id"),
+    breach_code: parser.string(record, "breach_code"),
+    title: parser.string(record, "title"),
+    description: parser.string(record, "description"),
+    discovered_at: parser.string(record, "discovered_at"),
+    occurred_at: parser.nullableString(record, "occurred_at"),
+    risk_level: parser.string(record, "risk_level") as PrivacyRiskRating,
+    status: parser.string(record, "status") as BreachStatus,
+    supervisory_notification_required: record.supervisory_notification_required === true,
+    supervisory_notified_at: parser.nullableString(record, "supervisory_notified_at"),
+    notification_due_at: parser.nullableString(record, "notification_due_at"),
+    individuals_notified_at: parser.nullableString(record, "individuals_notified_at"),
+    affected_data_categories: parser.string(record, "affected_data_categories"),
+    affected_individuals_estimate: parseOptionalNumber(record, "affected_individuals_estimate"),
+    root_cause: parser.nullableString(record, "root_cause"),
+    remediation_summary: parser.nullableString(record, "remediation_summary"),
+    owner: parseOptionalMembership(record, "owner"),
+    created_by: parseMembershipRef(record.created_by),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
+  };
+}
+
+function parseTransfer(value: unknown): PrivacyTransfer {
+  const record = parser.record(value);
+  return {
+    id: parser.string(record, "id"),
+    transfer_code: parser.string(record, "transfer_code"),
+    recipient_name: parser.string(record, "recipient_name"),
+    recipient_country: parser.string(record, "recipient_country"),
+    mechanism: parser.string(record, "mechanism") as TransferMechanism,
+    tia_summary: parser.nullableString(record, "tia_summary"),
+    safeguard_reference: parser.nullableString(record, "safeguard_reference"),
+    processing_activity_id: parser.nullableString(record, "processing_activity_id"),
+    activity_code: parser.nullableString(record, "activity_code"),
+    activity_name: parser.nullableString(record, "activity_name"),
+    status: parser.string(record, "status") as TransferStatus,
+    review_at: parser.nullableString(record, "review_at"),
+    owner: parseOptionalMembership(record, "owner"),
+    created_by: parseMembershipRef(record.created_by),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
+  };
+}
+
+function parseConsent(value: unknown): PrivacyConsent {
+  const record = parser.record(value);
+  return {
+    id: parser.string(record, "id"),
+    consent_code: parser.string(record, "consent_code"),
+    subject_reference: parser.string(record, "subject_reference"),
+    purpose: parser.string(record, "purpose"),
+    lawful_basis: parser.string(record, "lawful_basis") as ConsentLawfulBasis,
+    processing_activity_id: parser.nullableString(record, "processing_activity_id"),
+    activity_code: parser.nullableString(record, "activity_code"),
+    activity_name: parser.nullableString(record, "activity_name"),
+    status: parser.string(record, "status") as ConsentStatus,
+    granted_at: parser.string(record, "granted_at"),
+    withdrawn_at: parser.nullableString(record, "withdrawn_at"),
+    expires_at: parser.nullableString(record, "expires_at"),
+    evidence_reference: parser.nullableString(record, "evidence_reference"),
+    notes: parser.nullableString(record, "notes"),
+    created_by: parseMembershipRef(record.created_by),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
+  };
 }
 
 export async function fetchProcessingActivities(
@@ -425,4 +660,142 @@ export async function updateDataSubjectRequest(
     { method: "PATCH", body: JSON.stringify(input), csrfToken },
   );
   return parseDsr(raw);
+}
+
+export async function fetchPrivacyBreaches(
+  organizationId: string,
+  filters: { status?: string; limit?: number; offset?: number } = {},
+): Promise<PrivacyBreachList> {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  params.set("limit", String(filters.limit ?? 50));
+  params.set("offset", String(filters.offset ?? 0));
+  const raw = await apiRequest<unknown>(
+    `/privacy/breaches?${organizationQuery(organizationId, params)}`,
+  );
+  const record = parser.record(raw);
+  return {
+    items: parser.items(raw).map(parseBreach),
+    total: parser.number(record, "total"),
+    limit: parser.number(record, "limit"),
+    offset: parser.number(record, "offset"),
+  };
+}
+
+export async function createPrivacyBreach(
+  organizationId: string,
+  input: PrivacyBreachCreateInput,
+  csrfToken: string | null,
+): Promise<PrivacyBreach> {
+  const raw = await apiRequest<unknown>(`/privacy/breaches?${organizationQuery(organizationId)}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    csrfToken,
+  });
+  return parseBreach(raw);
+}
+
+export async function updatePrivacyBreach(
+  organizationId: string,
+  breachId: string,
+  input: PrivacyBreachUpdateInput,
+  csrfToken: string | null,
+): Promise<PrivacyBreach> {
+  const raw = await apiRequest<unknown>(
+    `/privacy/breaches/${encodeURIComponent(breachId)}?${organizationQuery(organizationId)}`,
+    { method: "PATCH", body: JSON.stringify(input), csrfToken },
+  );
+  return parseBreach(raw);
+}
+
+export async function fetchPrivacyTransfers(
+  organizationId: string,
+  filters: { status?: string; limit?: number; offset?: number } = {},
+): Promise<PrivacyTransferList> {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  params.set("limit", String(filters.limit ?? 50));
+  params.set("offset", String(filters.offset ?? 0));
+  const raw = await apiRequest<unknown>(
+    `/privacy/transfers?${organizationQuery(organizationId, params)}`,
+  );
+  const record = parser.record(raw);
+  return {
+    items: parser.items(raw).map(parseTransfer),
+    total: parser.number(record, "total"),
+    limit: parser.number(record, "limit"),
+    offset: parser.number(record, "offset"),
+  };
+}
+
+export async function createPrivacyTransfer(
+  organizationId: string,
+  input: PrivacyTransferCreateInput,
+  csrfToken: string | null,
+): Promise<PrivacyTransfer> {
+  const raw = await apiRequest<unknown>(`/privacy/transfers?${organizationQuery(organizationId)}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    csrfToken,
+  });
+  return parseTransfer(raw);
+}
+
+export async function updatePrivacyTransfer(
+  organizationId: string,
+  transferId: string,
+  input: PrivacyTransferUpdateInput,
+  csrfToken: string | null,
+): Promise<PrivacyTransfer> {
+  const raw = await apiRequest<unknown>(
+    `/privacy/transfers/${encodeURIComponent(transferId)}?${organizationQuery(organizationId)}`,
+    { method: "PATCH", body: JSON.stringify(input), csrfToken },
+  );
+  return parseTransfer(raw);
+}
+
+export async function fetchPrivacyConsents(
+  organizationId: string,
+  filters: { status?: string; limit?: number; offset?: number } = {},
+): Promise<PrivacyConsentList> {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  params.set("limit", String(filters.limit ?? 50));
+  params.set("offset", String(filters.offset ?? 0));
+  const raw = await apiRequest<unknown>(
+    `/privacy/consents?${organizationQuery(organizationId, params)}`,
+  );
+  const record = parser.record(raw);
+  return {
+    items: parser.items(raw).map(parseConsent),
+    total: parser.number(record, "total"),
+    limit: parser.number(record, "limit"),
+    offset: parser.number(record, "offset"),
+  };
+}
+
+export async function createPrivacyConsent(
+  organizationId: string,
+  input: PrivacyConsentCreateInput,
+  csrfToken: string | null,
+): Promise<PrivacyConsent> {
+  const raw = await apiRequest<unknown>(`/privacy/consents?${organizationQuery(organizationId)}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    csrfToken,
+  });
+  return parseConsent(raw);
+}
+
+export async function updatePrivacyConsent(
+  organizationId: string,
+  consentId: string,
+  input: PrivacyConsentUpdateInput,
+  csrfToken: string | null,
+): Promise<PrivacyConsent> {
+  const raw = await apiRequest<unknown>(
+    `/privacy/consents/${encodeURIComponent(consentId)}?${organizationQuery(organizationId)}`,
+    { method: "PATCH", body: JSON.stringify(input), csrfToken },
+  );
+  return parseConsent(raw);
 }

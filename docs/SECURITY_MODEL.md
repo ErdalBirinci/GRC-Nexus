@@ -167,7 +167,7 @@ Infected uploads are moved to isolated storage key `quarantine/{tenant_id}/{id}`
 - Apply Content Security Policy and secure HTTP headers.
 - Configure CORS with explicit allowed origins.
 - Rate-limit authentication, expensive searches, exports and upload endpoints.
-- Protect against SSRF: do not fetch arbitrary user-supplied URLs from the backend without strict allowlisting and network controls.
+- Protect against SSRF: do not fetch arbitrary user-supplied URLs from the backend without strict allowlisting and network controls. The live Generic REST connector validates base URLs, OAuth token URLs and pagination links against `INTEGRATION_ALLOWED_HOSTS`, requires https without credentials/fragments, resolves only public addresses and pins the validated address; redirects are not followed.
 - Avoid mass assignment; explicitly allow writable fields.
 - Use pagination and query limits.
 - Return generic client errors; do not expose stack traces.
@@ -190,7 +190,7 @@ Log at least:
 
 Each event should include actor, tenant, timestamp, action, entity reference, request/correlation ID and allowlisted metadata.
 
-Audit events must be append-only from the application perspective. Restrict update/delete privileges and consider independent log forwarding for production. [ADR-009](decisions/ADR-009-independent-audit-log-store.md) defines the planned transactional outbox, dedicated delivery worker and append-only HTTPS collector with idempotent delivery; it is a design only and no external log store is implemented or selected yet. Do not claim cryptographic immutability unless implemented and verified.
+Audit events must be append-only from the application perspective. Restrict update/delete privileges and consider independent log forwarding for production. Migration `0033_audit_shipping` adds an `audit_outbox` trigger (no grants to the runtime application role) and `python -m app.audit_shipper` delivers allowlisted payloads with leases/retries to a local JSONL or HTTPS sink; see [ADR-009](decisions/ADR-009-independent-audit-log-store.md). No external append-only collector is provisioned or selected yet, and mTLS is not implemented. Do not claim cryptographic immutability unless implemented and verified.
 
 ## 10. AI security requirements (future phase)
 

@@ -25,7 +25,7 @@ from app.core.base import Base
 INTEGRATION_STATUSES = "'active', 'inactive'"
 TEST_STATUSES = "'never', 'passed', 'failed', 'simulated'"
 SYNC_STATUSES = "'never', 'completed', 'failed'"
-RUN_TRIGGERS = "'manual'"
+RUN_TRIGGERS = "'manual', 'scheduled'"
 RUN_MODES = "'live', 'simulated'"
 RUN_STATUSES = "'completed', 'failed'"
 
@@ -38,6 +38,11 @@ class Integration(Base):
         CheckConstraint(f"status IN ({INTEGRATION_STATUSES})", name="status_valid"),
         CheckConstraint(f"last_test_status IN ({TEST_STATUSES})", name="last_test_status_valid"),
         CheckConstraint(f"last_sync_status IN ({SYNC_STATUSES})", name="last_sync_status_valid"),
+        CheckConstraint(
+            "sync_interval_minutes IS NULL OR "
+            "(sync_interval_minutes >= 5 AND sync_interval_minutes <= 10080)",
+            name="sync_interval_valid",
+        ),
         CheckConstraint("jsonb_typeof(config) = 'object'", name="config_object"),
         CheckConstraint(
             "jsonb_typeof(credentials_fields) = 'array'", name="credentials_fields_array"
@@ -49,6 +54,10 @@ class Integration(Base):
         CheckConstraint(
             "(credentials_ciphertext IS NULL) = (jsonb_array_length(credentials_fields) = 0)",
             name="credentials_fields_match",
+        ),
+        CheckConstraint(
+            "(credentials_ciphertext IS NULL) = (credentials_key_id IS NULL)",
+            name="credentials_key_pair_valid",
         ),
         CheckConstraint(
             "(last_test_at IS NULL) = (last_test_status = 'never')",
@@ -75,6 +84,7 @@ class Integration(Base):
         Index("ix_integrations_tenant_status", "tenant_id", "status"),
         Index("ix_integrations_tenant_connector", "tenant_id", "connector_key"),
         Index("ix_integrations_tenant_creator", "tenant_id", "created_by_membership_id"),
+        Index("ix_integrations_tenant_next_sync", "tenant_id", "next_sync_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -90,6 +100,7 @@ class Integration(Base):
     )
     credentials_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     credentials_nonce: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    credentials_key_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     credentials_fields: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
@@ -102,6 +113,8 @@ class Integration(Base):
         String(16), nullable=False, default="never", server_default="never"
     )
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    next_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

@@ -664,8 +664,9 @@ async def test_sync_results_trigger_matching_active_workflows(
         settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        connector: object | None = None,
     ) -> ConnectorSyncOutcome:
-        del target, credentials, settings, transport
+        del target, credentials, settings, transport, connector
         status = str(state["status"])
         return ConnectorSyncOutcome(
             mode="live",

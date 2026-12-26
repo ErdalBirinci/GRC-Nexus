@@ -477,6 +477,18 @@ PHASE12_ROLE_PERMISSION_GRANTS = {
     "Member": ("automation.read",),
 }
 
+PHASE13_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": (
+        "remediation.read",
+        "remediation.manage",
+        "framework.manage",
+        "governance.read",
+        "governance.manage",
+    ),
+    "Auditor": ("remediation.read", "governance.read"),
+    "Member": ("remediation.read", "governance.read"),
+}
+
 # (organization, workflow name, template key, optional scoped integration connector key)
 WORKFLOW_DEMO_SPECS = (
     (
@@ -1173,6 +1185,14 @@ def _phase12_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase13_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE13_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
 def _phase11_records() -> tuple[dict[str, object], ...]:
     records: list[dict[str, object]] = []
     for role_name, codes in PHASE11_ROLE_PERMISSION_GRANTS.items():
@@ -1309,6 +1329,12 @@ PHASE12_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase12_records(),
 )
+PHASE13_DEMO_SEED = SeedManifest(
+    name="phase13-followup-grants",
+    version="phase13.1",
+    synthetic_only=True,
+    records=_phase13_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
@@ -1323,6 +1349,7 @@ SEED_MANIFESTS = (
     PHASE10_DEMO_SEED,
     PHASE11_DEMO_SEED,
     PHASE12_DEMO_SEED,
+    PHASE13_DEMO_SEED,
 )
 
 
@@ -2361,6 +2388,10 @@ async def _apply_phase12_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase13_demo(session: AsyncSession) -> int:
+    return await _apply_role_grants(session, PHASE13_ROLE_PERMISSION_GRANTS)
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
@@ -2376,6 +2407,7 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE10_DEMO_SEED.name: _apply_phase10_demo,
     PHASE11_DEMO_SEED.name: _apply_phase11_demo,
     PHASE12_DEMO_SEED.name: _apply_phase12_demo,
+    PHASE13_DEMO_SEED.name: _apply_phase13_demo,
 }
 
 

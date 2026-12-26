@@ -115,6 +115,44 @@ Requires `report.read`; CSV exports also require `report.export`.
 - Action owners can update status/progress, add comments and link evidence. Creating and managing
   actions for others requires the appropriate manage permission.
 
+### Privacy, Integration Hub and Automation
+
+- **Privacy (`/privacy`)** includes RoPA, DPIA, DSR, breach, international transfer and consent
+  registers. DSR creation accepts a deadline from 7 to 90 days (default 30). `privacy.read`
+  views; `privacy.manage` changes records.
+- **Integrations (`/integrations`)** lists the connector catalog and connections. Only Generic
+  REST performs live allowlisted HTTPS GET checks; other connectors are labeled simulation
+  shells. Users with `integration.manage` can set a sync interval (5–10080 minutes) that the
+  background worker runs.
+- **Automation (`/automations`)** lists templates, workflows, runs and job history. Scheduled
+  workflows use a 5–10080 minute interval; the worker runs them. Approval and external service
+  steps are not available.
+
+### Remediation SLA (`/remediation`)
+
+- Lists overdue escalations from actions, data subject requests, DPIA/processing-activity
+  reviews and vendor reviews. Requires `remediation.read`; scanning with a chosen date and
+  changing status require `remediation.manage`.
+
+### Governance (`/governance`)
+
+- Maintains the AI system inventory and manual regulatory update register (`governance.read`
+  to view, `governance.manage` to change), plus framework versions and cross-framework mappings
+  (`framework.manage`). Registers are operational records, not legal advice or automated feeds.
+
+### Global search (`/search`)
+
+- Searches records you have read permission for in the selected organization. Enter at least 2
+  characters; results are grouped by module and bounded per group. The shell navigation and
+  common labels can switch between English and Turkish; module page content is currently
+  English only.
+
+### Evidence links and register import/export
+
+- On `/evidence`, link an evidence record to a risk, vendor, processing activity or audit and
+  remove links. On `/controls` and `/risks`, download XLSX templates/exports and import CSV with
+  a dry run before committing; row-level errors are shown.
+
 ### Administration (`/administration`)
 
 Available to users with the relevant administration permissions. Screens cover memberships,

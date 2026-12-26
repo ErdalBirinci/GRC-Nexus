@@ -77,6 +77,16 @@ TABLE_GRANTS = {
     "automation_workflows": "SELECT, INSERT, UPDATE",
     "automation_runs": "SELECT, INSERT, UPDATE",
     "automation_run_steps": "SELECT, INSERT, UPDATE",
+    "privacy_breaches": "SELECT, INSERT, UPDATE",
+    "privacy_transfers": "SELECT, INSERT, UPDATE",
+    "privacy_consents": "SELECT, INSERT, UPDATE",
+    "evidence_links": "SELECT, INSERT, DELETE",
+    "remediation_escalations": "SELECT, INSERT, UPDATE",
+    "job_queue": "SELECT, INSERT, UPDATE",
+    "framework_versions": "SELECT, INSERT, UPDATE",
+    "cross_framework_mappings": "SELECT, INSERT, UPDATE",
+    "ai_systems": "SELECT, INSERT, UPDATE",
+    "regulatory_updates": "SELECT, INSERT, UPDATE",
 }
 
 

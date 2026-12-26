@@ -15,7 +15,32 @@ from app.core.uploads import (
 
 EvidenceStatus = Literal["draft", "submitted", "reviewed", "rejected", "expired", "archived"]
 ScanStatus = Literal["not_scanned", "clean", "infected", "scan_failed"]
+EvidenceEntityType = Literal["risk", "vendor", "processing_activity", "audit"]
 ALLOWED_EVIDENCE_CONTENT_TYPES = ALLOWED_UPLOAD_CONTENT_TYPES
+
+
+class EvidenceLinkMembershipRef(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    email: str
+
+
+class EvidenceLinkCreate(BaseModel):
+    entity_type: EvidenceEntityType
+    entity_id: uuid.UUID
+
+
+class EvidenceLinkRead(BaseModel):
+    id: uuid.UUID
+    evidence_id: uuid.UUID
+    entity_type: EvidenceEntityType
+    entity_id: uuid.UUID
+    linked_by: EvidenceLinkMembershipRef
+    created_at: datetime
+
+
+class EvidenceLinkListResponse(BaseModel):
+    items: list[EvidenceLinkRead]
 
 
 class EvidenceVersionRead(BaseModel):

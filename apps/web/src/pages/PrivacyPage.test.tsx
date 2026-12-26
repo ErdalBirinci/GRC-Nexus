@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { stubPrivacyApi } from "../test/mockPrivacyApi";
@@ -139,9 +139,17 @@ describe("PrivacyPage", () => {
     expect(
       screen.queryByRole("button", { name: "Add data subject request" }),
     ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add breach" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add transfer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add consent" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Edit processing activity HR-PROC-001" }),
     ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Privacy breaches table" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Privacy transfers table" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Privacy consents table" })).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "View data subject request DSR-2026-001" }),
@@ -178,6 +186,101 @@ describe("PrivacyPage", () => {
     expect(
       within(activitySelect).getByText("HR-PROC-001 — Synthetic employee HR records"),
     ).toBeInTheDocument();
+  });
+
+  it("creates breach, transfer and consent register records", async () => {
+    const { fetchMock } = stubPrivacyApi();
+    const { user } = renderApp(["/privacy"]);
+
+    const breachTable = await screen.findByRole("region", { name: "Privacy breaches table" });
+    expect(within(breachTable).getByText("BR-2026-001")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add breach" }));
+    const breachForm = await screen.findByRole("form", { name: "Create privacy breach" });
+    await user.type(within(breachForm).getByLabelText("Breach code"), "br-2026-002");
+    await user.type(within(breachForm).getByLabelText("Breach title"), "Synthetic email exposure");
+    await user.type(
+      within(breachForm).getByLabelText("Breach description"),
+      "Synthetic exposed mailbox.",
+    );
+    await user.type(
+      within(breachForm).getByLabelText("Affected data categories"),
+      "Contact details",
+    );
+    await user.selectOptions(within(breachForm).getByLabelText("Breach risk level"), "high");
+    await user.click(within(breachForm).getByLabelText("Supervisory notification required"));
+    await user.click(within(breachForm).getByRole("button", { name: "Save breach" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/api/v1/privacy/breaches?") && (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        breach_code: "br-2026-002",
+        title: "Synthetic email exposure",
+        risk_level: "high",
+        supervisory_notification_required: true,
+      });
+      const headers = new Headers(call?.[1]?.headers);
+      expect(headers.get("X-CSRF-Token")).toBe("csrf-test-token");
+    });
+    await waitFor(() => {
+      expect(within(breachTable).getByText("BR-2026-002")).toBeInTheDocument();
+    });
+
+    const transferTable = await screen.findByRole("region", { name: "Privacy transfers table" });
+    await user.click(screen.getByRole("button", { name: "Add transfer" }));
+    const transferForm = await screen.findByRole("form", { name: "Create privacy transfer" });
+    await user.type(within(transferForm).getByLabelText("Transfer code"), "tr-2026-002");
+    await user.type(within(transferForm).getByLabelText("Recipient name"), "Synthetic Payroll EU");
+    await user.type(within(transferForm).getByLabelText("Recipient country"), "DE");
+    await user.type(within(transferForm).getByLabelText("TIA summary"), "Synthetic TIA.");
+    await user.click(within(transferForm).getByRole("button", { name: "Save transfer" }));
+    await waitFor(() => {
+      expect(within(transferTable).getByText("TR-2026-002")).toBeInTheDocument();
+    });
+
+    const consentTable = await screen.findByRole("region", { name: "Privacy consents table" });
+    await user.click(screen.getByRole("button", { name: "Add consent" }));
+    const consentForm = await screen.findByRole("form", { name: "Create privacy consent" });
+    await user.type(within(consentForm).getByLabelText("Consent code"), "con-2026-002");
+    await user.type(
+      within(consentForm).getByLabelText("Subject reference (pseudonymous)"),
+      "SUBJ-SYN-002",
+    );
+    await user.type(within(consentForm).getByLabelText("Consent purpose"), "Synthetic newsletter");
+    await user.click(within(consentForm).getByRole("button", { name: "Save consent" }));
+    await waitFor(() => {
+      expect(within(consentTable).getByText("CON-2026-002")).toBeInTheDocument();
+    });
+  }, 15000);
+
+  it("sends a configurable due_days value when creating a data subject request", async () => {
+    const { fetchMock } = stubPrivacyApi();
+    const { user } = renderApp(["/privacy"]);
+
+    await screen.findByRole("region", { name: "Data subject requests table" });
+    await user.click(screen.getByRole("button", { name: "Add data subject request" }));
+    const form = await screen.findByRole("form", { name: "Create data subject request" });
+    await user.type(within(form).getByLabelText("Request code"), "dsr-2026-002");
+    await user.type(within(form).getByLabelText("Requester name"), "Synthetic Requester");
+    const dueDays = within(form).getByLabelText("Response deadline (days)");
+    fireEvent.change(dueDays, { target: { value: "45" } });
+    await user.click(within(form).getByRole("button", { name: "Save data subject request" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/api/v1/privacy/data-subject-requests?") &&
+          (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        request_code: "dsr-2026-002",
+        due_days: 45,
+      });
+    });
+    const table = await screen.findByRole("region", { name: "Data subject requests table" });
+    expect(await within(table).findByText("DSR-2026-002")).toBeInTheDocument();
   });
 
   it("blocks users without privacy.read", async () => {

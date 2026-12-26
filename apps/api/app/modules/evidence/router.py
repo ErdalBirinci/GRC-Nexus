@@ -15,6 +15,9 @@ from app.core.tenant_context import TenantContext, get_tenant_context
 from app.modules.evidence import service
 from app.modules.evidence.schemas import (
     EvidenceCreate,
+    EvidenceLinkCreate,
+    EvidenceLinkListResponse,
+    EvidenceLinkRead,
     EvidenceListResponse,
     EvidenceRead,
     EvidenceReviewCreate,
@@ -48,6 +51,35 @@ async def get_evidence(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> EvidenceRead:
     return await service.get_evidence(session, context, evidence_id)
+
+
+@router.get("/evidence/{evidence_id}/links", response_model=EvidenceLinkListResponse)
+async def list_evidence_links(
+    evidence_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> EvidenceLinkListResponse:
+    return await service.list_evidence_links(session, context, evidence_id)
+
+
+@router.post("/evidence/{evidence_id}/links", response_model=EvidenceLinkRead, status_code=201)
+async def add_evidence_link(
+    evidence_id: uuid.UUID,
+    payload: EvidenceLinkCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> EvidenceLinkRead:
+    return await service.add_evidence_link(session, context, evidence_id, payload)
+
+
+@router.delete("/evidence/{evidence_id}/links/{link_id}", status_code=204)
+async def remove_evidence_link(
+    evidence_id: uuid.UUID,
+    link_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    await service.remove_evidence_link(session, context, evidence_id, link_id)
 
 
 @router.post("/evidence/{evidence_id}/versions", response_model=EvidenceRead, status_code=201)

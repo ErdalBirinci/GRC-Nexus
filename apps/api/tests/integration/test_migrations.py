@@ -63,6 +63,17 @@ TENANT_TABLES = (
     "automation_workflows",
     "automation_runs",
     "automation_run_steps",
+    "privacy_breaches",
+    "privacy_transfers",
+    "privacy_consents",
+    "evidence_links",
+    "remediation_escalations",
+    "job_queue",
+    "framework_versions",
+    "cross_framework_mappings",
+    "ai_systems",
+    "regulatory_updates",
+    "audit_outbox",
 )
 
 
@@ -100,7 +111,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0026_automation_engine"]
+    assert heads == ["0034_key_rotation"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -196,7 +207,18 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'data_subject_requests',
             'automation_workflows',
             'automation_runs',
-            'automation_run_steps'
+            'automation_run_steps',
+            'privacy_breaches',
+            'privacy_transfers',
+            'privacy_consents',
+            'evidence_links',
+            'remediation_escalations',
+            'job_queue',
+            'framework_versions',
+            'cross_framework_mappings',
+            'ai_systems',
+            'regulatory_updates',
+            'audit_outbox'
         )
         """,
     )
@@ -204,7 +226,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 43
+    assert permission_count == 48
 
     hardening_constraints = {
         row[0]

@@ -26,6 +26,7 @@ from app.seed import (
     PHASE10_ROLE_PERMISSION_GRANTS,
     PHASE11_ROLE_PERMISSION_GRANTS,
     PHASE12_ROLE_PERMISSION_GRANTS,
+    PHASE13_ROLE_PERMISSION_GRANTS,
 )
 
 APP_URL = "postgresql+asyncpg://grc_nexus_app:app_pw@db.test:5432/grc_nexus"
@@ -276,6 +277,7 @@ def test_provisioned_auditor_and_member_match_seeded_default_grants() -> None:
         PHASE10_ROLE_PERMISSION_GRANTS,
         PHASE11_ROLE_PERMISSION_GRANTS,
         PHASE12_ROLE_PERMISSION_GRANTS,
+        PHASE13_ROLE_PERMISSION_GRANTS,
     ):
         for role_name, codes in grants.items():
             seeded.setdefault(role_name, set()).update(codes)

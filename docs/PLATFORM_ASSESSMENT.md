@@ -23,11 +23,11 @@ certification or compliance claims. No existing module was removed or renamed.
 
 | class | Meaning | Examples in this repository |
 | --- | --- | --- |
-| A — Implemented | UI, API, persistence, RLS, permissions, audit and tests | Organizations/memberships/roles, ISMS controls/mappings/assessments/SoA, risk register and treatments, evidence and controlled documents, audits/findings/corrective actions, assets, vendors and assessments, notifications/approvals, reports/dashboard, integration hub (generic-rest live, others simulation), upload quarantine, backups/monitoring scripts |
-| B — Partially implemented | Real core exists, several brief capabilities are missing | Policies (controlled documents with versions/approval; no acknowledgement or exception workflow), remediation (corrective actions; no unified CAPA/SLA escalation engine), audit (plans, tests, findings, actions; no annual audit plan, checklist templates or dossier export), identity (users, roles, invitations, OIDC; no access reviews/JML), AI (provider-neutral drafting boundary; no Copilot or execution agents), ISMS (synthetic catalog; no ISO 27001 Annex A full content or management review) |
-| C — Designed only | Architecture/design exists, no implementation | Independent append-only audit-log shipping (ADR-009) |
-| D — Missing | No implementation | NIS2 workspace, AI governance, cybersecurity posture, M365/cloud/SAP governance, business continuity, regulatory intelligence, GRC Copilot, global search, i18n (7 languages), public landing page, audit dossier export, CSV/XLSX import, customer offboarding |
-| E — Needs architectural improvement | Works but should be generalized for the full brief | Framework/control catalog (synthetic only, no versioned framework metadata/effective dates and cross-framework mapping approval workflow); risk engine is not yet reusable by privacy/AI/vendor domains; portfolio reporting has no legal entity/business unit dimensions; jobs run in-process or as operator CLI |
+| A — Implemented | UI, API, persistence, RLS, permissions, audit and tests | Organizations/memberships/roles, ISMS controls/mappings/assessments/SoA, risk register and treatments, evidence and controlled documents, audits/findings/corrective actions, assets, vendors and assessments, notifications/approvals, reports/dashboard, integration hub (generic-rest live with OAuth2 client credentials, pagination, rate limiting/429 retry and normalization; others simulation), upload quarantine, backups/monitoring scripts |
+| B — Partially implemented | Real core exists, several brief capabilities are missing | Policies (controlled documents with versions/approval; no acknowledgement or exception workflow), remediation (unified SLA escalation scan; preventive actions and automated notifications remain), audit (plans, tests, findings, actions; no annual audit plan, checklist templates or dossier export), identity (users, roles, invitations, OIDC; no access reviews/JML), AI (provider-neutral drafting boundary; no Copilot or execution agents), ISMS (synthetic catalog with versioning and mapping approval; no ISO 27001 Annex A full content or management review), independent audit shipping (ADR-009 outbox + shipper; no external append-only collector provisioned) |
+| C — Designed only | Architecture/design exists, no implementation | NIS2 applicability engine and GRC Copilot |
+| D — Missing | No implementation | NIS2 workspace, cybersecurity posture, M365/cloud/SAP governance, business continuity, public landing page, audit dossier export, customer offboarding, full 7-language localization |
+| E — Needs architectural improvement | Works but should be generalized for the full brief | Framework/control catalog (versioned metadata and cross-mapping approval added; catalog content remains synthetic); risk engine is not yet reusable by privacy/AI/vendor domains; portfolio reporting has no legal entity/business unit dimensions; scheduled invitation email stays in-process while other jobs use the worker |
 | F — Duplicate/overlap | Nothing to merge now | No duplicate GRC engines found; shared context, audit, notifications and storage are already reused by modules |
 
 ## 3. Current vs target module matrix
@@ -39,28 +39,28 @@ certification or compliance claims. No existing module was removed or renamed.
 | Cybersecurity posture | D | Asset/attack-surface inventory, findings, CVSS context, authorized scanner connectors | Assets, risks, evidence, integrations, remediation | Medium |
 | Third-party risk | B — register, assessments, criticality, owner | Questionnaires, DPA/subprocessor/transfer data, continuous monitoring, lifecycle | Vendors, privacy, evidence, remediation, integrations | High |
 | NIS2 / regulatory compliance | D (only synthetic frameworks) | Applicability by jurisdiction/sector, regulatory requirements, gap assessment | Framework engine, privacy, controls, risks | High |
-| Privacy & GDPR | B (new slice added in this change: RoPA, DPIA, DSR) | Consent/LIA, transfer register, breach readiness, DPA/templates, DPO workflows, full evidence graph | Vendors, evidence, controls, risks, documents, audit, reporting | High |
-| Automation & orchestration | B (new foundation slice: templates, manual runs, retry, sync triggers) | Scheduled/event triggers, approval/human tasks, branching/parallel steps, external actions, dedicated worker | Integrations, notifications, audit, approvals, identity | Medium |
-| AI governance | D | AI system/use-case inventory, AI Act screening, ISO 42001 mapping, incidents | Frameworks, risks, vendors, evidence, policies | High |
+| Privacy & GDPR | B+ (RoPA, DPIA, DSR, breach, transfer, consent registers, evidence links, SLA scan) | DPA/templates, DPO workflows, automated regulatory notifications | Vendors, evidence, controls, risks, documents, audit, reporting, remediation | High |
+| Automation & orchestration | B+ (templates, manual/retry/sync triggers, scheduled triggers, durable `job_queue` and worker) | Approval/human tasks, branching/parallel steps, external actions | Integrations, notifications, audit, approvals, identity | Medium |
+| AI governance | C (manual AI system register with lifecycle, risk classification, screening, oversight; governance.read/manage) | Automated incident workflow, ISO 42001 mapping, model evaluation evidence | Frameworks, risks, vendors, evidence, policies | High |
 | Identity & access governance | B — identity/auth/admin only | Access inventory, reviews, JML, SoD, dormant/excess access detection | Identity, integrations, remediation, evidence | Medium |
 | Microsoft 365 governance | D | Authorized Graph/Intune/Defender/Purview/Sentinel connectors and evidence | Integration hub, controls, evidence | Medium |
 | Cloud security | D — cloud asset type only | AWS/Azure/GCP inventory, posture, IAM/storage/logging checks | Integration hub, assets, risks, evidence | Medium |
 | SAP governance | D | SAP system/role/SoD assessment workspace | Controls, identity, evidence | Low |
 | Business continuity | D — backup scripts only | BIA, RTO/RPO, plans, exercises, findings | Risk, vendors, incidents, reporting | Medium |
-| Control management | A/B — catalog, ownership, mappings, assessments, SoA; no versioning/cross-framework reuse workbench | Cross-framework mapping rationale/approval, control tests and drift | Framework engine, evidence, monitoring | High |
+| Control management | B+ (catalog, mappings, assessments, SoA, framework versioning, cross-framework mapping approval) | Automated control testing/drift | Framework engine, evidence, monitoring | High |
 | Policy operations | B — controlled documents, versions, approval, review-due | Acknowledgements, exceptions, templates, policy gap analysis | Documents, AI boundary, controls | Medium |
-| Regulatory intelligence | D | Versioned regulatory updates, source metadata, impact records, owners | Framework engine, controls, risks, tasks | High |
-| Evidence automation | B — private versions, SHA-256, review, mappings, expiry; no automated collection or multi-control links | Automated requests/collection, evidence ledger links to risk/audit/vendor/activity, dossier export | Storage, integrations, controls, audits | High |
+| Regulatory intelligence | C (manual regulatory update register with impact/status/framework link) | Automated source feeds, legal applicability rules | Framework engine, controls, risks, tasks | High |
+| Evidence automation | B+ (private versions, SHA-256, review, ledger links to risk/audit/vendor/activity) | Automated collection, dossier export | Storage, integrations, controls, audits | High |
 | Continuous control monitoring | B — manual control assessments only | Scheduled/automated tests, drift detection, results history | Integrations, evidence, findings | Medium |
-| Remediation management | B — findings, corrective actions, due dates, closure review | Unified CAPA register, SLA escalation, preventive actions, cross-module intake | AuditCore, controls, risks, notifications | High |
+| Remediation management | B+ (findings, corrective actions, due dates, closure review, unified SLA escalation scan) | Preventive actions, cross-module intake, automated notifications | AuditCore, controls, risks, notifications, remediation | High |
 | Vendor monitoring (VendorPulse) | B — manual assessments and review dates | Certification/contract expiry alerts, reassessment triggers | Vendors, notifications, automation | Medium |
-| Automation engine | D | Workflow definitions/versions/templates, triggers, actions, approvals, executions, retry/dead-letter | Events, integrations, notifications, approvals, scripts | High |
+| Automation engine | B+ (templates, triggers, executions, retry, scheduled runs, durable job queue/worker) | Approvals, branching/parallel steps, external actions, workflow versioning | Events, integrations, notifications, approvals, scripts | High |
 | AI agents / Audit Agent | B — one draft endpoint with citations; disabled provider | Agent definitions, tool permissions, executions, human approval, grounded RAG | AI boundary, permissions, audit | Medium |
 | GRC Copilot | D | Permission-aware tools, citations, confirmations, history | AI boundary, search, modules | Medium |
 | Portal | D | 3D public landing page, pricing/contact, sign-up journey | Auth, public site | Medium |
-| i18n | D (English only, no i18n framework) | Seven locales, extraction of hardcoded strings, localized dates/numbers | Frontend architecture | Medium |
-| Import/export | B — CSV exports, PDF dashboard, no import/XLSX | Import wizard/validation, XLSX, offboarding export | All modules | Medium |
-| Global search | D | Permission-scoped cross-module search | Tenant context, indexes | Medium |
+| i18n | C (shell/navigation/common `en`/`tr` catalog and language toggle; module pages English, no native mobile app) | Module translation, localized dates/numbers, mobile packaging | Frontend architecture | Medium |
+| Import/export | B (CSV exports/PDF, controls/risks CSV import with dry-run/errors, XLSX templates and exports) | Import coverage for other registers, offboarding export | All modules | Medium |
+| Global search | C (permission-filtered bounded `/api/v1/search` across registers and `/search` page) | Full-text ranking/indexing | Tenant context, indexes | Medium |
 
 ## 4. Architecture and data-model gap analysis
 
@@ -74,24 +74,27 @@ certification or compliance claims. No existing module was removed or renamed.
 - **Evidence ledger:** evidence links to controls through audit tests/actions; links to risks,
   vendors and processing activities are not first-class tables yet.
 - **Events/workflows:** there is no shared event bus, scheduler or workflow engine; background work
-  is limited to email outbox/worker and operator CLIs.
+  includes the email outbox/worker, operator CLIs and (follow-up slices) a separate durable job
+  worker for scheduled Integration Hub syncs and automation workflows.
 - **Privacy entities:** the new slice adds `processing_activities`, `dpias` and
   `data_subject_requests` with tenant-scoped FKs to vendors and memberships, permissions and audit
   events. Consent, transfers, breach records and document analysis remain future work.
-- **i18n:** interface strings are inline English text; no translation catalog exists.
+- **Privacy:** extended with breach, transfer and consent registers plus evidence links and SLA
+  escalation; DPA/template analysis and automated notifications remain absent.
+- **i18n:** shell, navigation and common labels use an `en`/`tr` catalog with a persisted
+  language toggle; module pages remain inline English and there is no native mobile app.
 - **Deployment:** local, staging/preflight and gated production profiles, backups, monitoring
   examples and hybrid deployment notes exist; no production target credentials or infrastructure.
 
 ## 5. Migration and backward-compatibility plan
 
-1. Additive Alembic migrations only (`0024_integration_hub`, `0025_privacy_operations`,
-   `0026_automation_engine`); existing tables, APIs and permissions are unchanged. New
-   permissions are additive with default grants for seeded and provisioned tenants.
+1. Additive Alembic migrations only (`0024_integration_hub` through `0034_key_rotation`);
+   existing tables, APIs and permissions are unchanged. New permissions are additive with
+   default grants for seeded and provisioned tenants.
 2. Every new tenant table enables and forces RLS with `tenant_id = app_current_tenant_id()` and
    composite tenant FKs; runtime DB grants are updated in `db_bootstrap.TABLE_GRANTS`.
-3. Synthetic seed manifests are append-only (`phase10-integration-hub`,
-   `phase11-privacy-operations`, `phase12-automation-engine`); existing manifests keep their
-   checksums.
+3. Synthetic seed manifests are append-only (`phase10-integration-hub` through
+   `phase13-followup-grants`); existing manifests keep their checksums.
 4. Future modules follow the same slice: shared tables first, module workspace second, tests and
    docs last. Cross-framework mapping and event/workflow extraction should be designed before
    adding domains that depend on them.
@@ -114,3 +117,14 @@ certification or compliance claims. No existing module was removed or renamed.
   processing activities, DPIAs, data subject requests, tests). Automation Engine foundation slice
   added (`0026_automation_engine`, `/automations`, templates, workflows, logged runs, retry, sync
   triggers, tests). Remaining modules listed above are **not implemented**.
+- 2026-12-26: Follow-up slices added (`0027_privacy_extensions`, `0028_evidence_links`,
+  `0029_remediation_sla`, `0030_durable_jobs`, `0031_framework_versioning`,
+  `0032_governance_registers`, `0033_audit_shipping`, `0034_key_rotation`): privacy registers and
+  DSR due_days, evidence links, remediation SLA, scheduled jobs/worker, framework versioning and
+  mapping approval, AI governance/regulatory registers, audit outbox shipper, key rotation,
+  search/import/export, partial `en`/`tr` shell i18n and operation metrics. Generic REST connector
+  framework added: OAuth2 client-credentials tokens, bounded pagination, per-run rate limiting
+  with 429 retry and shared canonical normalization. Still deferred: provider-specific live
+  connectors and interactive OAuth consent, automated regulatory feeds, analysis/notifications,
+  approvals and external workflow actions, full translation/mobile app and a provisioned audit
+  collector.

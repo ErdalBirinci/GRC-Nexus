@@ -46,6 +46,7 @@ import { Alert } from "../components/Alert";
 import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { RegisterImportPanel } from "../components/RegisterImportPanel";
 import { StatusBadge } from "../components/StatusBadge";
 
 type BadgeTone = "neutral" | "success" | "warning" | "info";
@@ -1409,6 +1410,16 @@ export function ControlsPage() {
                       />
                     </div>
                   </Card>
+
+                  {organizationId ? (
+                    <RegisterImportPanel
+                      organizationId={organizationId}
+                      csrfToken={csrfToken}
+                      kind="controls"
+                      title="Controls"
+                      invalidateKey="isms"
+                    />
+                  ) : null}
 
                   <Card aria-labelledby="control-filters-heading">
                     <div className="card-header">

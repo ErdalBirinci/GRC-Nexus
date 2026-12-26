@@ -101,9 +101,14 @@ Response, HTTP 200:
 acceptances (final mailbox delivery is not confirmed), `resend_total` counts queued resend
 requests, `cancelled_total` counts cancelled email jobs, `failed_total` counts terminal delivery
 failures, `retry_total` counts temporary failures scheduled for retry and `bounced_total` counts
-accepted bounce reports. `alerts` lists operational warnings derived from thresholds and current
-counters: `high_bounce_rate` and `repeated_delivery_failures`. The worker also logs
-`stuck_email_jobs` when queued work is older than the lease-aware threshold.
+accepted bounce reports. `operations` adds durable counters for `integration_sync_failures_total`,
+`automation_run_failures_total`, `job_failures_total`, `audit_shipper_failures_total` and
+`remediation_escalations_total` (counts escalation rows created by remediation scans). `alerts` lists operational warnings derived from thresholds and
+current counters: `high_bounce_rate`, `repeated_delivery_failures`, `background_job_failures`
+(job failures at or above `OPS_ALERT_FAILED_THRESHOLD`) and `audit_shipping_failures`. The
+email worker also logs `stuck_email_jobs` when queued work is older than the lease-aware
+threshold. Prometheus exposes the same operations counters as
+`grc_nexus_operations_<counter>` gauges/counters.
 
 ## 3. Authentication and tenant context
 
@@ -844,15 +849,24 @@ and syncs require `integration.manage`. Responses never include stored credentia
 | --- | --- |
 | `GET /integrations/catalog` | Connector catalog with auth type, scopes, config/credential fields and implementation mode (`rest` or `simulated`). |
 | `GET /integrations` | List tenant integrations with `search`, `status`, `category`, `limit`, `offset`. |
-| `POST /integrations` | Create an integration. Credentials are write-only and encrypted with AES-256-GCM; requests that include credentials require `INTEGRATION_ENCRYPTION_KEY`. |
-| `GET /integrations/{integration_id}` | Read one integration, including last test/sync status. |
-| `PATCH /integrations/{integration_id}` | Update name, description, status, non-secret config or rotate/clear credentials. Changing `config.base_url` clears stored credentials unless new credentials are sent in the same request. |
+| `POST /integrations` | Create an integration. Credentials are write-only and encrypted with AES-256-GCM; requests that include credentials require `INTEGRATION_ENCRYPTION_KEY` or an `INTEGRATION_ENCRYPTION_KEYS` keyring with a valid active key. Optional `sync_interval_minutes` (5–10080) sets a schedule returned with `next_sync_at`. |
+| `GET /integrations/{integration_id}` | Read one integration, including last test/sync status, `sync_interval_minutes` and `next_sync_at`. |
+| `PATCH /integrations/{integration_id}` | Update name, description, status, non-secret config, sync schedule or rotate/clear credentials. Changing `config.base_url` clears stored credentials unless new credentials are sent in the same request. |
 | `POST /integrations/{integration_id}/test` | Run a connection test. Simulated connectors return `outcome=simulated`, `verified=false` without network calls. |
 | `POST /integrations/{integration_id}/syncs` | Run a manual sync and persist a `live` or `simulated` sync run. Inactive integrations return 409. |
 | `GET /integrations/{integration_id}/syncs` | List sync history newest first. |
 
 The live `generic-rest` connector returns HTTP 422 `integration_blocked` when the target host is
-not in `INTEGRATION_ALLOWED_HOSTS` or resolves to a non-public address.
+not in `INTEGRATION_ALLOWED_HOSTS` or resolves to a non-public address. Credentials support one of
+bearer token, API key, basic auth, or OAuth2 client credentials (`oauth_client_id`,
+`oauth_client_secret`, `oauth_token_url`, optional `oauth_scope`); the token endpoint must also be
+allowlisted and resolve to public addresses. Syncs follow `Link: rel="next"` headers or JSON
+`@odata.nextLink`/`nextLink`/`next` links on allowlisted public hosts, bounded by
+`INTEGRATION_MAX_PAGES` and `INTEGRATION_MAX_RECORDS`; pages wait `INTEGRATION_RATE_LIMIT_PER_MINUTE`
+and one HTTP 429 retry waits at most `INTEGRATION_MAX_RETRY_AFTER_SECONDS`. The sync `summary`
+reports `record_count`, `pages_fetched`, `truncated`, `normalization_version`, `normalized_count`,
+`normalized_fields` and `entity_type` in addition to response metadata; raw records and secrets
+are not stored.
 
 ### Privacy Operations (`/api/v1/privacy`)
 
@@ -868,8 +882,11 @@ All routes require the `organization_id` query parameter and `privacy.read`. Mut
 | `POST /privacy/dpias` | Create a DPIA linked to a processing activity. `approved` or `rejected` require a DPO opinion (422 otherwise). |
 | `GET/PATCH /privacy/dpias/{dpia_id}` | Read or update a DPIA. |
 | `GET /privacy/data-subject-requests` | List DSRs, optionally filtered by `status` and `request_type`. `overdue` is computed for open requests past `due_at`. |
-| `POST /privacy/data-subject-requests` | Create a DSR. `due_at` is calculated as received date + 30 days. Duplicate codes return 409. |
+| `POST /privacy/data-subject-requests` | Create a DSR. Optional `due_days` (7–90, default 30) sets `due_at = received_at + due_days`. Duplicate codes return 409. |
 | `GET/PATCH /privacy/data-subject-requests/{dsr_id}` | Read or update status, identity verification or resolution summary. Closed statuses set `completed_at` and clear it when reopened. Completing a request requires a resolution summary (422 otherwise). |
+| `GET/POST /privacy/breaches`, `GET/PATCH /privacy/breaches/{breach_id}` | Breach register with status (`identified`, `assessing`, `notified`, `closed`), notification tracking fields and owner. |
+| `GET/POST /privacy/transfers`, `GET/PATCH /privacy/transfers/{transfer_id}` | International transfer register with mechanism (`adequacy`, `scc`, `bcr`, `derogation`, `other`), TIA summary, safeguard reference and status. |
+| `GET/POST /privacy/consents`, `GET/PATCH /privacy/consents/{consent_id}` | Consent and legitimate-interest register with status (`active`, `withdrawn`, `expired`), dates and optional processing activity link. |
 
 ### Automation Engine (`/api/v1/automations`)
 
@@ -882,7 +899,7 @@ tenant-scoped with forced RLS; mutations and every run write audit events (`auto
 | `GET /automations/templates` | List built-in workflow templates with trigger type, ordered steps and whether an optional integration scope is allowed. |
 | `GET /automations/workflows` | List workflows with `search`, `status`, `trigger_type`, `limit`, `offset`. Each item includes recipient, integration name, run count and last run summary. |
 | `POST /automations/workflows` | Create a workflow from a template (`template_key`, unique `name`, optional `integration_id` for sync triggers, optional active `recipient_membership_id`). Unknown templates return 422 `unknown_template`; duplicate names return 409. |
-| `GET/PATCH /automations/workflows/{workflow_id}` | Read or update name, status (`active` / `inactive`), integration scope or recipient. Template and trigger are immutable. |
+| `GET/PATCH /automations/workflows/{workflow_id}` | Read or update name, status (`active` / `inactive`), integration scope, recipient or schedule. Trigger type is fixed after creation. |
 | `POST /automations/workflows/{workflow_id}/runs` | Execute an active workflow manually and return the logged run with steps. Inactive workflows return 409 `workflow_inactive`. A failed step still returns the run with status `failed`. |
 | `GET /automations/runs` | List runs newest first with `workflow_id`, `status`, `limit`, `offset`. Each item includes its steps, safe trigger snapshot and triggerer reference. |
 | `GET /automations/runs/{run_id}` | Read one run with its step log. |
@@ -893,6 +910,27 @@ the same tenant: trigger type `integration_sync_completed` or `integration_sync_
 empty or matching `integration_id`. Triggered runs use `trigger=integration_sync` and store a
 safe snapshot (integration id and name, sync run id, sync status, record count, error message).
 Workflow trigger failures never fail the committed sync response.
+
+### Follow-up endpoints (head `0034_key_rotation`)
+
+All routes use the normal tenant context and permission checks. Tenant-scoped paths use
+`/api/v1/organizations/{organization_id}` unless noted.
+
+| Area | Endpoint | Permission / notes |
+| --- | --- | --- |
+| Evidence links | `GET/POST .../evidence/{evidence_id}/links`, `DELETE .../evidence/{evidence_id}/links/{link_id}` | read `evidence.read`; add/delete `evidence.manage`. Body: `entity_type` (`risk`, `vendor`, `processing_activity`, `audit`) and `entity_id`. Duplicate target 409; unknown/cross-tenant target 422. Responses never expose storage keys. |
+| Remediation SLA | `GET /api/v1/remediation/escalations?organization_id=...` (`status`, `source_type`), `POST /api/v1/remediation/escalations/scan?organization_id=...` (optional `as_of` date), `PATCH /api/v1/remediation/escalations/{id}?organization_id=...` (`status`: `open`, `notified`, `resolved`) | read `remediation.read`; scan/update `remediation.manage`. Scans overdue actions, DSRs, DPIA/processing-activity reviews and vendor reviews; one escalation per source and due date. |
+| Durable jobs | `GET /api/v1/jobs?organization_id=...` (`status`, `job_type`, `limit`, `offset`) | `automation.read`. Read-only queue view; job types `integration_sync` and `automation_workflow`, statuses `queued`, `running`, `completed`, `failed`. Worker CLI writes and processes jobs. |
+| Framework versions | `GET/POST .../framework-versions` (`framework_id`, `status`), `PATCH .../framework-versions/{version_id}` | read `framework.read`; write `framework.manage`. Labels (`draft`, `active`, `retired`), effective dates and change summary; duplicate label 409. |
+| Cross-framework mappings | `GET/POST .../cross-framework-mappings`, `PATCH .../cross-framework-mappings/{mapping_id}/review` | read `framework.read`; write/review `framework.manage`. Relationship `equivalent`, `partial` or `related`; starts `pending`; review is one-time (`approved`/`rejected`; rejection needs a note; second review 409). |
+| AI governance | `GET/POST /api/v1/governance/ai-systems?organization_id=...`, `GET/PATCH /api/v1/governance/ai-systems/{system_id}` | read `governance.read`; write `governance.manage`. Tracks lifecycle, risk classification, screening outcome, oversight, owner and review date. |
+| Regulatory updates | `GET/POST /api/v1/governance/regulatory-updates?organization_id=...`, `GET/PATCH /api/v1/governance/regulatory-updates/{update_id}` | read `governance.read`; write `governance.manage`. Manual register of regulator, jurisdiction, dates, impact level, status and optional framework/owner link. |
+| Global search | `GET /api/v1/search?organization_id=...&q=...&limit=...` | Active member; `q` 2–100 characters, `limit` 1–20 (default 5). Returns only groups the caller may read (controls, risks, evidence, documents, audits, actions, assets, vendors, integrations, privacy, automations). |
+| Import/export | `POST /api/v1/imports/controls`, `POST /api/v1/imports/risks` with `{csv_text, dry_run}`; `GET /api/v1/imports/controls/template.xlsx`, `.../risks/template.xlsx`, `.../controls/export.xlsx`, `.../risks/export.xlsx` | import requires `control.manage` / `risk.manage` (`dry_run` defaults true; max 256 KiB and 500 rows); templates/exports require `control.read` / `risk.read`. |
+
+Automation scheduled workflows use `trigger_type=scheduled` on create with
+`schedule_interval_minutes` (5–10080); only scheduled workflows accept a schedule interval.
+The worker enqueues due Integration Hub syncs and scheduled workflows into `job_queue`.
 
 ## 10. Versioning and changes
 

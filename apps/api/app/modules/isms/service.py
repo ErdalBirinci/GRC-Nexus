@@ -4,6 +4,8 @@ import csv
 import io
 import uuid
 from datetime import UTC, datetime
+from enum import StrEnum
+from typing import cast
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +21,9 @@ from app.modules.isms.models import (
     ControlAssessment,
     ControlRequirementMapping,
     ControlStatusHistory,
+    CrossFrameworkMapping,
     Framework,
+    FrameworkVersion,
     Requirement,
     SoAEntry,
 )
@@ -31,7 +35,16 @@ from app.modules.isms.schemas import (
     ControlRead,
     ControlStatus,
     ControlUpdate,
+    CrossFrameworkMappingCreate,
+    CrossFrameworkMappingRead,
+    CrossFrameworkMappingReview,
+    CrossFrameworkRelationship,
     FrameworkRead,
+    FrameworkVersionCreate,
+    FrameworkVersionRead,
+    FrameworkVersionStatus,
+    FrameworkVersionUpdate,
+    MappingApprovalStatus,
     MappingRead,
     MappingUpsert,
     MembershipRef,
@@ -44,6 +57,15 @@ from app.modules.isms.schemas import (
     SoAUpsert,
     StatusHistoryRead,
 )
+
+
+class FrameworkAuditAction(StrEnum):
+    """Audit action names for framework versioning and cross-framework mappings."""
+
+    VERSION_CREATED = "framework.version_created"
+    VERSION_UPDATED = "framework.version_updated"
+    CROSS_MAPPING_CREATED = "framework.cross_mapping_created"
+    CROSS_MAPPING_REVIEWED = "framework.cross_mapping_reviewed"
 
 
 async def _membership_refs(
@@ -916,3 +938,394 @@ async def export_soa_csv(session: AsyncSession, context: TenantContext) -> str:
     )
     await session.commit()
     return output.getvalue()
+
+
+async def _get_framework(session: AsyncSession, framework_id: uuid.UUID) -> Framework:
+    framework = await session.get(Framework, framework_id)
+    if framework is None:
+        raise AppError(404, "not_found", "The requested framework was not found.")
+    return framework
+
+
+def _framework_version_read(
+    version: FrameworkVersion,
+    framework: Framework,
+    creator: MembershipRef,
+) -> FrameworkVersionRead:
+    return FrameworkVersionRead(
+        id=version.id,
+        framework_id=framework.id,
+        framework_code=framework.code,
+        framework_name=framework.name,
+        version_label=version.version_label,
+        status=FrameworkVersionStatus(version.status),
+        published_at=version.published_at,
+        effective_from=version.effective_from,
+        effective_to=version.effective_to,
+        source_reference=version.source_reference,
+        change_summary=version.change_summary,
+        created_by=creator,
+        created_at=version.created_at,
+        updated_at=version.updated_at,
+    )
+
+
+async def _single_framework_version_read(
+    session: AsyncSession, version: FrameworkVersion, framework: Framework
+) -> FrameworkVersionRead:
+    refs = await _membership_refs(session, {version.created_by_membership_id})
+    return _framework_version_read(version, framework, refs[version.created_by_membership_id])
+
+
+async def list_framework_versions(
+    session: AsyncSession,
+    context: TenantContext,
+    *,
+    framework_id: uuid.UUID | None = None,
+    status: FrameworkVersionStatus | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> tuple[list[FrameworkVersionRead], int]:
+    context.require(PermissionCode.FRAMEWORK_READ)
+    filters = []
+    if framework_id is not None:
+        await _get_framework(session, framework_id)
+        filters.append(FrameworkVersion.framework_id == framework_id)
+    if status is not None:
+        filters.append(FrameworkVersion.status == status.value)
+    total = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(FrameworkVersion)
+            .join(Framework, Framework.id == FrameworkVersion.framework_id)
+            .where(*filters)
+        )
+        or 0
+    )
+    rows = (
+        await session.execute(
+            select(FrameworkVersion, Framework)
+            .join(Framework, Framework.id == FrameworkVersion.framework_id)
+            .where(*filters)
+            .order_by(Framework.code, FrameworkVersion.version_label, FrameworkVersion.id)
+            .offset(_page_offset(page, page_size))
+            .limit(page_size)
+        )
+    ).all()
+    refs = await _membership_refs(
+        session, {version.created_by_membership_id for version, _ in rows}
+    )
+    return [
+        _framework_version_read(version, framework, refs[version.created_by_membership_id])
+        for version, framework in rows
+    ], total
+
+
+async def create_framework_version(
+    session: AsyncSession, context: TenantContext, payload: FrameworkVersionCreate
+) -> FrameworkVersionRead:
+    context.require(PermissionCode.FRAMEWORK_MANAGE)
+    framework = await _get_framework(session, payload.framework_id)
+    version = FrameworkVersion(
+        tenant_id=context.organization_id,
+        framework_id=framework.id,
+        version_label=payload.version_label,
+        status=payload.status.value,
+        published_at=payload.published_at,
+        effective_from=payload.effective_from,
+        effective_to=payload.effective_to,
+        source_reference=payload.source_reference,
+        change_summary=payload.change_summary,
+        created_by_membership_id=context.membership_id,
+    )
+    session.add(version)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise AppError(
+            409, "conflict", "A version with this label already exists for the framework."
+        ) from None
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, FrameworkAuditAction.VERSION_CREATED),
+        entity_type="framework_version",
+        entity_id=version.id,
+        metadata={
+            "framework_id": str(framework.id),
+            "version_label": version.version_label,
+            "status": version.status,
+        },
+    )
+    await session.refresh(version)
+    result = await _single_framework_version_read(session, version, framework)
+    await session.commit()
+    return result
+
+
+async def update_framework_version(
+    session: AsyncSession,
+    context: TenantContext,
+    version_id: uuid.UUID,
+    payload: FrameworkVersionUpdate,
+) -> FrameworkVersionRead:
+    context.require(PermissionCode.FRAMEWORK_MANAGE)
+    version = await session.scalar(
+        select(FrameworkVersion).where(
+            FrameworkVersion.id == version_id,
+            FrameworkVersion.tenant_id == context.organization_id,
+        )
+    )
+    if version is None:
+        raise AppError(404, "not_found", "The requested framework version was not found.")
+    framework = await _get_framework(session, version.framework_id)
+    fields = payload.model_fields_set
+    changed: list[str] = []
+    for field_name in (
+        "version_label",
+        "status",
+        "published_at",
+        "effective_from",
+        "effective_to",
+        "source_reference",
+        "change_summary",
+    ):
+        if field_name not in fields:
+            continue
+        value = getattr(payload, field_name)
+        if field_name == "status" and value is not None:
+            value = value.value
+        if getattr(version, field_name) != value:
+            setattr(version, field_name, value)
+            changed.append(field_name)
+    if (
+        version.effective_from is not None
+        and version.effective_to is not None
+        and version.effective_to < version.effective_from
+    ):
+        raise AppError(
+            422, "validation_error", "Effective end date must not be before the start date."
+        )
+    if not changed:
+        return await _single_framework_version_read(session, version, framework)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise AppError(
+            409, "conflict", "A version with this label already exists for the framework."
+        ) from None
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, FrameworkAuditAction.VERSION_UPDATED),
+        entity_type="framework_version",
+        entity_id=version.id,
+        metadata={
+            "framework_id": str(framework.id),
+            "version_label": version.version_label,
+            "fields": sorted(changed),
+        },
+    )
+    await session.refresh(version)
+    result = await _single_framework_version_read(session, version, framework)
+    await session.commit()
+    return result
+
+
+async def _requirement_summary_map(
+    session: AsyncSession, requirement_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, RequirementSummary]:
+    if not requirement_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(Requirement, Framework)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .where(Requirement.id.in_(requirement_ids))
+        )
+    ).all()
+    return {
+        requirement.id: RequirementSummary(
+            id=requirement.id,
+            framework_id=framework.id,
+            framework_code=framework.code,
+            framework_name=framework.name,
+            framework_version=framework.version,
+            requirement_code=requirement.requirement_code,
+            title=requirement.title,
+            status=requirement.status,
+        )
+        for requirement, framework in rows
+    }
+
+
+async def _cross_mapping_reads(
+    session: AsyncSession, mappings: list[CrossFrameworkMapping]
+) -> list[CrossFrameworkMappingRead]:
+    if not mappings:
+        return []
+    requirement_ids: set[uuid.UUID] = set()
+    membership_ids: set[uuid.UUID] = set()
+    for mapping in mappings:
+        requirement_ids.add(mapping.source_requirement_id)
+        requirement_ids.add(mapping.target_requirement_id)
+        membership_ids.add(mapping.created_by_membership_id)
+        if mapping.reviewed_by_membership_id is not None:
+            membership_ids.add(mapping.reviewed_by_membership_id)
+    requirements = await _requirement_summary_map(session, requirement_ids)
+    refs = await _membership_refs(session, membership_ids)
+    return [
+        CrossFrameworkMappingRead(
+            id=mapping.id,
+            source_requirement=requirements[mapping.source_requirement_id],
+            target_requirement=requirements[mapping.target_requirement_id],
+            relationship=CrossFrameworkRelationship(mapping.relationship),
+            rationale=mapping.rationale,
+            status=MappingApprovalStatus(mapping.status),
+            created_by=refs[mapping.created_by_membership_id],
+            reviewed_by=(
+                refs[mapping.reviewed_by_membership_id]
+                if mapping.reviewed_by_membership_id is not None
+                else None
+            ),
+            reviewed_at=mapping.reviewed_at,
+            review_note=mapping.review_note,
+            created_at=mapping.created_at,
+            updated_at=mapping.updated_at,
+        )
+        for mapping in mappings
+    ]
+
+
+async def list_cross_framework_mappings(
+    session: AsyncSession,
+    context: TenantContext,
+    *,
+    status: MappingApprovalStatus | None = None,
+    source_requirement_id: uuid.UUID | None = None,
+    target_requirement_id: uuid.UUID | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> tuple[list[CrossFrameworkMappingRead], int]:
+    context.require(PermissionCode.FRAMEWORK_READ)
+    filters = []
+    if status is not None:
+        filters.append(CrossFrameworkMapping.status == status.value)
+    if source_requirement_id is not None:
+        filters.append(CrossFrameworkMapping.source_requirement_id == source_requirement_id)
+    if target_requirement_id is not None:
+        filters.append(CrossFrameworkMapping.target_requirement_id == target_requirement_id)
+    total = int(
+        await session.scalar(
+            select(func.count()).select_from(CrossFrameworkMapping).where(*filters)
+        )
+        or 0
+    )
+    mappings = list(
+        await session.scalars(
+            select(CrossFrameworkMapping)
+            .where(*filters)
+            .order_by(CrossFrameworkMapping.created_at.desc(), CrossFrameworkMapping.id)
+            .offset(_page_offset(page, page_size))
+            .limit(page_size)
+        )
+    )
+    return await _cross_mapping_reads(session, mappings), total
+
+
+async def _get_cross_mapping(
+    session: AsyncSession, context: TenantContext, mapping_id: uuid.UUID
+) -> CrossFrameworkMapping:
+    mapping = await session.scalar(
+        select(CrossFrameworkMapping).where(
+            CrossFrameworkMapping.id == mapping_id,
+            CrossFrameworkMapping.tenant_id == context.organization_id,
+        )
+    )
+    if mapping is None:
+        raise AppError(404, "not_found", "The requested cross-framework mapping was not found.")
+    return mapping
+
+
+async def create_cross_framework_mapping(
+    session: AsyncSession, context: TenantContext, payload: CrossFrameworkMappingCreate
+) -> CrossFrameworkMappingRead:
+    context.require(PermissionCode.FRAMEWORK_MANAGE)
+    if payload.source_requirement_id == payload.target_requirement_id:
+        raise AppError(422, "validation_error", "A requirement cannot be mapped to itself.")
+    source = await _get_requirement(session, payload.source_requirement_id)
+    target = await _get_requirement(session, payload.target_requirement_id)
+    existing = await session.scalar(
+        select(CrossFrameworkMapping.id).where(
+            CrossFrameworkMapping.tenant_id == context.organization_id,
+            CrossFrameworkMapping.source_requirement_id == source.id,
+            CrossFrameworkMapping.target_requirement_id == target.id,
+        )
+    )
+    if existing is not None:
+        raise AppError(409, "conflict", "This cross-framework mapping already exists.")
+    mapping = CrossFrameworkMapping(
+        tenant_id=context.organization_id,
+        source_requirement_id=source.id,
+        target_requirement_id=target.id,
+        relationship=payload.relationship.value,
+        rationale=payload.rationale,
+        status=MappingApprovalStatus.PENDING.value,
+        created_by_membership_id=context.membership_id,
+    )
+    session.add(mapping)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise AppError(409, "conflict", "This cross-framework mapping already exists.") from None
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, FrameworkAuditAction.CROSS_MAPPING_CREATED),
+        entity_type="cross_framework_mapping",
+        entity_id=mapping.id,
+        metadata={
+            "source_requirement_id": str(source.id),
+            "target_requirement_id": str(target.id),
+            "relationship": mapping.relationship,
+        },
+    )
+    await session.refresh(mapping)
+    result = (await _cross_mapping_reads(session, [mapping]))[0]
+    await session.commit()
+    return result
+
+
+async def review_cross_framework_mapping(
+    session: AsyncSession,
+    context: TenantContext,
+    mapping_id: uuid.UUID,
+    payload: CrossFrameworkMappingReview,
+) -> CrossFrameworkMappingRead:
+    context.require(PermissionCode.FRAMEWORK_MANAGE)
+    mapping = await _get_cross_mapping(session, context, mapping_id)
+    if mapping.status != MappingApprovalStatus.PENDING.value:
+        raise AppError(409, "conflict", "This cross-framework mapping has already been reviewed.")
+    mapping.status = payload.status.value
+    mapping.review_note = payload.review_note
+    mapping.reviewed_by_membership_id = context.membership_id
+    mapping.reviewed_at = datetime.now(UTC)
+    await session.flush()
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, FrameworkAuditAction.CROSS_MAPPING_REVIEWED),
+        entity_type="cross_framework_mapping",
+        entity_id=mapping.id,
+        metadata={
+            "status": mapping.status,
+            "reviewed_by_membership_id": str(context.membership_id),
+        },
+    )
+    await session.refresh(mapping)
+    result = (await _cross_mapping_reads(session, [mapping]))[0]
+    await session.commit()
+    return result

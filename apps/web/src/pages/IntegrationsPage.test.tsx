@@ -98,6 +98,59 @@ describe("IntegrationsPage", () => {
     expect(document.body.textContent).not.toContain("synthetic-secret-value");
   });
 
+  it("creates an integration with a sync schedule and shows its next sync", async () => {
+    const { fetchMock } = stubIntegrationsApi();
+    const { user } = renderApp(["/integrations"]);
+
+    await screen.findByRole("region", { name: "Integrations table" });
+    await user.click(screen.getByRole("button", { name: "Add integration" }));
+    const form = await screen.findByRole("form", { name: "Create integration" });
+    await user.selectOptions(within(form).getByLabelText("Connector"), "okta");
+    await user.type(within(form).getByLabelText("Integration name"), "Synthetic Okta schedule");
+    await user.type(within(form).getByLabelText("API key"), "synthetic-okta-key");
+    await user.type(within(form).getByLabelText("Sync interval (minutes)"), "30");
+    await user.click(within(form).getByRole("button", { name: "Create integration" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Synthetic Okta schedule" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Sync schedule")).toBeInTheDocument();
+    expect(screen.getByText(/Every 30 min/)).toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/api/v1/integrations?") && (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      const body = JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>;
+      expect(body.sync_interval_minutes).toBe(30);
+    });
+  });
+
+  it("shows a validation message for an out-of-range sync interval", async () => {
+    const { fetchMock } = stubIntegrationsApi();
+    const { user } = renderApp(["/integrations"]);
+
+    await screen.findByRole("region", { name: "Integrations table" });
+    await user.click(screen.getByRole("button", { name: "Add integration" }));
+    const form = await screen.findByRole("form", { name: "Create integration" });
+    await user.selectOptions(within(form).getByLabelText("Connector"), "okta");
+    await user.type(within(form).getByLabelText("Integration name"), "Synthetic Okta bad schedule");
+    await user.type(within(form).getByLabelText("API key"), "synthetic-okta-key");
+    await user.type(within(form).getByLabelText("Sync interval (minutes)"), "4");
+    await user.click(within(form).getByRole("button", { name: "Create integration" }));
+
+    expect(
+      await screen.findByText("Sync interval must be a whole number between 5 and 10080 minutes."),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).includes("/api/v1/integrations?") && (init?.method ?? "GET") === "POST",
+      ),
+    ).toBe(false);
+  });
+
   it("shows a validation message when the integration name is blank", async () => {
     const { fetchMock } = stubIntegrationsApi();
     const { user } = renderApp(["/integrations"]);

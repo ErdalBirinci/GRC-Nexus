@@ -8,6 +8,7 @@ cannot be decrypted inside another tenant.
 import base64
 import binascii
 import os
+import re
 from dataclasses import dataclass
 
 from cryptography.exceptions import InvalidTag
@@ -41,6 +42,51 @@ def decode_encryption_key(key: SecretStr | str) -> bytes:
 
 def tenant_aad(tenant_id: object) -> bytes:
     return f"grc-nexus:integration:{tenant_id}".encode()
+
+
+_KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+
+
+def load_keyring(
+    keyring: SecretStr | str | None,
+    legacy_key: SecretStr | str | None,
+    active_key_id: str = "v1",
+) -> tuple[dict[str, str], str]:
+    """Return validated ``key_id -> base64 key`` entries and the active key ID.
+
+    ``INTEGRATION_ENCRYPTION_KEYS`` accepts comma-separated ``id:base64key`` entries.
+    When it is absent, ``INTEGRATION_ENCRYPTION_KEY`` is used under ``active_key_id``.
+    """
+
+    normalized_active = active_key_id.strip()
+    if not _KEY_ID_PATTERN.fullmatch(normalized_active):
+        raise SecretBoxError("Encryption key IDs must be short ASCII tokens.")
+    raw_keyring = keyring.get_secret_value() if isinstance(keyring, SecretStr) else keyring
+    entries: dict[str, str] = {}
+    if raw_keyring is not None and raw_keyring.strip():
+        for raw_item in raw_keyring.split(","):
+            item = raw_item.strip()
+            if not item or ":" not in item:
+                raise SecretBoxError("Encryption keyring entries must use id:base64key format.")
+            key_id, encoded = item.split(":", 1)
+            key_id = key_id.strip()
+            encoded = encoded.strip()
+            if not _KEY_ID_PATTERN.fullmatch(key_id):
+                raise SecretBoxError("Encryption key IDs must be short ASCII tokens.")
+            if key_id in entries:
+                raise SecretBoxError("Encryption keyring contains duplicate key IDs.")
+            decode_encryption_key(encoded)
+            entries[key_id] = encoded
+    else:
+        raw_legacy = (
+            legacy_key.get_secret_value() if isinstance(legacy_key, SecretStr) else legacy_key
+        )
+        if raw_legacy is not None and raw_legacy.strip():
+            decode_encryption_key(raw_legacy)
+            entries[normalized_active] = raw_legacy.strip()
+    if normalized_active not in entries:
+        raise SecretBoxError("The active encryption key ID must exist in the keyring.")
+    return entries, normalized_active
 
 
 def encrypt_secret(

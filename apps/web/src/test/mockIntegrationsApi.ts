@@ -119,6 +119,10 @@ const connectors: Connector[] = [
   },
 ];
 
+function nextSyncAt(minutes: number): string {
+  return new Date(new Date("2026-12-26T10:00:00Z").getTime() + minutes * 60_000).toISOString();
+}
+
 const seededIntegration: Integration = {
   id: "d1d1d1d1-d1d1-41d1-81d1-000000000001",
   connector_key: "entra-id",
@@ -137,6 +141,8 @@ const seededIntegration: Integration = {
   last_test_message: "Demonstration record: simulation only, no external service was contacted.",
   last_sync_status: "completed",
   last_sync_at: "2026-12-20T09:05:00Z",
+  sync_interval_minutes: null,
+  next_sync_at: null,
   sync_count: 1,
   created_by: adminRef,
   created_at: "2026-12-20T09:00:00Z",
@@ -233,6 +239,7 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
         description: string | null;
         config: Record<string, string>;
         credentials: Record<string, string>;
+        sync_interval_minutes?: number | null;
       };
       const connector = connectors.find((item) => item.key === body.connector_key);
       if (!connector) {
@@ -263,6 +270,8 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
         last_test_message: null,
         last_sync_status: "never",
         last_sync_at: null,
+        sync_interval_minutes: body.sync_interval_minutes ?? null,
+        next_sync_at: body.sync_interval_minutes ? nextSyncAt(body.sync_interval_minutes) : null,
         sync_count: 0,
         created_by: adminRef,
         created_at: "2026-12-26T10:00:00Z",
@@ -353,10 +362,18 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
         status?: "active" | "inactive";
         config?: Record<string, string>;
         credentials?: Record<string, string>;
+        sync_interval_minutes?: number | null;
       };
       if (body.name !== undefined) target.name = body.name;
       if (body.description !== undefined) target.description = body.description;
       if (body.status !== undefined) target.status = body.status;
+      if (body.sync_interval_minutes !== undefined) {
+        target.sync_interval_minutes = body.sync_interval_minutes;
+      }
+      target.next_sync_at =
+        target.status === "active" && target.sync_interval_minutes
+          ? nextSyncAt(target.sync_interval_minutes)
+          : null;
       if (body.config !== undefined) target.config = body.config;
       if (body.credentials !== undefined) {
         target.has_credentials = Object.keys(body.credentials).length > 0;

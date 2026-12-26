@@ -4,6 +4,9 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Button } from "../components/Button";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { LanguageToggle } from "../i18n/LanguageToggle";
+import type { MessageKey } from "../i18n/messages";
+import { useI18n } from "../i18n/useI18n";
 import { cn } from "../lib/cn";
 import { useAuthSession } from "./useAuthSession";
 import { useLogout } from "./useLogout";
@@ -11,31 +14,31 @@ import { useLogout } from "./useLogout";
 const MOBILE_LAYOUT_QUERY = "(max-width: 960px)";
 
 const administrationLinks = [
-  { to: "/administration/memberships", label: "Memberships" },
-  { to: "/administration/invitations", label: "Invitations" },
-  { to: "/administration/failed-addresses", label: "Failed addresses" },
-  { to: "/administration/roles", label: "Roles" },
-  { to: "/administration/audit-events", label: "Audit events" },
-] as const;
+  { to: "/administration/memberships", labelKey: "navMemberships" },
+  { to: "/administration/invitations", labelKey: "navInvitations" },
+  { to: "/administration/failed-addresses", labelKey: "navFailedAddresses" },
+  { to: "/administration/roles", labelKey: "navRoles" },
+  { to: "/administration/audit-events", labelKey: "navAuditEvents" },
+] as const satisfies ReadonlyArray<{ to: string; labelKey: MessageKey }>;
 
-function pageLabelForPath(pathname: string): string {
+function pageLabelForPath(pathname: string, t: (key: MessageKey) => string): string {
   if (pathname.startsWith("/my-work")) {
-    return "My Work";
+    return t("navMyWork");
   }
   if (pathname.startsWith("/reports")) {
-    return "Reports";
+    return t("navReports");
   }
   if (pathname.startsWith("/controls")) {
-    return "ISMS & Controls";
+    return t("navControls");
   }
   if (pathname.startsWith("/risks")) {
-    return "Risk Management";
+    return t("navRisks");
   }
   if (pathname.startsWith("/evidence")) {
-    return "Evidence";
+    return t("navEvidence");
   }
   if (pathname.startsWith("/documents")) {
-    return "Documents";
+    return t("navDocuments");
   }
   if (pathname.startsWith("/integrations")) {
     return "Integration Hub";
@@ -46,47 +49,56 @@ function pageLabelForPath(pathname: string): string {
   if (pathname.startsWith("/automations")) {
     return "Automation Engine";
   }
+  if (pathname.startsWith("/governance")) {
+    return t("navGovernance");
+  }
+  if (pathname.startsWith("/remediation")) {
+    return "Remediation SLA";
+  }
+  if (pathname.startsWith("/search")) {
+    return t("navSearch");
+  }
   if (pathname.startsWith("/audits")) {
-    return "Audits";
+    return t("navAudits");
   }
   if (pathname.startsWith("/actions")) {
-    return "Actions";
+    return t("navActions");
   }
   if (pathname.startsWith("/assets")) {
-    return "Assets";
+    return t("navAssets");
   }
   if (pathname.startsWith("/vendors")) {
-    return "Vendors";
+    return t("navVendors");
   }
   if (pathname.startsWith("/notifications")) {
-    return "Notifications";
+    return t("navNotifications");
   }
   if (pathname.startsWith("/ai")) {
-    return "AI assistant";
+    return t("navAi");
   }
   if (pathname.startsWith("/profile")) {
-    return "Profile";
+    return t("navProfile");
   }
   if (pathname.startsWith("/administration/memberships")) {
-    return "Memberships";
+    return t("navMemberships");
   }
   if (pathname.startsWith("/administration/invitations")) {
-    return "Invitations";
+    return t("navInvitations");
   }
   if (pathname.startsWith("/administration/failed-addresses")) {
-    return "Failed addresses";
+    return t("navFailedAddresses");
   }
   if (pathname === "/invitations/accept") {
     return "Accept invitation";
   }
   if (pathname.startsWith("/administration/roles")) {
-    return "Roles";
+    return t("navRoles");
   }
   if (pathname.startsWith("/administration/audit-events")) {
-    return "Audit events";
+    return t("navAuditEvents");
   }
   if (pathname.startsWith("/administration")) {
-    return "Administration";
+    return t("administration");
   }
   if (pathname === "/login") {
     return "Sign in";
@@ -506,6 +518,7 @@ function MenuIcon({ open }: { open: boolean }) {
 
 export function AppShell() {
   const location = useLocation();
+  const { t } = useI18n();
   const { data: session, unauthenticated } = useAuthSession();
   const { logout, isPending: signingOut, error: logoutError, reset: resetLogout } = useLogout();
   const isLoginPage = location.pathname === "/login";
@@ -560,25 +573,25 @@ export function AppShell() {
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content" inert={drawerOpen ? true : undefined}>
-        Skip to main content
+        {t("skipToContent")}
       </a>
 
       <aside
         ref={sidebarRef}
         id="primary-navigation"
         className={cn("sidebar", drawerOpen && "is-open")}
-        aria-label="Primary navigation"
+        aria-label={t("primaryNavigation")}
       >
         <div className="sidebar-brand">
           <BrandMark />
           <div>
-            <p className="brand-name">GRC Nexus</p>
-            <p className="brand-subtitle">Governance workspace</p>
+            <p className="brand-name">{t("appName")}</p>
+            <p className="brand-subtitle">{t("appSubtitle")}</p>
           </div>
         </div>
 
-        <nav className="sidebar-nav" aria-label="Workspace modules">
-          <p className="nav-section-label">Workspace</p>
+        <nav className="sidebar-nav" aria-label={t("primaryNavigation")}>
+          <p className="nav-section-label">{t("workspace")}</p>
           <ul className="nav-list">
             <li>
               <NavLink
@@ -590,7 +603,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <OverviewIcon />
                 </span>
-                <span>Overview</span>
+                <span>{t("navOverview")}</span>
               </NavLink>
             </li>
             <li>
@@ -602,7 +615,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <MyWorkIcon />
                 </span>
-                <span>My Work</span>
+                <span>{t("navMyWork")}</span>
               </NavLink>
             </li>
             <li>
@@ -614,7 +627,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ReportsIcon />
                 </span>
-                <span>Reports</span>
+                <span>{t("navReports")}</span>
               </NavLink>
             </li>
             <li>
@@ -626,7 +639,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ControlsIcon />
                 </span>
-                <span>ISMS &amp; Controls</span>
+                <span>{t("navControls")}</span>
               </NavLink>
             </li>
             <li>
@@ -638,7 +651,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <RisksIcon />
                 </span>
-                <span>Risk Management</span>
+                <span>{t("navRisks")}</span>
               </NavLink>
             </li>
             <li>
@@ -650,7 +663,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <EvidenceIcon />
                 </span>
-                <span>Evidence</span>
+                <span>{t("navEvidence")}</span>
               </NavLink>
             </li>
             <li>
@@ -662,7 +675,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <DocumentsIcon />
                 </span>
-                <span>Documents</span>
+                <span>{t("navDocuments")}</span>
               </NavLink>
             </li>
             <li>
@@ -674,7 +687,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="integrations" />
                 </span>
-                <span>Integrations</span>
+                <span>{t("navIntegrations")}</span>
               </NavLink>
             </li>
             <li>
@@ -686,7 +699,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="privacy" />
                 </span>
-                <span>Privacy</span>
+                <span>{t("navPrivacy")}</span>
               </NavLink>
             </li>
             <li>
@@ -698,7 +711,43 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="automations" />
                 </span>
-                <span>Automation</span>
+                <span>{t("navAutomations")}</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/governance"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <AuditsIcon />
+                </span>
+                <span>{t("navGovernance")}</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/remediation"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ActionsIcon />
+                </span>
+                <span>{t("navRemediation")}</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/search"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ReportsIcon />
+                </span>
+                <span>{t("navSearch")}</span>
               </NavLink>
             </li>
             <li>
@@ -710,7 +759,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <AuditsIcon />
                 </span>
-                <span>Audits</span>
+                <span>{t("navAudits")}</span>
               </NavLink>
             </li>
             <li>
@@ -722,7 +771,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ActionsIcon />
                 </span>
-                <span>Actions</span>
+                <span>{t("navActions")}</span>
               </NavLink>
             </li>
             <li>
@@ -734,7 +783,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="assets" />
                 </span>
-                <span>Assets</span>
+                <span>{t("navAssets")}</span>
               </NavLink>
             </li>
             <li>
@@ -746,7 +795,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="vendors" />
                 </span>
-                <span>Vendors</span>
+                <span>{t("navVendors")}</span>
               </NavLink>
             </li>
             <li>
@@ -758,7 +807,7 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="notifications" />
                 </span>
-                <span>Notifications</span>
+                <span>{t("navNotifications")}</span>
               </NavLink>
             </li>
             <li>
@@ -770,12 +819,12 @@ export function AppShell() {
                 <span className="nav-icon">
                   <ModuleIcon kind="ai" />
                 </span>
-                <span>AI assistant</span>
+                <span>{t("navAi")}</span>
               </NavLink>
             </li>
           </ul>
 
-          <p className="nav-section-label nav-section-spaced">Administration</p>
+          <p className="nav-section-label nav-section-spaced">{t("administration")}</p>
           <ul className="nav-list" aria-label="Administration">
             {administrationLinks.map((link) => {
               const Icon = administrationIcons[link.to];
@@ -789,7 +838,7 @@ export function AppShell() {
                     <span className="nav-icon">
                       <Icon />
                     </span>
-                    <span>{link.label}</span>
+                    <span>{t(link.labelKey)}</span>
                   </NavLink>
                 </li>
               );
@@ -834,7 +883,7 @@ export function AppShell() {
               <span className="topbar-separator" aria-hidden="true">
                 /
               </span>
-              <span className="topbar-page">{pageLabelForPath(location.pathname)}</span>
+              <span className="topbar-page">{pageLabelForPath(location.pathname, t)}</span>
             </div>
           </div>
           <div className="topbar-actions">
@@ -858,6 +907,7 @@ export function AppShell() {
                 Sign in
               </Link>
             ) : null}
+            <LanguageToggle />
             <ThemeToggle />
           </div>
         </header>

@@ -689,6 +689,51 @@ export function stubRiskApi(options: RiskApiOptions = {}) {
       return Promise.resolve(jsonResponse(treatment));
     }
 
+    if (path === "/api/v1/imports/risks" && method === "POST") {
+      const body = JSON.parse(bodyText) as { csv_text: string; dry_run?: boolean };
+      const lines = body.csv_text.trim().split(/\r?\n/).filter(Boolean);
+      const header = (lines[0] ?? "").toLowerCase();
+      if (!header.includes("risk_code") || !header.includes("title")) {
+        return Promise.resolve(
+          fail({
+            status: 422,
+            code: "validation_error",
+            message: "CSV header is missing required columns: risk_code, title.",
+          }),
+        );
+      }
+      const total = Math.max(0, lines.length - 1);
+      const dryRun = body.dry_run !== false;
+      return Promise.resolve(
+        jsonResponse({
+          total_rows: total,
+          created: dryRun ? 0 : total,
+          dry_run: dryRun,
+          errors: [],
+        }),
+      );
+    }
+    if (path === "/api/v1/imports/risks/template.xlsx" && method === "GET") {
+      return Promise.resolve(
+        new Response(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          },
+        }),
+      );
+    }
+    if (path === "/api/v1/imports/risks/export.xlsx" && method === "GET") {
+      return Promise.resolve(
+        new Response(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          },
+        }),
+      );
+    }
+
     return Promise.reject(new Error(`Unexpected request in test: ${method} ${urlString}`));
   });
 

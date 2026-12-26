@@ -37,14 +37,17 @@ APP_TEST_PASSWORD = "rls_test_only_not_a_secret"
 _TRUNCATE_SQL = text(
     "TRUNCATE TABLE api_rate_limits, application_metrics, action_evidence_links, "
     "action_comments, actions, findings, audit_tests, audit_controls, audits, "
-    "quarantined_uploads, document_versions, documents, evidence_versions, "
+    "quarantined_uploads, document_versions, documents, evidence_links, evidence_versions, "
     "evidence_items, risk_status_history, "
     "risk_treatments, risk_controls, risk_acceptances, "
     "risks, risk_categories, soa_entries, control_status_history, control_assessments, "
-    "control_requirement_mappings, controls, requirements, frameworks, audit_events, "
+    "control_requirement_mappings, controls, requirements, frameworks, audit_outbox, "
+    "audit_events, framework_versions, cross_framework_mappings, "
     "notifications, approval_requests, report_schedule_runs, report_schedules, "
+    "job_queue, remediation_escalations, ai_systems, regulatory_updates, "
     "automation_run_steps, automation_runs, automation_workflows, "
     "integration_sync_runs, integrations, "
+    "privacy_breaches, privacy_transfers, privacy_consents, "
     "data_subject_requests, dpias, processing_activities, "
     "ai_drafts, vendor_assessments, vendors, assets, "
     "membership_roles, role_permissions, invitation_email_rate_limits, "
@@ -157,6 +160,7 @@ async def phase1_data(
 ) -> dict[str, Any]:
     outcomes = await run_all_seeds(owner_session_factory)
     assert [outcome.status for outcome in outcomes] == [
+        "applied",
         "applied",
         "applied",
         "applied",

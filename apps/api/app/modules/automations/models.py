@@ -20,9 +20,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base import Base
 
-TRIGGER_TYPES = "'manual', 'integration_sync_completed', 'integration_sync_failed'"
+TRIGGER_TYPES = "'manual', 'integration_sync_completed', 'integration_sync_failed', 'scheduled'"
 WORKFLOW_STATUSES = "'active', 'inactive'"
-RUN_TRIGGERS = "'manual', 'integration_sync', 'retry'"
+RUN_TRIGGERS = "'manual', 'integration_sync', 'retry', 'scheduled'"
 RUN_STATUSES = "'running', 'completed', 'failed'"
 STEP_STATUSES = "'succeeded', 'failed', 'skipped'"
 
@@ -34,6 +34,15 @@ class AutomationWorkflow(Base):
         CheckConstraint("name <> ''", name="name_not_blank"),
         CheckConstraint(f"trigger_type IN ({TRIGGER_TYPES})", name="trigger_type_valid"),
         CheckConstraint(f"status IN ({WORKFLOW_STATUSES})", name="status_valid"),
+        CheckConstraint(
+            "schedule_interval_minutes IS NULL OR "
+            "(schedule_interval_minutes >= 5 AND schedule_interval_minutes <= 10080)",
+            name="schedule_interval_valid",
+        ),
+        CheckConstraint(
+            "trigger_type <> 'scheduled' OR schedule_interval_minutes IS NOT NULL",
+            name="scheduled_requires_interval",
+        ),
         CheckConstraint(
             "trigger_type <> 'manual' OR integration_id IS NULL",
             name="manual_trigger_has_no_integration",
@@ -68,6 +77,7 @@ class AutomationWorkflow(Base):
         Index("ix_automation_workflows_tenant_trigger", "tenant_id", "trigger_type"),
         Index("ix_automation_workflows_tenant_integration", "tenant_id", "integration_id"),
         Index("ix_automation_workflows_tenant_creator", "tenant_id", "created_by_membership_id"),
+        Index("ix_automation_workflows_tenant_next_run", "tenant_id", "next_run_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -77,6 +87,8 @@ class AutomationWorkflow(Base):
     trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)
     integration_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     recipient_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    schedule_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="active", server_default="active"
     )

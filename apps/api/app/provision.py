@@ -61,6 +61,8 @@ _ADDITIONAL_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "integration.read",
         "privacy.read",
         "automation.read",
+        "remediation.read",
+        "governance.read",
     ),
     "Member": (
         "framework.read",
@@ -74,6 +76,8 @@ _ADDITIONAL_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "integration.read",
         "privacy.read",
         "automation.read",
+        "remediation.read",
+        "governance.read",
     ),
 }
 

@@ -300,14 +300,18 @@ authenticated data, `INTEGRATION_ENCRYPTION_KEY`), connection tests, manual sync
 audit events, and a connector health/last-sync view. Only `generic-rest` performs live read-only
 GET requests: targets must be https, listed in `INTEGRATION_ALLOWED_HOSTS` and resolve only to
 public addresses; responses are bounded in size, redirects are not followed and only a summary is
-stored. Every other connector is an explicitly labeled simulation shell that stores configuration
-and credentials but never contacts the external service; its test and sync results are marked
-`simulated` with `verified=false`. Seed manifest `phase10-integration-hub` (`phase10.1`) adds three
-synthetic demonstration connections and one simulated sync. Out of scope for this slice:
-per-connector live implementations (OAuth authorization flow, API-specific pagination and
-normalization), scheduled/automatic syncs, inbound webhooks and workflow triggers other than
-Integration Hub sync completion or failure. This is the first slice of the Integration Hub and
-shared automation foundation, not the complete module.
+stored. The follow-up connector framework adds optional OAuth2 client-credentials tokens (token
+URL validated by the same allowlist/SSRF rules), bounded `Link`/JSON pagination
+(`INTEGRATION_MAX_PAGES`, `INTEGRATION_MAX_RECORDS`), per-run rate limiting with one bounded 429
+retry (`INTEGRATION_RATE_LIMIT_PER_MINUTE`, `INTEGRATION_MAX_RETRY_AFTER_SECONDS`), and shared
+canonical record normalization for sync summaries. Every other connector is an explicitly labeled
+simulation shell that stores configuration and credentials but never contacts the external
+service; its test and sync results are marked `simulated` with `verified=false`. Seed manifest
+`phase10-integration-hub` (`phase10.1`) adds three synthetic demonstration connections and one
+simulated sync. Still out of scope: interactive OAuth authorization-code consent, provider-specific
+live connectors and normalization mappings, inbound webhooks and workflow triggers other than
+Integration Hub sync completion or failure, scheduled/manual runs. This is the first slice of the
+Integration Hub and shared automation foundation, not the complete module.
 
 ## 9.3 Phase 12 — Privacy Operations (implemented slice)
 
@@ -344,6 +348,35 @@ triggers, event bus, approval and human-task steps, parallel/branching steps, ex
 and a separate worker. The module inventory and gap analysis for the broader consolidation brief
 is in [PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
 
+## 9.5 Phase 13 follow-up slices (implemented in working tree)
+
+Follow-up migrations `0027_privacy_extensions` through `0034_key_rotation` add the items above
+that were previously listed as gaps:
+
+- Evidence links to risks, vendors, processing activities and audits (`0028_evidence_links`).
+- Privacy breach, transfer and consent registers plus configurable DSR `due_days` 7–90
+  (`0027_privacy_extensions`).
+- Unified remediation SLA escalation scan and `/remediation` page (`0029_remediation_sla`).
+- Durable `job_queue`, integration/workflow schedules, scheduled workflow trigger and the
+  separate `python -m app.worker` process (`0030_durable_jobs`).
+- Framework versions, cross-framework mapping approval/review and `framework.manage`
+  (`0031_framework_versioning`).
+- AI system and regulatory update registers with `governance.read/manage`
+  (`0032_governance_registers`).
+- Audit outbox trigger and operator shipper CLI with local JSONL/HTTPS sinks (ADR-009,
+  `0033_audit_shipping`).
+- Integration credential keyring and rotation CLI (`0034_key_rotation`); Generic REST connector
+  framework with OAuth2 client-credentials tokens, bounded pagination, per-run rate limiting/429
+  retry and shared record normalization.
+- Permission-filtered global search, CSV import/XLSX templates and exports for controls/risks,
+  `/search` and `/governance` pages, partial `en`/`tr` shell/navigation i18n and durable
+  `operations` health metrics.
+
+Still not implemented: provider-specific live connectors and interactive OAuth consent,
+  automated regulatory feeds, document/DPA
+analysis, workflow approval/external actions, full module translation, native mobile app and a
+provisioned independent audit collector. Synthetic data only; production gates remain.
+
 ## 10. Future roadmap (not MVP commitments)
 
 ### Compliance Intelligence
@@ -376,7 +409,7 @@ is in [PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
 - Licensing and subscription management.
 - Dedicated tenant deployments.
 - Customer-managed deployment profile.
-- Integration marketplace or connector framework.
+- Integration marketplace and additional live provider connectors.
 - Multilingual UI.
 
 ## 11. Suggested sprint sequence

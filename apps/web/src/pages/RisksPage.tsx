@@ -38,6 +38,7 @@ import { Alert } from "../components/Alert";
 import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { RegisterImportPanel } from "../components/RegisterImportPanel";
 import { StatusBadge } from "../components/StatusBadge";
 
 type BadgeTone = "neutral" | "success" | "warning" | "info";
@@ -1295,6 +1296,14 @@ export function RisksPage() {
                     )}
                   </div>
                 </Card>
+
+                <RegisterImportPanel
+                  organizationId={organizationId}
+                  csrfToken={csrfToken}
+                  kind="risks"
+                  title="Risks"
+                  invalidateKey="risks"
+                />
 
                 <Card aria-labelledby="risk-list-heading">
                   <div className="card-header">

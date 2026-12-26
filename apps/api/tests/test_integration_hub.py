@@ -15,6 +15,7 @@ from app.core.secret_box import (
     SecretBoxError,
     decrypt_secret,
     encrypt_secret,
+    load_keyring,
     tenant_aad,
 )
 from app.modules.integrations import connectors
@@ -35,6 +36,7 @@ from app.modules.integrations.connectors import (
     RestResponse,
     RestTarget,
 )
+from app.modules.integrations.schemas import IntegrationCreate, IntegrationUpdate
 
 DATABASE_URL = "postgresql+asyncpg://grc_nexus:test_only_not_a_secret@db.test:5432/grc_nexus"
 
@@ -199,6 +201,25 @@ def test_secret_box_round_trip_is_tenant_bound_and_tamper_evident() -> None:
         decrypt_secret(encrypted, make_key(), aad=tenant_aad(tenant_a))
     with pytest.raises(SecretBoxError):
         encrypt_secret("x", "not-base64!")
+
+
+def test_keyring_supports_legacy_key_and_rotation_entries() -> None:
+    legacy = make_key()
+    keys, active = load_keyring(None, legacy, "v1")
+    assert active == "v1"
+    assert keys == {"v1": legacy}
+    assert load_keyring(f"v1:{legacy}, v2:{make_key()}", legacy, "v2")[1] == "v2"
+    with pytest.raises(SecretBoxError, match="duplicate"):
+        load_keyring(f"v1:{legacy},v1:{legacy}", None, "v1")
+    with pytest.raises(SecretBoxError, match="active"):
+        load_keyring(f"v1:{legacy}", None, "v2")
+    with pytest.raises(SecretBoxError, match="id:base64key"):
+        load_keyring("not-a-keyring", None, "v1")
+    with pytest.raises(ValidationError, match="INTEGRATION_ENCRYPTION_KEYS"):
+        make_settings(
+            integration_encryption_keys=f"v1:{legacy}",
+            integration_active_key_id="missing",
+        )
 
 
 def test_settings_reject_invalid_encryption_key_and_allowed_hosts() -> None:
@@ -510,3 +531,335 @@ async def test_rest_outcomes_and_simulation_outcomes_are_truthful() -> None:
 def test_rest_response_dataclass_exposes_no_credentials() -> None:
     response = RestResponse(status_code=200, json_body={}, byte_count=2, content_type="text")
     assert "synthetic-bearer-value" not in repr(response)
+
+
+def test_rest_credentials_validate_oauth_client_credentials() -> None:
+    rest = get_connector("generic-rest")
+    oauth = {
+        "oauth_client_id": "synthetic-client",
+        "oauth_client_secret": "synthetic-secret",
+        "oauth_token_url": "https://auth.example.test/oauth2/token",
+        "oauth_scope": "records.read",
+    }
+    assert validate_credentials(rest, oauth) == oauth
+    with pytest.raises(ConnectorConfigError, match="OAuth client credentials require"):
+        validate_credentials(rest, {"oauth_client_id": "synthetic-client"})
+    with pytest.raises(ConnectorConfigError, match="only one REST authentication"):
+        validate_credentials(
+            rest,
+            {**oauth, "bearer_token": "synthetic-token"},
+        )
+    with pytest.raises(ConnectorConfigError, match="OAuth token URL"):
+        validate_credentials(
+            rest,
+            {**oauth, "oauth_token_url": "http://auth.example.test/oauth2/token"},
+        )
+    with pytest.raises(ConnectorConfigError, match="OAuth scope requires"):
+        validate_credentials(rest, {"oauth_scope": "records.read"})
+
+
+@pytest.mark.asyncio
+async def test_rest_url_validation_allows_query_only_for_pagination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = make_settings(integration_allowed_hosts="api.example.test, auth.example.test")
+
+    async def public_hosts(host: str, port: int) -> list[str]:
+        del port
+        assert host in {"api.example.test", "auth.example.test"}
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(connectors, "_resolve_hosts", public_hosts)
+    target = await connectors.ensure_allowed_rest_url(
+        "https://api.example.test/v1/records?page=2&limit=10", settings
+    )
+    assert target.url == "https://api.example.test/v1/records?page=2&limit=10"
+    assert "page=2&limit=10" in target.connect_url
+    for bad_url in (
+        "http://api.example.test/v1/records?page=2",
+        "https://user:pass@api.example.test/v1/records?page=2",
+        "https://api.example.test/v1/records?page=2#fragment",
+        "https://unlisted.example.test/v1/records?page=2",
+    ):
+        with pytest.raises(ConnectorBlockedError):
+            await connectors.ensure_allowed_rest_url(bad_url, settings)
+    with pytest.raises(ConnectorBlockedError, match="query"):
+        await connectors.ensure_allowed_oauth_token_target(
+            "https://auth.example.test/oauth2/token?extra=1", settings
+        )
+
+
+@pytest.mark.asyncio
+async def test_rest_oauth_client_credentials_fetches_token_and_uses_bearer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = make_settings(
+        integration_allowed_hosts="api.example.test, auth.example.test",
+        integration_rate_limit_per_minute=0,
+    )
+
+    async def public_hosts(host: str, port: int) -> list[str]:
+        del port
+        assert host in {"api.example.test", "auth.example.test"}
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(connectors, "_resolve_hosts", public_hosts)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        host_header = request.headers["host"]
+        if host_header == "auth.example.test":
+            assert request.method == "POST"
+            body = request.content.decode("ascii")
+            assert "grant_type=client_credentials" in body
+            assert "client_id=synthetic-client" in body
+            assert "client_secret=synthetic-secret" in body
+            assert "scope=records.read" in body
+            return httpx.Response(
+                200,
+                json={"access_token": "synthetic-access-token", "token_type": "Bearer"},
+            )
+        assert request.method == "GET"
+        assert request.headers["authorization"] == "Bearer synthetic-access-token"
+        return httpx.Response(200, json={"items": [{"id": "record-1", "title": "Synthetic"}]})
+
+    credentials = {
+        "oauth_client_id": "synthetic-client",
+        "oauth_client_secret": "synthetic-secret",
+        "oauth_token_url": "https://auth.example.test/oauth2/token",
+        "oauth_scope": "records.read",
+    }
+    transport = httpx.MockTransport(handler)
+    passed = await connectors.run_rest_test(
+        _target("/v1/records"), credentials, settings, transport=transport
+    )
+    assert passed.outcome == "passed"
+    assert passed.verified is True
+    assert [request.method for request in seen] == ["POST", "GET"]
+
+    synced = await connectors.run_rest_sync(
+        _target("/v1/records"), credentials, settings, transport=transport
+    )
+    assert synced.status == "completed"
+    assert synced.records_fetched == 1
+
+    def denied_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(401, json={"error": "invalid_client"})
+
+    failed = await connectors.run_rest_test(
+        _target("/v1/records"),
+        credentials,
+        settings,
+        transport=httpx.MockTransport(denied_handler),
+    )
+    assert failed.outcome == "failed"
+    assert failed.verified is False
+    assert failed.message == "OAuth token request failed with HTTP 401."
+    assert "synthetic-secret" not in failed.message
+
+
+@pytest.mark.asyncio
+async def test_rest_sync_paginates_normalizes_and_retries_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = make_settings(
+        integration_max_pages=5,
+        integration_max_records=100,
+        integration_rate_limit_per_minute=0,
+        integration_max_retry_after_seconds=0,
+    )
+
+    async def public_hosts(host: str, port: int) -> list[str]:
+        del port
+        assert host == "api.example.test"
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(connectors, "_resolve_hosts", public_hosts)
+    seen_urls: list[str] = []
+    rate_limited = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal rate_limited
+        seen_urls.append(str(request.url))
+        if not rate_limited:
+            rate_limited = True
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        if "page=2" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"items": [{"id": "2", "name": "Second", "state": "open"}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": 1,
+                        "title": "First",
+                        "status": "active",
+                        "owner": "Avery",
+                        "updated_at": "2026-01-01T00:00:00Z",
+                        "extra": "kept",
+                        "nested": {"skipped": True},
+                    },
+                    {"id": 2, "title": "Second"},
+                ]
+            },
+            headers={"Link": '<https://api.example.test/v1/records?page=2>; rel="next"'},
+        )
+
+    outcome = await connectors.run_rest_sync(
+        _target("/v1/records"),
+        {},
+        settings,
+        transport=httpx.MockTransport(handler),
+        connector=get_connector("generic-rest"),
+    )
+    assert outcome.status == "completed"
+    assert outcome.records_fetched == 3
+    assert len(seen_urls) == 3
+    assert "page=2" in seen_urls[2]
+    assert outcome.summary["pages_fetched"] == 2
+    assert outcome.summary["truncated"] is False
+    assert outcome.summary["normalized_count"] == 3
+    assert outcome.summary["normalized_fields"] == [
+        "attributes",
+        "external_id",
+        "owner",
+        "status",
+        "title",
+        "updated_at",
+    ]
+    assert outcome.summary["normalization_version"] == connectors.NORMALIZATION_VERSION
+
+
+@pytest.mark.asyncio
+async def test_rest_sync_truncates_and_rejects_unsafe_pagination_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = make_settings(
+        integration_max_records=1,
+        integration_rate_limit_per_minute=0,
+        integration_max_retry_after_seconds=0,
+    )
+
+    async def public_hosts(host: str, port: int) -> list[str]:
+        del port
+        assert host == "api.example.test"
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(connectors, "_resolve_hosts", public_hosts)
+
+    def truncating_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"id": 1}, {"id": 2}],
+                "next": "https://api.example.test/v1/records?page=2",
+            },
+        )
+
+    truncated = await connectors.run_rest_sync(
+        _target("/v1/records"),
+        {},
+        settings,
+        transport=httpx.MockTransport(truncating_handler),
+    )
+    assert truncated.status == "completed"
+    assert truncated.records_fetched == 1
+    assert truncated.summary["truncated"] is True
+
+    def unsafe_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"id": 1}],
+                "next": "https://unlisted.example.test/v1/records?page=2",
+            },
+        )
+
+    rejected = await connectors.run_rest_sync(
+        _target("/v1/records"),
+        {},
+        settings,
+        transport=httpx.MockTransport(unsafe_handler),
+    )
+    assert rejected.status == "failed"
+    assert rejected.error_message is not None
+    assert "pagination link was rejected" in rejected.error_message
+    assert "INTEGRATION_ALLOWED_HOSTS" in rejected.error_message
+
+
+def test_normalize_record_maps_shared_fields_and_bounds_attributes() -> None:
+    normalized = connectors.normalize_record(
+        {
+            "id": 123,
+            "name": "  Synthetic policy  ",
+            "state": "draft",
+            "owner": "Avery",
+            "modified": "2026-01-02T03:04:05Z",
+            "flag": True,
+            "score": 1.5,
+            "nested": {"skipped": True},
+            "empty": "   ",
+            "long": "x" * 600,
+        },
+        entity_type="read_records",
+    )
+    assert normalized.entity_type == "read_records"
+    assert normalized.external_id == "123"
+    assert normalized.title == "Synthetic policy"
+    assert normalized.status == "draft"
+    assert normalized.owner == "Avery"
+    assert normalized.updated_at == "2026-01-02T03:04:05Z"
+    assert normalized.attributes["flag"] is True
+    assert normalized.attributes["score"] == 1.5
+    assert len(normalized.attributes["long"]) == 500
+    assert "nested" not in normalized.attributes
+    assert "empty" not in normalized.attributes
+
+
+@pytest.mark.asyncio
+async def test_request_rate_limiter_enforces_minimum_interval() -> None:
+    now = [0.0]
+    sleeps: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    limiter = connectors.RequestRateLimiter(60, clock=lambda: now[0], sleep=fake_sleep)
+    await limiter.wait()
+    await limiter.wait()
+    assert sleeps == [pytest.approx(1.0)]
+    disabled = connectors.RequestRateLimiter(0)
+    await disabled.wait()
+    await disabled.wait()
+
+
+def test_schedule_interval_validation() -> None:
+    created = IntegrationCreate(
+        connector_key="entra-id",
+        name="Scheduled directory",
+        sync_interval_minutes=60,
+    )
+    assert created.sync_interval_minutes == 60
+    with pytest.raises(ValidationError):
+        IntegrationCreate(
+            connector_key="entra-id",
+            name="Too frequent",
+            sync_interval_minutes=4,
+        )
+    with pytest.raises(ValidationError):
+        IntegrationCreate(
+            connector_key="entra-id",
+            name="Too rare",
+            sync_interval_minutes=10081,
+        )
+    cleared = IntegrationUpdate(sync_interval_minutes=None)
+    assert cleared.sync_interval_minutes is None
+    assert cleared.model_fields_set == {"sync_interval_minutes"}

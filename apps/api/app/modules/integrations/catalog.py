@@ -117,6 +117,14 @@ def _rest_credentials() -> tuple[ConnectorField, ...]:
         ConnectorField("api_key", "API key sent as X-API-Key", secret=True),
         ConnectorField("basic_username", "Basic auth username"),
         ConnectorField("basic_password", "Basic auth password", secret=True),
+        ConnectorField("oauth_client_id", "OAuth client ID"),
+        ConnectorField("oauth_client_secret", "OAuth client secret", secret=True),
+        ConnectorField(
+            "oauth_token_url",
+            "OAuth token URL",
+            placeholder="https://auth.example.test/oauth2/token",
+        ),
+        ConnectorField("oauth_scope", "OAuth scope"),
     )
 
 
@@ -156,8 +164,10 @@ CONNECTORS: tuple[ConnectorDefinition, ...] = (
         name="Generic REST API",
         category=ConnectorCategory.CUSTOM,
         description=(
-            "Live read-only JSON GET connector. Requests go only to hosts listed in "
-            "INTEGRATION_ALLOWED_HOSTS over https. The response is summarized, not stored."
+            "Live read-only JSON GET connector with optional OAuth2 client-credentials auth, "
+            "bounded link/body pagination and rate limiting. Requests go only to hosts listed "
+            "in INTEGRATION_ALLOWED_HOSTS over https. Responses are normalized and summarized, "
+            "not stored."
         ),
         auth_type=ConnectorAuthType.NONE,
         scopes=(),
@@ -678,10 +688,20 @@ def validate_credentials(
         if field.required and field.key not in cleaned:
             raise ConnectorConfigError(f"{field.label} is required when credentials are provided.")
     if connector.key == "generic-rest":
+        oauth_keys = {"oauth_client_id", "oauth_client_secret", "oauth_token_url"}
+        supplied_oauth = oauth_keys.intersection(cleaned)
+        if supplied_oauth and supplied_oauth != oauth_keys:
+            raise ConnectorConfigError(
+                "OAuth client credentials require oauth_client_id, oauth_client_secret and "
+                "oauth_token_url."
+            )
+        if supplied_oauth and "oauth_scope" in cleaned and not cleaned["oauth_scope"]:
+            raise ConnectorConfigError("OAuth scope must not be blank when provided.")
         methods = [
             "bearer_token" in cleaned,
             "api_key" in cleaned,
             "basic_username" in cleaned or "basic_password" in cleaned,
+            bool(supplied_oauth),
         ]
         if sum(methods) > 1:
             raise ConnectorConfigError("Use only one REST authentication method per integration.")
@@ -689,4 +709,27 @@ def validate_credentials(
             raise ConnectorConfigError(
                 "Basic authentication requires both basic_username and basic_password."
             )
+        if "oauth_scope" in cleaned and not supplied_oauth:
+            raise ConnectorConfigError("OAuth scope requires OAuth client credentials.")
+        if supplied_oauth:
+            parsed = urlsplit(cleaned["oauth_token_url"])
+            try:
+                port = parsed.port
+            except ValueError:
+                port = -1
+            if (
+                any(ord(character) < 33 for character in cleaned["oauth_token_url"])
+                or parsed.scheme != "https"
+                or parsed.hostname is None
+                or not _valid_hostname(parsed.hostname.lower())
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.query
+                or parsed.fragment
+                or ".." in parsed.path.split("/")
+                or (port is not None and not 1 <= port <= 65535)
+            ):
+                raise ConnectorConfigError(
+                    "OAuth token URL must be an https URL without credentials, query or fragment."
+                )
     return cleaned

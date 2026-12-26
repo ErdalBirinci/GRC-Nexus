@@ -75,7 +75,14 @@ async def test_metrics_endpoint_reports_invitation_email_counters(
             "failed_total": 1,
             "retry_total": 0,
             "bounced_total": 0,
-        }
+        },
+        "operations": {
+            "integration_sync_failures_total": 0,
+            "automation_run_failures_total": 0,
+            "job_failures_total": 0,
+            "audit_shipper_failures_total": 0,
+            "remediation_escalations_total": 0,
+        },
     }
     app.dependency_overrides[get_session] = fake_session
     monkeypatch.setattr("app.api.v1.health.read_metrics", AsyncMock(return_value=snapshot))

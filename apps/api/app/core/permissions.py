@@ -47,3 +47,8 @@ class PermissionCode(StrEnum):
     PRIVACY_MANAGE = "privacy.manage"
     AUTOMATION_READ = "automation.read"
     AUTOMATION_MANAGE = "automation.manage"
+    REMEDIATION_READ = "remediation.read"
+    REMEDIATION_MANAGE = "remediation.manage"
+    FRAMEWORK_MANAGE = "framework.manage"
+    GOVERNANCE_READ = "governance.read"
+    GOVERNANCE_MANAGE = "governance.manage"

@@ -114,9 +114,15 @@ services:
       AI_PROVIDER: ${AI_PROVIDER:-disabled}
       AI_MODEL: ${AI_MODEL:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      INTEGRATION_ENCRYPTION_KEYS: ${INTEGRATION_ENCRYPTION_KEYS:-}
+      INTEGRATION_ACTIVE_KEY_ID: ${INTEGRATION_ACTIVE_KEY_ID:-v1}
       INTEGRATION_ALLOWED_HOSTS: ${INTEGRATION_ALLOWED_HOSTS:-}
       INTEGRATION_HTTP_TIMEOUT_SECONDS: ${INTEGRATION_HTTP_TIMEOUT_SECONDS:-10}
       INTEGRATION_MAX_RESPONSE_BYTES: ${INTEGRATION_MAX_RESPONSE_BYTES:-1000000}
+      INTEGRATION_MAX_PAGES: ${INTEGRATION_MAX_PAGES:-10}
+      INTEGRATION_MAX_RECORDS: ${INTEGRATION_MAX_RECORDS:-1000}
+      INTEGRATION_RATE_LIMIT_PER_MINUTE: ${INTEGRATION_RATE_LIMIT_PER_MINUTE:-60}
+      INTEGRATION_MAX_RETRY_AFTER_SECONDS: ${INTEGRATION_MAX_RETRY_AFTER_SECONDS:-5}
     volumes:
       - evidence_data:/app/.data/evidence
     ports:
@@ -148,6 +154,68 @@ services:
       retries: 10
       start_period: 20s
 
+  worker:
+    # Durable background worker for scheduled Integration Hub syncs and Automation workflows.
+    build:
+      context: ./apps/api
+    entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.worker"]
+    environment:
+      APP_ENV: local
+      AUTH_MODE: disabled
+      DATABASE_ADMIN_URL: ${COMPOSE_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-grc_nexus}:${POSTGRES_PASSWORD:-local_demo_only_change_me}@db:5432/${POSTGRES_DB:-grc_nexus}}
+      DATABASE_URL: ${COMPOSE_APP_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_APP_USER:-grc_nexus_app}:${POSTGRES_APP_PASSWORD:-local_demo_app_only_change_me}@db:5432/${POSTGRES_DB:-grc_nexus}}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      INTEGRATION_ENCRYPTION_KEYS: ${INTEGRATION_ENCRYPTION_KEYS:-}
+      INTEGRATION_ACTIVE_KEY_ID: ${INTEGRATION_ACTIVE_KEY_ID:-v1}
+      INTEGRATION_ALLOWED_HOSTS: ${INTEGRATION_ALLOWED_HOSTS:-}
+      INTEGRATION_HTTP_TIMEOUT_SECONDS: ${INTEGRATION_HTTP_TIMEOUT_SECONDS:-10}
+      INTEGRATION_MAX_RESPONSE_BYTES: ${INTEGRATION_MAX_RESPONSE_BYTES:-1000000}
+      INTEGRATION_MAX_PAGES: ${INTEGRATION_MAX_PAGES:-10}
+      INTEGRATION_MAX_RECORDS: ${INTEGRATION_MAX_RECORDS:-1000}
+      INTEGRATION_RATE_LIMIT_PER_MINUTE: ${INTEGRATION_RATE_LIMIT_PER_MINUTE:-60}
+      INTEGRATION_MAX_RETRY_AFTER_SECONDS: ${INTEGRATION_MAX_RETRY_AFTER_SECONDS:-5}
+      WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-5}
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-20}
+      JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-5}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  audit-shipper:
+    # Optional local audit outbox shipper (flag: docker compose --profile audit-shipper up).
+    # Writes append-only JSONL to the audit_outbox_data volume unless AUDIT_SHIPPER_URL is set.
+    profiles: ["audit-shipper"]
+    build:
+      context: ./apps/api
+    entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.audit_shipper"]
+    environment:
+      APP_ENV: local
+      AUTH_MODE: disabled
+      DATABASE_ADMIN_URL: ${COMPOSE_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-grc_nexus}:${POSTGRES_PASSWORD:-local_demo_only_change_me}@db:5432/${POSTGRES_DB:-grc_nexus}}
+      DATABASE_URL: ${COMPOSE_APP_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_APP_USER:-grc_nexus_app}:${POSTGRES_APP_PASSWORD:-local_demo_app_only_change_me}@db:5432/${POSTGRES_DB:-grc_nexus}}
+      AUDIT_SHIPPER_ENABLED: ${AUDIT_SHIPPER_ENABLED:-true}
+      AUDIT_SHIPPER_URL: ${AUDIT_SHIPPER_URL:-}
+      AUDIT_SHIPPER_TOKEN: ${AUDIT_SHIPPER_TOKEN:-}
+      AUDIT_SHIPPER_FILE_PATH: /app/.data/audit/outbox.jsonl
+      AUDIT_SHIPPER_BATCH_SIZE: ${AUDIT_SHIPPER_BATCH_SIZE:-100}
+      AUDIT_SHIPPER_LEASE_SECONDS: ${AUDIT_SHIPPER_LEASE_SECONDS:-60}
+      AUDIT_SHIPPER_TIMEOUT_SECONDS: ${AUDIT_SHIPPER_TIMEOUT_SECONDS:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - audit_outbox_data:/app/.data/audit
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   web:
     build:
       context: ./apps/web
@@ -167,3 +235,4 @@ volumes:
   postgres_data:
   evidence_data:
   minio_data:
+  audit_outbox_data:

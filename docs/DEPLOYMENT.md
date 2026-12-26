@@ -63,6 +63,13 @@ Only `migrate` receives the owner database URL through `DATABASE_ADMIN_URL`. The
 receives only the limited application role URL through `DATABASE_URL`. The API does not start
 until `migrate` completes successfully.
 
+The local Compose profile also runs a `worker` service (`python -m app.worker`) for scheduled
+Integration Hub syncs and automation workflows. It receives `DATABASE_ADMIN_URL` because it
+enumerates tenants before switching to the limited role per tenant; restrict admin URLs to
+local use. An opt-in `audit-shipper` profile is available with
+`docker compose --profile audit-shipper up -d`; it writes append-only JSONL to the
+`audit_outbox_data` volume unless `AUDIT_SHIPPER_URL` is set.
+
 The bootstrap step creates or updates the limited `grc_nexus_app` role with login, no superuser or
 `BYPASSRLS` attributes, and removes stale privileges before granting only the privileges the API
 needs. The API verifies at startup that its role is not a superuser, cannot bypass RLS and does not
@@ -244,7 +251,13 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `EVIDENCE_MAX_UPLOAD_BYTES` | `5242880` | Maximum evidence and document version size (5 MiB) |
 | `MALWARE_SCANNER_BACKEND`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_SECONDS` | `noop`, `127.0.0.1`, `3310`, `10` | Malware scanning before evidence/document storage. `noop` records `not_scanned` and is rejected when `APP_ENV` is `staging` or `production`; ClamAV uses clamd INSTREAM and fails closed. Infected files (422) go to the isolated quarantine prefix and register; scanner failures (503) store nothing. |
 | `AUTH_RATE_LIMIT_ENABLED`, `AUTH_RATE_LIMIT_MAX_REQUESTS`, `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `true`, `60`, `60` | PostgreSQL fixed-window limiter for OIDC login, invitation login, callback and session entry points. Must stay enabled outside `local`/`test`. |
-| `AUDIT_SHIPPING_ENABLED` | `false` | Emit safe audit event JSON fields on logger `grc_nexus.audit.ship` after the audit transaction commits. Durable outbox/worker delivery to an independent append-only collector is designed in [ADR-009](decisions/ADR-009-independent-audit-log-store.md) and is not implemented; no shipper environment variables are active yet. |
+| `AUDIT_SHIPPING_ENABLED` | `false` | Emit safe audit event JSON fields on logger `grc_nexus.audit.ship` after the audit transaction commits (best-effort stdout). Durable outbox shipping is configured separately below. |
+| `AUDIT_SHIPPER_ENABLED` | `false` | Required true for the continuous `python -m app.audit_shipper` loop; `--once` works even while false. |
+| `AUDIT_SHIPPER_URL`, `AUDIT_SHIPPER_TOKEN` | empty | HTTPS collector endpoint (no credentials/fragment) and optional Bearer token. When URL is empty the shipper uses the JSONL file sink. |
+| `AUDIT_SHIPPER_FILE_PATH` | `./var/audit-outbox.jsonl` | Local append-only JSONL sink fallback; protect as audit data (mode 0600). |
+| `AUDIT_SHIPPER_BATCH_SIZE`, `AUDIT_SHIPPER_LEASE_SECONDS`, `AUDIT_SHIPPER_TIMEOUT_SECONDS` | `100`, `60`, `10` | Claim batch size, lease duration and HTTPS timeout for the audit shipper. |
+| `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_BATCH_SIZE`, `JOB_MAX_ATTEMPTS` | `5`, `20`, `5` | Durable worker poll interval, job batch size and retry attempt limit. |
+| `INTEGRATION_ENCRYPTION_KEYS`, `INTEGRATION_ACTIVE_KEY_ID` | empty, `v1` | Optional keyring (`id:base64key,...`, 32-byte keys) and active key ID for integration credentials. Keyring takes precedence over the legacy `INTEGRATION_ENCRYPTION_KEY`. |
 | `FORWARDED_ALLOW_IPS` | `*` in local Compose | Comma-separated reverse-proxy IPs trusted for `X-Forwarded-For` when uvicorn runs with proxy headers. Set to the edge proxy addresses outside local Compose so auth rate limiting uses the real client IP safely. |
 | `REPORT_EXPORT_DIR` | `./var/report-schedules` | Output directory for the scheduled report CLI; protect it as tenant data. |
 | `AI_ENABLED`, `AI_PROVIDER`, `AI_MODEL` | `false`, `disabled`, unset | Provider-neutral AI draft boundary. Keep disabled until a provider and governance approval exist. |
@@ -334,6 +347,14 @@ docker run -d --name grc-staging-api --network grc-staging --network-alias api \
 docker run -d --name grc-staging-web --network grc-staging \
   -p 127.0.0.1:8080:80 "grc-nexus-web:${GRC_VERSION}"
 ```
+
+Run the operator processes as separate supervised containers/units: the durable worker
+(`uv run --no-sync python -m app.worker`) needs an admin/RLS-bypass URL to enumerate tenants and
+the limited DB URL for tenant work; the audit shipper (`uv run --no-sync python -m app.audit_shipper`)
+needs an admin/RLS-bypass URL and either an approved HTTPS `AUDIT_SHIPPER_URL`/token or a
+protected local JSONL path. Do not give the runtime API container `DATABASE_ADMIN_URL`. Rotate
+integration keys with `uv run --no-sync python -m app.rotate_integration_keys --dry-run` then
+without `--dry-run` in a one-shot job holding the old+new keyring and admin URL.
 
 The synthetic seed refuses to run outside `local` and `test`. Provision each real staging
 organization with the operator CLI, using the admin database URL from the one-shot job environment

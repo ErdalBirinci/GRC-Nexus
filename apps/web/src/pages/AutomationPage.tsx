@@ -7,11 +7,14 @@ import {
   fetchAutomationRuns,
   fetchAutomationTemplates,
   fetchAutomationWorkflows,
+  fetchBackgroundJobs,
   retryAutomationRun,
   runAutomationWorkflow,
   updateAutomationWorkflow,
   type AutomationRun,
   type AutomationWorkflow,
+  type JobStatus,
+  type JobType,
   type RunStatus,
   type WorkflowStatus,
   type WorkflowTemplate,
@@ -28,6 +31,8 @@ import { StatusBadge } from "../components/StatusBadge";
 interface WorkflowFormState {
   template_key: string;
   name: string;
+  trigger_mode: "template" | "scheduled";
+  schedule_interval_minutes: string;
   integration_id: string;
   recipient_membership_id: string;
 }
@@ -36,6 +41,8 @@ function emptyForm(templateKey = ""): WorkflowFormState {
   return {
     template_key: templateKey,
     name: "",
+    trigger_mode: "template",
+    schedule_interval_minutes: "",
     integration_id: "",
     recipient_membership_id: "",
   };
@@ -48,7 +55,14 @@ function triggerLabel(trigger: WorkflowTriggerType): string {
   if (trigger === "integration_sync_failed") {
     return "Sync failed";
   }
+  if (trigger === "scheduled") {
+    return "Scheduled";
+  }
   return "Manual";
+}
+
+function jobTypeLabel(jobType: JobType): string {
+  return jobType === "integration_sync" ? "Integration sync" : "Automation workflow";
 }
 
 function actionLabel(action: string): string {
@@ -97,8 +111,11 @@ export function AutomationPage() {
   const access = useWorkspaceAccess();
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<WorkflowFormState>(emptyForm);
+  const [formError, setFormError] = useState<string | null>(null);
   const [runWorkflowFilter, setRunWorkflowFilter] = useState("");
   const [runStatusFilter, setRunStatusFilter] = useState<RunStatus | "">("");
+  const [jobStatusFilter, setJobStatusFilter] = useState<JobStatus | "">("");
+  const [jobTypeFilter, setJobTypeFilter] = useState<JobType | "">("");
   const [selectedRun, setSelectedRun] = useState<AutomationRun | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
@@ -140,6 +157,26 @@ export function AutomationPage() {
     retry: false,
   });
 
+  const jobsQuery = useQuery({
+    queryKey: [
+      "automations",
+      "jobs",
+      access.organizationId,
+      access.identity,
+      jobStatusFilter,
+      jobTypeFilter,
+    ],
+    queryFn: () =>
+      fetchBackgroundJobs(access.organizationId, {
+        status: jobStatusFilter,
+        job_type: jobTypeFilter,
+        limit: 25,
+        offset: 0,
+      }),
+    enabled: Boolean(access.organizationId && canRead),
+    retry: false,
+  });
+
   const integrationsQuery = useQuery({
     queryKey: ["automations", "integrations", access.organizationId, access.identity],
     queryFn: () => fetchIntegrations(access.organizationId, { limit: 100, offset: 0 }),
@@ -157,6 +194,7 @@ export function AutomationPage() {
   const templates = templatesQuery.data ?? [];
   const workflows = workflowsQuery.data?.items ?? [];
   const runs = runsQuery.data?.items ?? [];
+  const jobs = jobsQuery.data?.items ?? [];
   const integrations = integrationsQuery.data?.items ?? [];
   const activeMembers = (membershipsQuery.data ?? []).filter(
     (membership) => membership.status === "active",
@@ -170,6 +208,12 @@ export function AutomationPage() {
         {
           template_key: state.template_key,
           name: state.name.trim(),
+          ...(state.trigger_mode === "scheduled"
+            ? {
+                trigger_type: "scheduled" as const,
+                schedule_interval_minutes: Number(state.schedule_interval_minutes),
+              }
+            : {}),
           integration_id: state.integration_id || null,
           recipient_membership_id: state.recipient_membership_id || null,
         },
@@ -178,6 +222,7 @@ export function AutomationPage() {
     onSuccess: async (workflow) => {
       setFormOpen(false);
       setForm(emptyForm());
+      setFormError(null);
       setActionMessage(`Workflow created: ${workflow.name}`);
       await queryClient.invalidateQueries({ queryKey: ["automations"] });
     },
@@ -231,12 +276,28 @@ export function AutomationPage() {
     resetActionState();
     const template = templates.find((item) => item.key === templateKey);
     setForm({ ...emptyForm(templateKey), name: template ? template.name : "" });
+    setFormError(null);
     setFormOpen(true);
   }
 
   function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     resetActionState();
+    if (form.trigger_mode === "scheduled") {
+      const minutes = Number(form.schedule_interval_minutes);
+      if (
+        !form.schedule_interval_minutes.trim() ||
+        !Number.isInteger(minutes) ||
+        minutes < 5 ||
+        minutes > 10080
+      ) {
+        setFormError(
+          "Scheduled workflows need a whole-number interval between 5 and 10080 minutes.",
+        );
+        return;
+      }
+    }
+    setFormError(null);
     saveMutation.mutate(form);
   }
 
@@ -255,19 +316,20 @@ export function AutomationPage() {
           <p className="eyebrow">Operations</p>
           <h1>Automation Engine</h1>
           <p className="page-description">
-            Create workflows from built-in templates, run them manually, and review every logged
-            run. Integration Hub sync results trigger matching active workflows automatically.
+            Create workflows from built-in templates, run them manually, schedule them, and review
+            every logged run. Integration Hub sync results trigger matching active workflows
+            automatically.
           </p>
         </div>
-        <span className="meta-chip">Foundation: templates, manual runs, retry</span>
+        <span className="meta-chip">Templates, manual and scheduled runs</span>
       </header>
 
       <Alert tone="info" title="What is real in this build" className="mt-6">
         Workflow runs execute real in-app actions: they create notifications for the configured
         recipient and count inactive integrations. Failed runs keep their step log and can be
-        retried as a new attempt. No external service is called by the Automation Engine, and
-        scheduled or event-driven triggers other than Integration Hub sync results are not
-        implemented yet.
+        retried as a new attempt. Scheduled workflows and scheduled integration syncs are queued for
+        the operator worker (<code>python -m app.worker</code>); no external service is called by
+        the Automation Engine, and other event triggers are not implemented yet.
       </Alert>
 
       <Card className="admin-context-card">
@@ -482,6 +544,53 @@ export function AutomationPage() {
                         required
                       />
                     </div>
+                    <div className="field">
+                      <label htmlFor={`${fieldId}-trigger-mode`}>Trigger type</label>
+                      <select
+                        id={`${fieldId}-trigger-mode`}
+                        className="select"
+                        value={form.trigger_mode}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            trigger_mode: event.target.value as "template" | "scheduled",
+                          }))
+                        }
+                      >
+                        <option value="template">
+                          Template default
+                          {selectedTemplate
+                            ? ` (${triggerLabel(selectedTemplate.trigger_type)})`
+                            : ""}
+                        </option>
+                        <option value="scheduled">Scheduled</option>
+                      </select>
+                    </div>
+                    {form.trigger_mode === "scheduled" ? (
+                      <div className="field">
+                        <label htmlFor={`${fieldId}-schedule-interval`}>
+                          Schedule interval (minutes)
+                        </label>
+                        <input
+                          id={`${fieldId}-schedule-interval`}
+                          className="input"
+                          type="number"
+                          step={1}
+                          required
+                          value={form.schedule_interval_minutes}
+                          onChange={(event) =>
+                            setForm((current) => ({
+                              ...current,
+                              schedule_interval_minutes: event.target.value,
+                            }))
+                          }
+                        />
+                        <p className="meta-text">
+                          The operator worker queues this workflow at this interval. Runs keep the
+                          template steps and the recipient above.
+                        </p>
+                      </div>
+                    ) : null}
                     {selectedTemplate?.integration_scope_allowed ? (
                       <div className="field">
                         <label htmlFor={`${fieldId}-integration`}>Integration scope</label>
@@ -530,9 +639,18 @@ export function AutomationPage() {
                   </div>
                   {selectedTemplate ? (
                     <p className="meta-text">
-                      Trigger: {triggerLabel(selectedTemplate.trigger_type)}. Steps:{" "}
+                      Trigger:{" "}
+                      {form.trigger_mode === "scheduled"
+                        ? "Scheduled"
+                        : triggerLabel(selectedTemplate.trigger_type)}
+                      . Steps:{" "}
                       {selectedTemplate.steps.map((step) => actionLabel(step.action)).join(", ")}.
                     </p>
+                  ) : null}
+                  {formError ? (
+                    <Alert tone="danger" title="Workflow could not be saved">
+                      <p>{formError}</p>
+                    </Alert>
                   ) : null}
                   <div className="form-actions">
                     <Button type="submit" disabled={saveMutation.isPending}>
@@ -543,6 +661,7 @@ export function AutomationPage() {
                       onClick={() => {
                         setFormOpen(false);
                         setForm(emptyForm());
+                        setFormError(null);
                         saveMutation.reset();
                       }}
                     >
@@ -588,7 +707,17 @@ export function AutomationPage() {
                             <strong>{workflow.name}</strong>
                             <div className="meta-text">{workflow.template_name}</div>
                           </td>
-                          <td>{triggerLabel(workflow.trigger_type)}</td>
+                          <td>
+                            {triggerLabel(workflow.trigger_type)}
+                            {workflow.schedule_interval_minutes !== null ? (
+                              <div className="meta-text">
+                                Every {workflow.schedule_interval_minutes} min
+                                {workflow.next_run_at
+                                  ? ` · next ${formatDateTime(workflow.next_run_at)}`
+                                  : ""}
+                              </div>
+                            ) : null}
+                          </td>
                           <td>
                             {workflow.integration_name ??
                               (workflow.trigger_type === "manual"
@@ -755,6 +884,92 @@ export function AutomationPage() {
                               Open run
                             </Button>
                           </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card className="mt-6">
+            <div className="card-body">
+              <div className="section-heading">
+                <h2>Background jobs</h2>
+                <span className="meta-chip">{jobsQuery.data?.total ?? jobs.length}</span>
+              </div>
+              <p className="page-description">
+                Scheduled integration syncs and workflow runs wait in the durable job queue. An
+                operator worker processes queued jobs. This table shows safe job metadata only.
+              </p>
+              <div className="filter-row">
+                <div className="field">
+                  <label htmlFor="automation-job-status-filter">Job status filter</label>
+                  <select
+                    id="automation-job-status-filter"
+                    className="select"
+                    value={jobStatusFilter}
+                    onChange={(event) => setJobStatusFilter(event.target.value as JobStatus | "")}
+                  >
+                    <option value="">All statuses</option>
+                    <option value="queued">Queued</option>
+                    <option value="running">Running</option>
+                    <option value="completed">Completed</option>
+                    <option value="failed">Failed</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="automation-job-type-filter">Job type filter</label>
+                  <select
+                    id="automation-job-type-filter"
+                    className="select"
+                    value={jobTypeFilter}
+                    onChange={(event) => setJobTypeFilter(event.target.value as JobType | "")}
+                  >
+                    <option value="">All job types</option>
+                    <option value="integration_sync">Integration sync</option>
+                    <option value="automation_workflow">Automation workflow</option>
+                  </select>
+                </div>
+                <Button variant="secondary" onClick={() => void jobsQuery.refetch()}>
+                  Refresh jobs
+                </Button>
+              </div>
+              {jobsQuery.isLoading ? (
+                <p>Loading background jobs…</p>
+              ) : jobsQuery.error ? (
+                <ApiErrorAlert title="Could not load background jobs" error={jobsQuery.error} />
+              ) : jobs.length === 0 ? (
+                <p className="empty-state">No background jobs match these filters.</p>
+              ) : (
+                <div className="table-scroll" role="region" aria-label="Background jobs table">
+                  <table aria-label="Background jobs table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Job type</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Attempts</th>
+                        <th scope="col">Available</th>
+                        <th scope="col">Last error</th>
+                        <th scope="col">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {jobs.map((job) => (
+                        <tr key={job.id}>
+                          <td>{jobTypeLabel(job.job_type)}</td>
+                          <td>
+                            <StatusBadge tone={statusTone(job.status)}>
+                              {statusLabel(job.status)}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            {job.attempts}/{job.max_attempts}
+                          </td>
+                          <td>{formatDateTime(job.available_at)}</td>
+                          <td>{job.last_error ?? "None"}</td>
+                          <td>{formatDateTime(job.created_at)}</td>
                         </tr>
                       ))}
                     </tbody>

@@ -2,7 +2,7 @@
 
 import re
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -71,6 +71,39 @@ class DsrStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class BreachStatus(StrEnum):
+    IDENTIFIED = "identified"
+    ASSESSING = "assessing"
+    NOTIFIED = "notified"
+    CLOSED = "closed"
+
+
+class TransferMechanism(StrEnum):
+    ADEQUACY = "adequacy"
+    SCC = "scc"
+    BCR = "bcr"
+    DEROGATION = "derogation"
+    OTHER = "other"
+
+
+class TransferStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    RETIRED = "retired"
+
+
+class ConsentLawfulBasis(StrEnum):
+    CONSENT = "consent"
+    LEGITIMATE_INTERESTS = "legitimate_interests"
+
+
+class ConsentStatus(StrEnum):
+    ACTIVE = "active"
+    WITHDRAWN = "withdrawn"
+    EXPIRED = "expired"
+
+
 CLOSED_DSR_STATUSES = frozenset({DsrStatus.COMPLETED, DsrStatus.REJECTED, DsrStatus.WITHDRAWN})
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 
@@ -98,12 +131,14 @@ def _strip_optional(value: str | None) -> str | None:
     return value.strip() or None
 
 
-def compute_dsr_due_date(received_at: date) -> date:
-    """Return the default one-month response deadline used by this build (30 days)."""
+def compute_dsr_due_date(received_at: date, due_days: int = 30) -> date:
+    """Return the response deadline. The default baseline is 30 days."""
 
-    from datetime import timedelta
+    return received_at + timedelta(days=due_days)
 
-    return received_at + timedelta(days=30)
+
+def _aware_datetime(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 class MembershipRef(BaseModel):
@@ -372,6 +407,7 @@ class DsrCreate(BaseModel):
     requester_name: str = Field(min_length=1, max_length=200)
     identity_verified: bool = False
     received_at: date
+    due_days: int = Field(default=30, ge=7, le=90)
     processing_activity_id: uuid.UUID | None = None
 
     @field_validator("request_code")
@@ -401,4 +437,386 @@ class DsrUpdate(BaseModel):
             raise ValueError("Provide at least one field to update.")
         if "status" in self.model_fields_set and self.status is None:
             raise ValueError("status must not be null.")
+        return self
+
+
+class PrivacyBreachRead(BaseModel):
+    id: uuid.UUID
+    breach_code: str
+    title: str
+    description: str
+    discovered_at: datetime
+    occurred_at: datetime | None
+    risk_level: PrivacyRiskRating
+    status: BreachStatus
+    supervisory_notification_required: bool
+    supervisory_notified_at: datetime | None
+    notification_due_at: datetime | None
+    individuals_notified_at: datetime | None
+    affected_data_categories: str
+    affected_individuals_estimate: int | None
+    root_cause: str | None
+    remediation_summary: str | None
+    owner: MembershipRef | None
+    created_by: MembershipRef
+    created_at: datetime
+    updated_at: datetime
+
+
+class PrivacyBreachListResponse(BaseModel):
+    items: list[PrivacyBreachRead]
+    total: int
+    limit: int
+    offset: int
+
+
+class PrivacyBreachCreate(BaseModel):
+    breach_code: str = Field(min_length=2, max_length=64)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=8000)
+    discovered_at: datetime
+    occurred_at: datetime | None = None
+    risk_level: PrivacyRiskRating
+    status: BreachStatus = BreachStatus.IDENTIFIED
+    supervisory_notification_required: bool = False
+    supervisory_notified_at: datetime | None = None
+    notification_due_at: datetime | None = None
+    individuals_notified_at: datetime | None = None
+    affected_data_categories: str = Field(min_length=1, max_length=2000)
+    affected_individuals_estimate: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    root_cause: str | None = Field(default=None, max_length=6000)
+    remediation_summary: str | None = Field(default=None, max_length=6000)
+    owner_membership_id: uuid.UUID | None = None
+
+    @field_validator("breach_code")
+    @classmethod
+    def clean_code(cls, value: str) -> str:
+        return _clean_code(value, "Breach code")
+
+    @field_validator("title", "description", "affected_data_categories")
+    @classmethod
+    def clean_required(cls, value: str) -> str:
+        return _strip_required(value, "Field")
+
+    @field_validator("root_cause", "remediation_summary")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @field_validator(
+        "discovered_at",
+        "occurred_at",
+        "supervisory_notified_at",
+        "notification_due_at",
+        "individuals_notified_at",
+    )
+    @classmethod
+    def clean_datetimes(cls, value: datetime | None) -> datetime | None:
+        return _aware_datetime(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_breach(self) -> "PrivacyBreachCreate":
+        _validate_breach_dates(
+            discovered_at=self.discovered_at,
+            occurred_at=self.occurred_at,
+            notification_due_at=self.notification_due_at,
+            supervisory_notification_required=self.supervisory_notification_required,
+            supervisory_notified_at=self.supervisory_notified_at,
+        )
+        return self
+
+
+class PrivacyBreachUpdate(BaseModel):
+    breach_code: str | None = Field(default=None, min_length=2, max_length=64)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, min_length=1, max_length=8000)
+    discovered_at: datetime | None = None
+    occurred_at: datetime | None = None
+    risk_level: PrivacyRiskRating | None = None
+    status: BreachStatus | None = None
+    supervisory_notification_required: bool | None = None
+    supervisory_notified_at: datetime | None = None
+    notification_due_at: datetime | None = None
+    individuals_notified_at: datetime | None = None
+    affected_data_categories: str | None = Field(default=None, min_length=1, max_length=2000)
+    affected_individuals_estimate: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    root_cause: str | None = Field(default=None, max_length=6000)
+    remediation_summary: str | None = Field(default=None, max_length=6000)
+    owner_membership_id: uuid.UUID | None = None
+
+    @field_validator("breach_code")
+    @classmethod
+    def clean_code(cls, value: str | None) -> str | None:
+        return _clean_code(value, "Breach code") if value is not None else None
+
+    @field_validator("title", "description", "affected_data_categories")
+    @classmethod
+    def clean_required(cls, value: str | None) -> str | None:
+        return _strip_required(value, "Field") if value is not None else None
+
+    @field_validator("root_cause", "remediation_summary")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @field_validator(
+        "discovered_at",
+        "occurred_at",
+        "supervisory_notified_at",
+        "notification_due_at",
+        "individuals_notified_at",
+    )
+    @classmethod
+    def clean_datetimes(cls, value: datetime | None) -> datetime | None:
+        return _aware_datetime(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_update(self) -> "PrivacyBreachUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field to update.")
+        for field_name in (
+            "breach_code",
+            "title",
+            "description",
+            "discovered_at",
+            "risk_level",
+            "status",
+            "supervisory_notification_required",
+            "affected_data_categories",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} must not be null.")
+        if (
+            "occurred_at" in self.model_fields_set
+            and self.occurred_at is not None
+            and self.discovered_at is not None
+            and self.occurred_at > self.discovered_at
+        ):
+            raise ValueError("Occurred date must not be after the discovered date.")
+        return self
+
+
+def _validate_breach_dates(
+    *,
+    discovered_at: datetime,
+    occurred_at: datetime | None,
+    notification_due_at: datetime | None,
+    supervisory_notification_required: bool,
+    supervisory_notified_at: datetime | None,
+) -> None:
+    if occurred_at is not None and occurred_at > discovered_at:
+        raise ValueError("Occurred date must not be after the discovered date.")
+    if notification_due_at is not None and notification_due_at < discovered_at:
+        raise ValueError("Notification due date must not be before the discovered date.")
+    if supervisory_notified_at is not None and not supervisory_notification_required:
+        raise ValueError("A supervisory notification date requires notification to be required.")
+
+
+class PrivacyTransferRead(BaseModel):
+    id: uuid.UUID
+    transfer_code: str
+    recipient_name: str
+    recipient_country: str
+    mechanism: TransferMechanism
+    tia_summary: str | None
+    safeguard_reference: str | None
+    processing_activity_id: uuid.UUID | None
+    activity_code: str | None
+    activity_name: str | None
+    status: TransferStatus
+    review_at: date | None
+    owner: MembershipRef | None
+    created_by: MembershipRef
+    created_at: datetime
+    updated_at: datetime
+
+
+class PrivacyTransferListResponse(BaseModel):
+    items: list[PrivacyTransferRead]
+    total: int
+    limit: int
+    offset: int
+
+
+class PrivacyTransferCreate(BaseModel):
+    transfer_code: str = Field(min_length=2, max_length=64)
+    recipient_name: str = Field(min_length=1, max_length=200)
+    recipient_country: str = Field(min_length=2, max_length=100)
+    mechanism: TransferMechanism
+    tia_summary: str | None = Field(default=None, max_length=8000)
+    safeguard_reference: str | None = Field(default=None, max_length=500)
+    processing_activity_id: uuid.UUID | None = None
+    status: TransferStatus = TransferStatus.DRAFT
+    review_at: date | None = None
+    owner_membership_id: uuid.UUID | None = None
+
+    @field_validator("transfer_code")
+    @classmethod
+    def clean_code(cls, value: str) -> str:
+        return _clean_code(value, "Transfer code")
+
+    @field_validator("recipient_name", "recipient_country")
+    @classmethod
+    def clean_required(cls, value: str) -> str:
+        return _strip_required(value, "Field")
+
+    @field_validator("tia_summary", "safeguard_reference")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+
+class PrivacyTransferUpdate(BaseModel):
+    transfer_code: str | None = Field(default=None, min_length=2, max_length=64)
+    recipient_name: str | None = Field(default=None, min_length=1, max_length=200)
+    recipient_country: str | None = Field(default=None, min_length=2, max_length=100)
+    mechanism: TransferMechanism | None = None
+    tia_summary: str | None = Field(default=None, max_length=8000)
+    safeguard_reference: str | None = Field(default=None, max_length=500)
+    processing_activity_id: uuid.UUID | None = None
+    status: TransferStatus | None = None
+    review_at: date | None = None
+    owner_membership_id: uuid.UUID | None = None
+
+    @field_validator("transfer_code")
+    @classmethod
+    def clean_code(cls, value: str | None) -> str | None:
+        return _clean_code(value, "Transfer code") if value is not None else None
+
+    @field_validator("recipient_name", "recipient_country")
+    @classmethod
+    def clean_required(cls, value: str | None) -> str | None:
+        return _strip_required(value, "Field") if value is not None else None
+
+    @field_validator("tia_summary", "safeguard_reference")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def validate_update(self) -> "PrivacyTransferUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field to update.")
+        for field_name in (
+            "transfer_code",
+            "recipient_name",
+            "recipient_country",
+            "mechanism",
+            "status",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} must not be null.")
+        return self
+
+
+class PrivacyConsentRead(BaseModel):
+    id: uuid.UUID
+    consent_code: str
+    subject_reference: str
+    purpose: str
+    lawful_basis: ConsentLawfulBasis
+    processing_activity_id: uuid.UUID | None
+    activity_code: str | None
+    activity_name: str | None
+    status: ConsentStatus
+    granted_at: date
+    withdrawn_at: date | None
+    expires_at: date | None
+    evidence_reference: str | None
+    notes: str | None
+    created_by: MembershipRef
+    created_at: datetime
+    updated_at: datetime
+
+
+class PrivacyConsentListResponse(BaseModel):
+    items: list[PrivacyConsentRead]
+    total: int
+    limit: int
+    offset: int
+
+
+class PrivacyConsentCreate(BaseModel):
+    consent_code: str = Field(min_length=2, max_length=64)
+    subject_reference: str = Field(min_length=1, max_length=120)
+    purpose: str = Field(min_length=1, max_length=2000)
+    lawful_basis: ConsentLawfulBasis
+    processing_activity_id: uuid.UUID | None = None
+    status: ConsentStatus = ConsentStatus.ACTIVE
+    granted_at: date
+    withdrawn_at: date | None = None
+    expires_at: date | None = None
+    evidence_reference: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("consent_code")
+    @classmethod
+    def clean_code(cls, value: str) -> str:
+        return _clean_code(value, "Consent code")
+
+    @field_validator("subject_reference", "purpose")
+    @classmethod
+    def clean_required(cls, value: str) -> str:
+        return _strip_required(value, "Field")
+
+    @field_validator("evidence_reference", "notes")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def validate_consent(self) -> "PrivacyConsentCreate":
+        if self.withdrawn_at is not None and self.withdrawn_at < self.granted_at:
+            raise ValueError("Withdrawn date must not be before the granted date.")
+        if self.expires_at is not None and self.expires_at < self.granted_at:
+            raise ValueError("Expiry date must not be before the granted date.")
+        if self.status == ConsentStatus.WITHDRAWN and self.withdrawn_at is None:
+            raise ValueError("A withdrawal date is required when status is withdrawn.")
+        if self.status != ConsentStatus.WITHDRAWN and self.withdrawn_at is not None:
+            raise ValueError("A withdrawal date requires withdrawn status.")
+        return self
+
+
+class PrivacyConsentUpdate(BaseModel):
+    consent_code: str | None = Field(default=None, min_length=2, max_length=64)
+    subject_reference: str | None = Field(default=None, min_length=1, max_length=120)
+    purpose: str | None = Field(default=None, min_length=1, max_length=2000)
+    lawful_basis: ConsentLawfulBasis | None = None
+    processing_activity_id: uuid.UUID | None = None
+    status: ConsentStatus | None = None
+    granted_at: date | None = None
+    withdrawn_at: date | None = None
+    expires_at: date | None = None
+    evidence_reference: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("consent_code")
+    @classmethod
+    def clean_code(cls, value: str | None) -> str | None:
+        return _clean_code(value, "Consent code") if value is not None else None
+
+    @field_validator("subject_reference", "purpose")
+    @classmethod
+    def clean_required(cls, value: str | None) -> str | None:
+        return _strip_required(value, "Field") if value is not None else None
+
+    @field_validator("evidence_reference", "notes")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @model_validator(mode="after")
+    def validate_update(self) -> "PrivacyConsentUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field to update.")
+        for field_name in (
+            "consent_code",
+            "subject_reference",
+            "purpose",
+            "lawful_basis",
+            "status",
+            "granted_at",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} must not be null.")
         return self

@@ -332,4 +332,28 @@ describe("RisksPage", () => {
       ),
     ).toBe(true);
   });
+
+  it("validates and imports risks from CSV", async () => {
+    const fetchMock = stubRiskApi({ session: true });
+    const { user } = renderApp(["/risks"]);
+
+    const csv = "risk_code,title\nACME-RSK-050,Imported risk";
+    const input = await screen.findByLabelText("Risks CSV data");
+    await user.type(input, csv);
+    await user.click(screen.getByRole("button", { name: "Validate CSV" }));
+    expect(await screen.findByText("CSV validation complete")).toBeInTheDocument();
+    expect(screen.getByText("Dry run: 1 row(s), 1 valid, 0 error(s).")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Import rows" }));
+    expect(await screen.findByText("Imported 1 row(s).")).toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([inputCall, init]) =>
+          String(inputCall).includes("/api/v1/imports/risks") &&
+          init?.method === "POST" &&
+          JSON.parse(String(init.body)).dry_run === false,
+      );
+      expect(call).toBeDefined();
+    });
+  });
 });

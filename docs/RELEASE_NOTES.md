@@ -3,7 +3,49 @@
 ## Unreleased — Phase 8–13 follow-up work (working tree)
 
 **Status:** Synthetic-data working tree, not approved for production. Alembic head is
-`0026_automation_engine`.
+`0034_key_rotation`.
+
+### Phase 13 follow-up slices (working tree)
+
+- Evidence graph links (`0028_evidence_links`): tenant-scoped `evidence_links` for risks,
+  vendors, processing activities and audits; `GET/POST/DELETE .../evidence/{id}/links`; UI on
+  `/evidence`; audit events and cross-tenant validation.
+- Privacy remainder (`0027_privacy_extensions`): breach, international transfer and consent
+  registers under `/privacy/{breaches,transfers,consents}`; DSR `due_days` 7–90 (default 30).
+- Durable jobs, schedules and worker (`0030_durable_jobs`): `job_queue`, read-only `/api/v1/jobs`,
+  integration `sync_interval_minutes`/`next_sync_at`, workflow `scheduled` trigger and
+  `schedule_interval_minutes`/`next_run_at`; `python -m app.worker [--once]` and Compose
+  `worker` service.
+- Remediation SLA (`0029_remediation_sla`): `remediation_escalations` and `/remediation` page;
+  overdue scan across actions, DSRs, DPIA/activity reviews and vendor reviews; permissions
+  `remediation.read/manage`.
+- Key rotation (`0034_key_rotation`): `INTEGRATION_ENCRYPTION_KEYS` keyring,
+  `INTEGRATION_ACTIVE_KEY_ID`, `credentials_key_id`, legacy key fallback and
+  `python -m app.rotate_integration_keys [--dry-run]` CLI.
+- Framework versioning (`0031_framework_versioning`): framework versions and cross-framework
+  mappings with one-time approval/review; permission `framework.manage`.
+- AI governance and regulatory intelligence (`0032_governance_registers`):
+  `/api/v1/governance/ai-systems`, `/regulatory-updates`, `/governance` page; permissions
+  `governance.read/manage`.
+- Audit outbox shipping, ADR-009 (`0033_audit_shipping`): trigger-populated `audit_outbox` with
+  no runtime app-role grants; `python -m app.audit_shipper [--once]` with leases, backoff and
+  dead-lettering, local JSONL and HTTPS sinks; `AUDIT_SHIPPER_*` settings; opt-in Compose
+  `audit-shipper` profile.
+- Live connector framework (Generic REST): optional OAuth2 client-credentials token flow with
+  allowlisted/public token URL validation; bounded body/`Link` pagination
+  (`INTEGRATION_MAX_PAGES`, `INTEGRATION_MAX_RECORDS`); per-run rate limiting
+  (`INTEGRATION_RATE_LIMIT_PER_MINUTE`) with one bounded HTTP 429 retry
+  (`INTEGRATION_MAX_RETRY_AFTER_SECONDS`); shared canonical record normalization for sync
+  summaries. Other connectors remain labeled simulation shells; interactive OAuth consent and
+  provider-specific connectors are not implemented.
+- Global search, CSV import and XLSX export: permission-filtered `GET /api/v1/search`;
+  `/api/v1/imports` for controls/risks with dry-run/commit, row errors, templates and exports;
+  `/search`, `/governance`, `/remediation` pages and register import/export panels.
+- Partial interface i18n: `en`/`tr` shell/navigation/common catalog and persisted language
+  toggle; module pages remain English (no native mobile app).
+- Observability: durable `operations` counters and alerts in health metrics and Prometheus;
+  new permissions and seed manifest `phase13-followup-grants`; operator provisioning grants
+  updated.
 
 - Automation Engine foundation (migration `0026_automation_engine`): tenant-scoped workflow
   templates, workflows, logged runs and run steps with forced RLS, `automation.read` /
@@ -12,23 +54,28 @@
   integrations). Active workflows run manually, failed runs retry as a new linked attempt, and
   completed or failed Integration Hub syncs trigger matching active workflows (all integrations
   or one scoped integration). Seed manifest `phase12-automation-engine` (`phase12.1`) adds
-  synthetic demonstration workflows. Scheduled triggers, approval steps and external actions are
-  not implemented.
+  synthetic demonstration workflows. Follow-up migration `0030_durable_jobs` adds scheduled
+  workflow triggers and the durable worker; approval steps and external actions are not
+  implemented.
 
 - Privacy Operations first slice (migration `0025_privacy_operations`): tenant-scoped processing
   activities (RoPA), DPIAs and data subject requests with forced RLS, `privacy.read` /
   `privacy.manage` permissions, audit events and the `/privacy` workspace. DPIAs require a DPO
   opinion for approval or rejection. Data subject requests use a default 30-day due date, show
   overdue state and require a resolution summary to complete. Seed manifest
-  `phase11-privacy-operations` (`phase11.1`) adds synthetic demonstration records. Platform
-  inventory and module gap matrix are in `docs/PLATFORM_ASSESSMENT.md`.
+  `phase11-privacy-operations` (`phase11.1`) adds synthetic demonstration records. Follow-up
+  migration `0027_privacy_extensions` adds breach, transfer and consent registers and
+  configurable DSR due dates. Platform inventory and module gap matrix are in
+  `docs/PLATFORM_ASSESSMENT.md`.
 
 - Integration Hub first slice (migration `0024_integration_hub`): 35-connector catalog,
   tenant-scoped connections with AES-256-GCM encrypted write-only credentials
   (`INTEGRATION_ENCRYPTION_KEY`), connection tests, manual sync history, audit events,
   `integration.read` / `integration.manage` permissions and the `/integrations` workspace. Only
-  `generic-rest` makes live HTTPS GET requests to allowlisted public hosts; all other connectors
-  are labeled simulation shells that never contact external services. Seed manifest
+  `generic-rest` makes live HTTPS GET requests to allowlisted public hosts (with the follow-up
+  connector framework adding OAuth2 client-credentials tokens, bounded pagination, rate limiting
+  and normalization); all other connectors are labeled simulation shells that never contact
+  external services. Seed manifest
   `phase10-integration-hub` (`phase10.1`) adds demonstration connections.
 - Reporting services are split into focused modules under `app/modules/reporting/` (dashboard,
   drilldown, metric definitions, exports, PDF, schedules) with the unused compatibility facade
@@ -99,6 +146,15 @@
   `/api/v1/health/metrics/prometheus` and web CSP headers, plus direct API `/api/v1/health/live`
   (host port 8000 was occupied by an unrelated process, so the smoke used `API_PORT=18000`).
 
+### Follow-up local verification (working tree)
+
+- Backend: Ruff format/lint, mypy, 317 unit tests and the full PostgreSQL integration/migration
+  suite (117 tests) pass locally on 2026-12-26. Full integration run includes migration chain and
+  seed checks; no external collector or production environment was tested.
+- Frontend: Prettier, ESLint, TypeScript, 140 Vitest tests, production build and browser smoke
+  suite (`npm run test:e2e`, including axe checks on the new `/governance`, `/remediation` and
+  `/search` pages) pass locally on 2026-12-26.
+
 ## 0.7.0-rc.1 — Phase 7 release candidate
 
 **Release date:** 2026-12-26  
@@ -160,7 +216,7 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
 
 - Run `uv run alembic upgrade head` with the owner/admin database URL before deploying the new API
   image. At the 0.7.0-rc.1 tag no schema change was expected on a database already at
-  `0017_reporting`; the current working tree requires migrations through `0026_automation_engine`.
+  `0017_reporting`; the current working tree requires migrations through `0034_key_rotation`.
 - Provision the limited application database role through `python -m app.db_bootstrap` using the
   owner URL; never give the owner/admin URL to the runtime API service.
 - Update the base images and rebuild. Review the CI container scan and SBOM artifacts for the

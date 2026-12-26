@@ -486,4 +486,33 @@ describe("ControlsPage", () => {
       await screen.findByText("Showing 1 to 2 of 2 SoA entries. Page 1 of 1."),
     ).toBeInTheDocument();
   });
+
+  it("validates and imports controls from CSV with a CSRF token", async () => {
+    const fetchMock = stubIsmsApi({ session: true });
+    const { user } = renderApp(["/controls"]);
+
+    const csv = "control_code,title\nACME-CTL-050,Imported control";
+    const input = await screen.findByLabelText("Controls CSV data");
+    await user.type(input, csv);
+    await user.click(screen.getByRole("button", { name: "Validate CSV" }));
+    expect(await screen.findByText("CSV validation complete")).toBeInTheDocument();
+    expect(screen.getByText("Dry run: 1 row(s), 1 valid, 0 error(s).")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Import rows" }));
+    expect(await screen.findByText("CSV import complete")).toBeInTheDocument();
+    expect(screen.getByText("Imported 1 row(s).")).toBeInTheDocument();
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter(
+        ([inputCall, init]) =>
+          String(inputCall).includes("/api/v1/imports/controls") && init?.method === "POST",
+      );
+      expect(calls).toHaveLength(2);
+      const headers = new Headers(calls[1]?.[1]?.headers);
+      expect(headers.get("X-CSRF-Token")).toBe("csrf-test-token");
+      expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({
+        csv_text: csv,
+        dry_run: false,
+      });
+    });
+  });
 });

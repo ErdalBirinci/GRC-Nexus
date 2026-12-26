@@ -17,7 +17,17 @@ from app.modules.isms.schemas import (
     ControlListResponse,
     ControlStatus,
     ControlUpdate,
+    CrossFrameworkMappingCreate,
+    CrossFrameworkMappingListResponse,
+    CrossFrameworkMappingRead,
+    CrossFrameworkMappingReview,
     FrameworkListResponse,
+    FrameworkVersionCreate,
+    FrameworkVersionListResponse,
+    FrameworkVersionRead,
+    FrameworkVersionStatus,
+    FrameworkVersionUpdate,
+    MappingApprovalStatus,
     MappingRead,
     MappingUpsert,
     RequirementListResponse,
@@ -182,3 +192,88 @@ async def update_soa(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> SoAItemRead:
     return await service.update_soa(session, context, requirement_id, payload)
+
+
+@router.get("/framework-versions", response_model=FrameworkVersionListResponse)
+async def list_framework_versions(
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    framework_id: Annotated[uuid.UUID | None, Query()] = None,
+    status: Annotated[FrameworkVersionStatus | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> FrameworkVersionListResponse:
+    items, total = await service.list_framework_versions(
+        session,
+        context,
+        framework_id=framework_id,
+        status=status,
+        page=page,
+        page_size=page_size,
+    )
+    return FrameworkVersionListResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.post("/framework-versions", response_model=FrameworkVersionRead, status_code=201)
+async def create_framework_version(
+    payload: FrameworkVersionCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> FrameworkVersionRead:
+    return await service.create_framework_version(session, context, payload)
+
+
+@router.patch("/framework-versions/{version_id}", response_model=FrameworkVersionRead)
+async def update_framework_version(
+    version_id: uuid.UUID,
+    payload: FrameworkVersionUpdate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> FrameworkVersionRead:
+    return await service.update_framework_version(session, context, version_id, payload)
+
+
+@router.get("/cross-framework-mappings", response_model=CrossFrameworkMappingListResponse)
+async def list_cross_framework_mappings(
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    status: Annotated[MappingApprovalStatus | None, Query()] = None,
+    source_requirement_id: Annotated[uuid.UUID | None, Query()] = None,
+    target_requirement_id: Annotated[uuid.UUID | None, Query()] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> CrossFrameworkMappingListResponse:
+    items, total = await service.list_cross_framework_mappings(
+        session,
+        context,
+        status=status,
+        source_requirement_id=source_requirement_id,
+        target_requirement_id=target_requirement_id,
+        page=page,
+        page_size=page_size,
+    )
+    return CrossFrameworkMappingListResponse(
+        items=items, total=total, page=page, page_size=page_size
+    )
+
+
+@router.post("/cross-framework-mappings", response_model=CrossFrameworkMappingRead, status_code=201)
+async def create_cross_framework_mapping(
+    payload: CrossFrameworkMappingCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CrossFrameworkMappingRead:
+    return await service.create_cross_framework_mapping(session, context, payload)
+
+
+@router.patch(
+    "/cross-framework-mappings/{mapping_id}/review",
+    response_model=CrossFrameworkMappingRead,
+)
+async def review_cross_framework_mapping(
+    mapping_id: uuid.UUID,
+    payload: CrossFrameworkMappingReview,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CrossFrameworkMappingRead:
+    return await service.review_cross_framework_mapping(session, context, mapping_id, payload)

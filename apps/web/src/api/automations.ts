@@ -5,13 +5,14 @@ export const workflowTriggers = [
   "manual",
   "integration_sync_completed",
   "integration_sync_failed",
+  "scheduled",
 ] as const;
 export type WorkflowTriggerType = (typeof workflowTriggers)[number];
 
 export const workflowStatuses = ["active", "inactive"] as const;
 export type WorkflowStatus = (typeof workflowStatuses)[number];
 
-export const runTriggers = ["manual", "integration_sync", "retry"] as const;
+export const runTriggers = ["manual", "integration_sync", "retry", "scheduled"] as const;
 export type RunTrigger = (typeof runTriggers)[number];
 
 export const runStatuses = ["running", "completed", "failed"] as const;
@@ -53,6 +54,8 @@ export interface AutomationWorkflow {
   integration_name: string | null;
   recipient: AutomationMembershipRef;
   recipient_is_default: boolean;
+  schedule_interval_minutes: number | null;
+  next_run_at: string | null;
   status: WorkflowStatus;
   run_count: number;
   last_run_status: RunStatus | null;
@@ -104,6 +107,8 @@ export interface WorkflowFilters {
 export interface WorkflowCreateInput {
   template_key: string;
   name: string;
+  trigger_type?: WorkflowTriggerType | null;
+  schedule_interval_minutes?: number | null;
   integration_id?: string | null;
   recipient_membership_id?: string | null;
 }
@@ -131,6 +136,40 @@ export interface WorkflowList {
 
 export interface RunList {
   items: AutomationRun[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export const jobStatuses = ["queued", "running", "completed", "failed"] as const;
+export type JobStatus = (typeof jobStatuses)[number];
+
+export const jobTypes = ["integration_sync", "automation_workflow"] as const;
+export type JobType = (typeof jobTypes)[number];
+
+export interface BackgroundJob {
+  id: string;
+  job_type: JobType;
+  status: JobStatus;
+  attempts: number;
+  max_attempts: number;
+  available_at: string;
+  locked_at: string | null;
+  last_error: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobFilters {
+  status?: JobStatus | "";
+  job_type?: JobType | "";
+  limit?: number;
+  offset?: number;
+}
+
+export interface JobList {
+  items: BackgroundJob[];
   total: number;
   limit: number;
   offset: number;
@@ -179,6 +218,17 @@ function parseTemplate(value: unknown): WorkflowTemplate {
   };
 }
 
+function parseNullableNumber(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw parser.fail();
+  }
+  return value;
+}
+
 function parseWorkflow(value: unknown): AutomationWorkflow {
   const record = parser.record(value);
   return {
@@ -192,6 +242,8 @@ function parseWorkflow(value: unknown): AutomationWorkflow {
     integration_name: parser.nullableString(record, "integration_name"),
     recipient: parseMembershipRef(record.recipient),
     recipient_is_default: record.recipient_is_default === true,
+    schedule_interval_minutes: parseNullableNumber(record, "schedule_interval_minutes"),
+    next_run_at: parser.nullableString(record, "next_run_at"),
     status: oneOf(record.status, workflowStatuses),
     run_count: parser.number(record, "run_count"),
     last_run_status:
@@ -240,6 +292,23 @@ function parseRun(value: unknown): AutomationRun {
     started_at: parser.string(record, "started_at"),
     finished_at: parser.nullableString(record, "finished_at"),
     steps: record.steps.map(parseRunStep),
+  };
+}
+
+function parseJob(value: unknown): BackgroundJob {
+  const record = parser.record(value);
+  return {
+    id: parser.string(record, "id"),
+    job_type: oneOf(record.job_type, jobTypes),
+    status: oneOf(record.status, jobStatuses),
+    attempts: parser.number(record, "attempts"),
+    max_attempts: parser.number(record, "max_attempts"),
+    available_at: parser.string(record, "available_at"),
+    locked_at: parser.nullableString(record, "locked_at"),
+    last_error: parser.nullableString(record, "last_error"),
+    finished_at: parser.nullableString(record, "finished_at"),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
   };
 }
 
@@ -334,6 +403,25 @@ export async function fetchAutomationRuns(
   const record = parser.record(raw);
   return {
     items: parser.items(raw).map(parseRun),
+    total: parser.number(record, "total"),
+    limit: parser.number(record, "limit"),
+    offset: parser.number(record, "offset"),
+  };
+}
+
+export async function fetchBackgroundJobs(
+  organizationId: string,
+  filters: JobFilters = {},
+): Promise<JobList> {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  if (filters.job_type) params.set("job_type", filters.job_type);
+  params.set("limit", String(filters.limit ?? 50));
+  params.set("offset", String(filters.offset ?? 0));
+  const raw = await apiRequest<unknown>(`/jobs?${organizationQuery(organizationId, params)}`);
+  const record = parser.record(raw);
+  return {
+    items: parser.items(raw).map(parseJob),
     total: parser.number(record, "total"),
     limit: parser.number(record, "limit"),
     offset: parser.number(record, "offset"),

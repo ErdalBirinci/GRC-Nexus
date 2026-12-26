@@ -160,10 +160,26 @@ class Settings(BaseSettings):
     auth_rate_limit_max_requests: int = Field(default=60, ge=1, le=10_000)
     auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
     audit_shipping_enabled: bool = False
+    audit_shipper_enabled: bool = False
+    audit_shipper_url: str | None = None
+    audit_shipper_token: SecretStr | None = None
+    audit_shipper_file_path: str = "./var/audit-outbox.jsonl"
+    audit_shipper_batch_size: int = Field(default=100, ge=1, le=1000)
+    audit_shipper_lease_seconds: int = Field(default=60, ge=10, le=3600)
+    audit_shipper_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    worker_poll_interval_seconds: float = Field(default=5.0, gt=0, le=300)
+    worker_batch_size: int = Field(default=20, ge=1, le=200)
+    job_max_attempts: int = Field(default=5, ge=1, le=20)
     integration_encryption_key: SecretStr | None = None
+    integration_encryption_keys: SecretStr | None = None
+    integration_active_key_id: str = "v1"
     integration_allowed_hosts: str = ""
     integration_http_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     integration_max_response_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
+    integration_max_pages: int = Field(default=10, ge=1, le=100)
+    integration_max_records: int = Field(default=1000, ge=1, le=100_000)
+    integration_rate_limit_per_minute: int = Field(default=60, ge=0, le=10_000)
+    integration_max_retry_after_seconds: float = Field(default=5.0, ge=0, le=60)
 
     session_cookie_name: str = "grc_session"
     session_transaction_cookie_name: str = "grc_oidc_tx"
@@ -600,6 +616,21 @@ class Settings(BaseSettings):
                 and urlsplit(self.evidence_s3_endpoint_url).scheme != "https"
             ):
                 raise ValueError("EVIDENCE_S3_ENDPOINT_URL must use https outside local/test.")
+
+        if (
+            self.integration_encryption_keys is not None
+            and self.integration_encryption_keys.get_secret_value().strip()
+        ):
+            from app.core import secret_box
+
+            try:
+                secret_box.load_keyring(
+                    self.integration_encryption_keys,
+                    self.integration_encryption_key,
+                    self.integration_active_key_id,
+                )
+            except secret_box.SecretBoxError as exc:
+                raise ValueError(f"INTEGRATION_ENCRYPTION_KEYS is invalid: {exc}") from None
 
         if self.session_absolute_timeout_seconds < self.session_idle_timeout_seconds:
             raise ValueError(
