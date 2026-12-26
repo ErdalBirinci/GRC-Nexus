@@ -159,6 +159,7 @@ async def phase1_data(
         "applied",
         "applied",
         "applied",
+        "applied",
     ]
 
     async with owner_session_factory() as session:

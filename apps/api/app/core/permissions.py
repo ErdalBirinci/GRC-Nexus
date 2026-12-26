@@ -29,3 +29,5 @@ class PermissionCode(StrEnum):
     FINDING_CLOSE = "finding.close"
     ACTION_READ = "action.read"
     ACTION_MANAGE = "action.manage"
+    REPORT_READ = "report.read"
+    REPORT_EXPORT = "report.export"

@@ -90,8 +90,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description=(
             "GRC Nexus API. Phase 1 tenant foundation, Phase 2 ISMS catalog, controls and "
             "Statement of Applicability, Phase 3 risk management, Phase 4 evidence and "
-            "controlled documents, and Phase 5 audits, findings and corrective actions with "
-            "PostgreSQL row-level security."
+            "controlled documents, Phase 5 audits, findings and corrective actions, and "
+            "Phase 6 executive reporting with PostgreSQL row-level security."
         ),
         docs_url="/api/docs" if docs_enabled else None,
         redoc_url="/api/redoc" if docs_enabled else None,
@@ -133,6 +133,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             {
                 "name": "audits",
                 "description": "Audit plans, control tests, findings and corrective actions.",
+            },
+            {
+                "name": "reporting",
+                "description": (
+                    "Executive dashboard metrics, drill-downs, definitions and CSV exports."
+                ),
             },
         ],
     )

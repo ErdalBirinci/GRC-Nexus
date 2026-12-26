@@ -643,8 +643,50 @@ actions `control.created`, `control.updated`, `control.mapping_updated`,
 `control.assessment_recorded`, `soa.updated` and `soa.exported`, and Phase 3 actions
 `risk.created`, `risk.updated`, `risk.control_link_updated`, `risk.control_unlinked`,
 `risk.treatment_created` and `risk.treatment_updated`, and Phase 4 actions `evidence.created`,
-`evidence.version_uploaded`, `evidence.downloaded` and `evidence.reviewed`. The list endpoint
-does not expose another tenant's events.
+`evidence.version_uploaded`, `evidence.downloaded` and `evidence.reviewed`. Phase 5 adds
+audit, finding and action actions, and Phase 6 adds `report.exported` (report name and row count
+only). The list endpoint does not expose another tenant's events.
+
+### Executive dashboard and reporting
+
+All reporting endpoints are tenant-scoped by the path organization ID, active membership and
+PostgreSQL RLS. They require `report.read`; CSV exports also require `report.export`. Dashboard
+and drill-down accept `window_days` from 7 to 90 (default 30). Drill-down filters are allowlisted
+per category; unsupported combinations return HTTP 422. `report.read` is an explicit read-only
+reporting permission that covers report counts, due items, drill-down records and titles across
+domains. The dashboard `recent_activity` list additionally requires `audit.read` and is empty
+without it.
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/reports/dashboard` | `report.read` | Persisted KPI summary for controls, risks, evidence, documents, audits, findings and actions, plus overdue/upcoming items and recent activity |
+| `GET /api/v1/organizations/{organization_id}/reports/drilldown` | `report.read` | Records behind a KPI: query `category`, allowlisted `filter` and `window_days` |
+| `GET /api/v1/organizations/{organization_id}/reports/metric-definitions` | `report.read` | Metric keys, formulas, sources and counting rules |
+| `GET /api/v1/organizations/{organization_id}/reports/exports/{report_name}.csv` | `report.read` and `report.export` | Synchronous full-register CSV export (`controls`, `risks`, `evidence`, `documents`, `audits`, `audit_controls`, `findings`, `actions`); records `report.exported` |
+
+Drill-down categories and filters:
+
+- `controls`: `all`, `implemented`, `not_assessed`, `needs_improvement`, `overdue_review`,
+  `upcoming_review`
+- `risks`: `all`, `open`, `high_residual`, `unscored_residual`, `overdue_treatments`
+  (returns overdue treatment rows, one per treatment)
+- `evidence` and `documents`: `all`, `overdue_review`, `upcoming_review`
+- `audits`: `all`, `planned`, `in_progress`, `completed`, `cancelled`
+- `audit_controls`: `all`, `tested`, `passed`, `failed`, `not_tested`, `in_progress`,
+  `not_applicable`
+- `findings`: `all`, `open`, `overdue`, `open_high_critical`
+- `actions`: `all`, `open`, `overdue`, `due_soon`, `completed`
+
+Metric rules: implementation rate is `implemented / total` controls; assessment coverage is
+`(total - not_assessed) / total`; test pass rate is `passed / (passed + failed)`; empty
+denominators return `null`. Unknown and Not Assessed controls are not counted as compliant.
+High residual risks use residual score >= 15; unscored residual risks have no residual score.
+Completed and cancelled actions are terminal and excluded from open/overdue/due-soon counts.
+Evidence and document review states exclude archived and retired records. CSV exports return
+the full tenant register, neutralize cells beginning with `=`, `+`, `-` or `@` (including after
+leading whitespace or control characters) with a leading single quote, and return `text/csv`
+with an attachment disposition, `Cache-Control: private, no-store`,
+`X-Data-Classification: synthetic-demo` and a filename ending in `-synthetic-demo.csv`.
 
 ## 5. Request IDs
 

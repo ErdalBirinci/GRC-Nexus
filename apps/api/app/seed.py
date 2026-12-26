@@ -422,6 +422,11 @@ PHASE5_ROLE_PERMISSION_GRANTS = {
     "Member": ("action.read", "action.manage"),
 }
 
+PHASE6_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("report.read", "report.export"),
+    "Auditor": ("report.read", "report.export"),
+}
+
 AUDIT_SPECS = (
     (
         "acme",
@@ -915,6 +920,14 @@ def _phase5_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase6_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE6_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -978,6 +991,12 @@ PHASE5_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase5_records(),
 )
+PHASE6_DEMO_SEED = SeedManifest(
+    name="phase6-reporting-access",
+    version="phase6.1",
+    synthetic_only=True,
+    records=_phase6_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
@@ -986,6 +1005,7 @@ SEED_MANIFESTS = (
     PHASE4_DEMO_SEED,
     PHASE4_DOCUMENT_ACCESS_SEED,
     PHASE5_DEMO_SEED,
+    PHASE6_DEMO_SEED,
 )
 
 
@@ -1693,6 +1713,47 @@ async def _apply_phase5_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase6_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_key, org_id in organization_ids.items():
+        for role_name, codes in PHASE6_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(f"Default role {role_name!r} is missing for {org_key}.")
+            for code in codes:
+                if code not in permission_ids:
+                    raise RuntimeError(f"Permission {code!r} is missing. Run migrations first.")
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
@@ -1702,6 +1763,7 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE4_DEMO_SEED.name: _apply_phase4_demo,
     PHASE4_DOCUMENT_ACCESS_SEED.name: _apply_phase4_document_demo,
     PHASE5_DEMO_SEED.name: _apply_phase5_demo,
+    PHASE6_DEMO_SEED.name: _apply_phase6_demo,
 }
 
 

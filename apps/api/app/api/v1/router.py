@@ -11,6 +11,7 @@ from app.modules.identity import auth_router, bounce_router
 from app.modules.identity import router as identity_router
 from app.modules.isms import router as isms_router
 from app.modules.organizations import router as organizations_router
+from app.modules.reporting import router as reporting_router
 from app.modules.risks import router as risks_router
 
 api_router = APIRouter()
@@ -24,4 +25,5 @@ api_router.include_router(risks_router.router)
 api_router.include_router(evidence_router.router)
 api_router.include_router(documents_router.router)
 api_router.include_router(audits_router.router)
+api_router.include_router(reporting_router.router)
 api_router.include_router(audit_router.router)
