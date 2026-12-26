@@ -20,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.base import Base
+from app.modules.assets.models import Asset  # noqa: F401 - registers asset FK target
 
 RISK_STATUS_CHECK = (
     "status IN ('identified', 'assessing', 'treatment_planned', 'in_treatment', "
@@ -30,6 +31,7 @@ RISK_STATUS_VALUES = (
 )
 TREATMENT_STATUS_VALUES = "'planned', 'in_progress', 'completed', 'cancelled'"
 RELATIONSHIP_TYPE_VALUES = "'mitigating', 'detective', 'supporting'"
+RISK_ACCEPTANCE_STATUSES = "'pending', 'approved', 'rejected'"
 
 
 class RiskCategory(Base):
@@ -92,10 +94,17 @@ class Risk(Base):
             name="fk_risks_tenant_owner",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            name="fk_risks_tenant_asset",
+            ondelete="RESTRICT",
+        ),
         UniqueConstraint("tenant_id", "risk_code", name="uq_risks_tenant_code"),
         UniqueConstraint("tenant_id", "id", name="uq_risks_tenant_id_id"),
         Index("ix_risks_tenant_status", "tenant_id", "status"),
         Index("ix_risks_tenant_owner", "tenant_id", "owner_membership_id"),
+        Index("ix_risks_asset_id", "asset_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -112,6 +121,7 @@ class Risk(Base):
     consequence: Mapped[str | None] = mapped_column(Text, nullable=True)
     category_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     owner_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     treatment_option: Mapped[str | None] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="identified", server_default="identified"
@@ -271,3 +281,69 @@ class RiskStatusHistory(Base):
         String(20), nullable=False, default="manual", server_default="manual"
     )
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class RiskAcceptance(Base):
+    __tablename__ = "risk_acceptances"
+    __table_args__ = (
+        CheckConstraint("btrim(justification) <> ''", name="justification_not_blank"),
+        CheckConstraint(
+            f"status IN ({RISK_ACCEPTANCE_STATUSES})",
+            name="status_valid",
+        ),
+        CheckConstraint(
+            "(status = 'pending') = (decided_at IS NULL)", name="decided_time_pair_valid"
+        ),
+        CheckConstraint(
+            "(decided_at IS NULL) = (decided_by_membership_id IS NULL)",
+            name="decided_by_pair_valid",
+        ),
+        CheckConstraint(
+            "decided_by_membership_id IS NULL OR "
+            "decided_by_membership_id <> requested_by_membership_id",
+            name="no_self_decision",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            name="fk_risk_acceptances_tenant_id",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "risk_id"],
+            ["risks.tenant_id", "risks.id"],
+            name="fk_risk_acceptances_tenant_risk",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "requested_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            name="fk_risk_acceptances_tenant_requested_by",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "decided_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            name="fk_risk_acceptances_tenant_decided_by",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_risk_acceptances_tenant_id_id"),
+        Index("ix_risk_acceptances_tenant_risk_status", "tenant_id", "risk_id", "status"),
+        Index("ix_risk_acceptances_risk_id", "risk_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    risk_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    requested_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    justification: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    decided_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

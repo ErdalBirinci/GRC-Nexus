@@ -10,6 +10,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
+from app.core.malware import MalwareScanner, scan_uploaded_file
 from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
 from app.core.review_state import compute_review_state
@@ -212,6 +213,7 @@ async def add_evidence_version(
     *,
     storage: EvidenceStorage,
     max_upload_bytes: int,
+    malware_scanner: MalwareScanner,
 ) -> EvidenceRead:
     context.require(PermissionCode.EVIDENCE_MANAGE)
     item = await session.scalar(
@@ -223,6 +225,7 @@ async def add_evidence_version(
         raise AppError(409, "conflict", "Archived evidence cannot receive new versions.")
     data = decode_upload_bytes(payload.content_base64, max_upload_bytes)
     validate_file_content(payload.content_type, data)
+    scan_status = await scan_uploaded_file(malware_scanner, data)
     latest = await session.scalar(
         select(func.coalesce(func.max(EvidenceVersion.version_number), 0)).where(
             EvidenceVersion.evidence_id == item.id
@@ -241,6 +244,7 @@ async def add_evidence_version(
             content_type=payload.content_type,
             size_bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
+            scan_status=scan_status,
             storage_key=storage_key,
             uploaded_by_membership_id=context.membership_id,
         )
@@ -260,6 +264,7 @@ async def add_evidence_version(
             "version_number": int(latest or 0) + 1,
             "content_type": payload.content_type,
             "size_bytes": len(data),
+            "scan_status": scan_status,
         },
     )
     try:

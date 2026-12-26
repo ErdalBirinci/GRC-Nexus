@@ -19,6 +19,7 @@ def test_bootstrap_cli_refuses_to_run_outside_local_and_test(
         database_admin_url=ADMIN_URL,
         app_public_url="https://grc.example.test",
         smtp_security="starttls",
+        malware_scanner_backend="clamav",
         log_level="WARNING",
     )
     monkeypatch.setattr(db_bootstrap, "get_settings", lambda: production)

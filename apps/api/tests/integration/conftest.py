@@ -35,13 +35,15 @@ APP_TEST_ROLE = "grc_nexus_app_test"
 APP_TEST_PASSWORD = "rls_test_only_not_a_secret"
 
 _TRUNCATE_SQL = text(
-    "TRUNCATE TABLE application_metrics, action_evidence_links, action_comments, actions, "
-    "findings, audit_tests, audit_controls, audits, "
+    "TRUNCATE TABLE api_rate_limits, application_metrics, action_evidence_links, "
+    "action_comments, actions, findings, audit_tests, audit_controls, audits, "
     "document_versions, documents, evidence_versions, "
     "evidence_items, risk_status_history, "
-    "risk_treatments, risk_controls, "
+    "risk_treatments, risk_controls, risk_acceptances, "
     "risks, risk_categories, soa_entries, control_status_history, control_assessments, "
     "control_requirement_mappings, controls, requirements, frameworks, audit_events, "
+    "notifications, approval_requests, report_schedule_runs, report_schedules, "
+    "ai_drafts, vendor_assessments, vendors, assets, "
     "membership_roles, role_permissions, invitation_email_rate_limits, "
     "invitation_email_reminders, email_bounce_reports, invitation_email_outbox, "
     "failed_email_addresses, organization_invitations, "
@@ -152,6 +154,7 @@ async def phase1_data(
 ) -> dict[str, Any]:
     outcomes = await run_all_seeds(owner_session_factory)
     assert [outcome.status for outcome in outcomes] == [
+        "applied",
         "applied",
         "applied",
         "applied",

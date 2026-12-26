@@ -6,16 +6,21 @@ import { QueryProvider } from "./app/QueryProvider";
 import { ThemeProvider } from "./app/ThemeProvider";
 import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ActionsPage } from "./pages/ActionsPage";
+import { AiDraftsPage } from "./pages/AiDraftsPage";
+import { AssetsPage } from "./pages/AssetsPage";
 import { AuditsPage } from "./pages/AuditsPage";
 import { ControlsPage } from "./pages/ControlsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EvidencePage } from "./pages/EvidencePage";
 import { LoginPage } from "./pages/LoginPage";
 import { MyWorkPage } from "./pages/MyWorkPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { RisksPage } from "./pages/RisksPage";
+import { VendorsPage } from "./pages/VendorsPage";
 import { AdministrationLayout } from "./pages/administration/AdministrationLayout";
 import { AuditEventsPage } from "./pages/administration/AuditEventsPage";
 import { FailedAddressesPage } from "./pages/administration/FailedAddressesPage";
@@ -36,6 +41,11 @@ export function AppRoutes() {
         <Route path="documents" element={<DocumentsPage />} />
         <Route path="audits" element={<AuditsPage />} />
         <Route path="actions" element={<ActionsPage />} />
+        <Route path="assets" element={<AssetsPage />} />
+        <Route path="vendors" element={<VendorsPage />} />
+        <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="ai" element={<AiDraftsPage />} />
+        <Route path="profile" element={<ProfilePage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="invitations/accept" element={<AcceptInvitationPage />} />
         <Route path="administration" element={<AdministrationLayout />}>

@@ -39,6 +39,17 @@ class TreatmentStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class RiskAcceptanceStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class RiskAcceptanceDecision(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 def _strip_required(value: str, field: str) -> str:
     normalized = value.strip()
     if not normalized:
@@ -75,6 +86,25 @@ class ControlRef(BaseModel):
     title: str
     implementation_status: str
     control_domain: str | None
+
+
+class AssetSummary(BaseModel):
+    id: uuid.UUID
+    asset_code: str
+    name: str
+
+
+class RiskAcceptanceRead(BaseModel):
+    id: uuid.UUID
+    risk_id: uuid.UUID
+    requested_by: MembershipRef
+    justification: str
+    expires_at: date
+    status: RiskAcceptanceStatus
+    decided_by: MembershipRef | None
+    decision_note: str | None
+    requested_at: datetime
+    decided_at: datetime | None
 
 
 class RiskControlLinkRead(BaseModel):
@@ -118,6 +148,8 @@ class RiskRead(BaseModel):
     consequence: str | None
     category: CategorySummary
     owner: MembershipRef | None
+    asset_id: uuid.UUID | None
+    asset: AssetSummary | None
     treatment_option: TreatmentOption | None
     status: RiskStatus
     inherent_likelihood: int
@@ -142,6 +174,7 @@ class RiskDetailRead(RiskRead):
     controls: list[RiskControlLinkRead]
     treatments: list[RiskTreatmentRead]
     status_history: list[RiskStatusHistoryRead]
+    acceptances: list[RiskAcceptanceRead]
 
 
 class RiskCategoryListResponse(BaseModel):
@@ -157,6 +190,7 @@ class RiskCreate(BaseModel):
     consequence: str | None = Field(default=None, max_length=4000)
     category_id: uuid.UUID
     owner_membership_id: uuid.UUID | None = None
+    asset_id: uuid.UUID | None = None
     treatment_option: TreatmentOption | None = None
     status: RiskStatus = RiskStatus.IDENTIFIED
     inherent_likelihood: int = Field(ge=1, le=5)
@@ -205,6 +239,7 @@ class RiskUpdate(BaseModel):
     consequence: str | None = Field(default=None, max_length=4000)
     category_id: uuid.UUID | None = None
     owner_membership_id: uuid.UUID | None = None
+    asset_id: uuid.UUID | None = None
     treatment_option: TreatmentOption | None = None
     status: RiskStatus | None = None
     inherent_likelihood: int | None = Field(default=None, ge=1, le=5)
@@ -274,6 +309,26 @@ class RiskTreatmentCreate(BaseModel):
     @classmethod
     def normalize_description(cls, value: str) -> str:
         return _strip_required(value, "Treatment description")
+
+
+class RiskAcceptanceCreate(BaseModel):
+    justification: str = Field(min_length=1, max_length=4000)
+    expires_at: date
+
+    @field_validator("justification")
+    @classmethod
+    def normalize_justification(cls, value: str) -> str:
+        return _strip_required(value, "Justification")
+
+
+class RiskAcceptanceDecisionRequest(BaseModel):
+    decision: RiskAcceptanceDecision
+    decision_note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("decision_note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
 
 
 class RiskTreatmentUpdate(BaseModel):

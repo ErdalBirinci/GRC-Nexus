@@ -140,9 +140,11 @@ storage abstraction (`app/core/storage.py`), which supports a local filesystem a
 private S3-compatible adapter with path-style requests and SigV4 signing: allowed content types
 and size limits, signature and UTF-8 checks, server-generated storage keys, private storage,
 attachment downloads with `no-store` and `nosniff`, tenant and permission checks before every
-download, SHA-256 version metadata, and audited upload/download/review/approval events. Without a
-configured malware scanner, every version stores and displays `scan_status=not_scanned`; it is
-never shown as scanned. Malware scanning, quarantine and retention deletion remain later work.
+download, SHA-256 version metadata, and audited upload/download/review/approval events. Uploads
+pass the configured malware scanner before storage. The local/test `noop` scanner records
+`scan_status=not_scanned`; ClamAV uses clamd INSTREAM, records `clean` on success and fails
+closed on infected files (422) or scanner errors (503) without storing anything. Separate
+quarantine storage and retention deletion remain later work.
 
 - Allowlist permitted file types and enforce size limits.
 - Validate extension, declared MIME type and file signature where practical.
@@ -216,6 +218,15 @@ Required CI checks:
 - Static application security testing where available.
 - Container image scanning.
 - Migration and clean-install tests.
+
+Phase 7 implements these checks in `.github/workflows/ci.yml`: Ruff, mypy, Bandit and
+`pip-audit` for the backend; Prettier, ESLint, TypeScript, Vitest and `npm audit --audit-level=high`
+for the frontend; PostgreSQL migration upgrade/downgrade/upgrade and seed idempotency; tenant
+isolation and the security regression suite; the invitation OIDC, ISMS and release-candidate
+browser smoke tests; Compose smoke plus the backup/restore drill; Gitleaks history scan; and Trivy
+0.77.0 (checksum verified) image scans for fixed HIGH/CRITICAL findings with CycloneDX SBOM
+artifacts. Residual accepted limitations and production gates are tracked in
+`docs/KNOWN_LIMITATIONS.md`, and the candidate verification record is in `docs/RELEASE_NOTES.md`.
 
 Additional practices:
 - Maintain dependency lockfiles.

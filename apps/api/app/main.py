@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.core.audit import configure_audit_shipping
 from app.core.config import AuthMode, Settings, get_settings
 from app.core.database import (
     check_database,
@@ -19,6 +20,7 @@ from app.core.database import (
 from app.core.email import SmtpEmailSender
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.malware import create_malware_scanner
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.core.storage import create_storage
 from app.modules.identity.bounce_inbox import ImapBounceInbox
@@ -33,11 +35,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
+    configure_audit_shipping(app_settings.audit_shipping_enabled)
     engine = create_engine(app_settings)
     session_factory = create_session_factory(engine)
     email_sender = SmtpEmailSender(app_settings)
     invitation_email_worker = InvitationEmailWorker(session_factory, email_sender, app_settings)
     evidence_storage = create_storage(app_settings)
+    malware_scanner = create_malware_scanner(app_settings)
     bounce_inbox = ImapBounceInbox(app_settings) if app_settings.bounce_inbox_host else None
     bounce_ingestion_worker = (
         BounceIngestionWorker(session_factory, bounce_inbox, app_settings)
@@ -149,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.email_worker = invitation_email_worker
     app.state.bounce_ingestion_worker = bounce_ingestion_worker
     app.state.evidence_storage = evidence_storage
+    app.state.malware_scanner = malware_scanner
     app.state.oidc_client = oidc_client
     app.state.database_health_checker = lambda: check_database(
         engine, app_settings.database_health_timeout_seconds

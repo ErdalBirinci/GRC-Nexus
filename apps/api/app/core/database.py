@@ -71,45 +71,7 @@ async def verify_runtime_database_role(engine: AsyncEngine) -> None:
                     JOIN pg_roles r ON r.oid = c.relowner
                     WHERE n.nspname = 'public'
                       AND r.rolname = current_user
-                      AND c.relname IN (
-                          'organizations',
-                          'organization_memberships',
-                          'roles',
-                          'role_permissions',
-                          'membership_roles',
-                          'audit_events',
-                          'oidc_login_transactions',
-                          'user_sessions',
-                          'frameworks',
-                          'requirements',
-                          'controls',
-                          'control_requirement_mappings',
-                          'control_assessments',
-                          'control_status_history',
-                          'soa_entries',
-                          'invitation_email_outbox',
-                          'invitation_email_rate_limits',
-                          'failed_email_addresses',
-                          'email_bounce_reports',
-                          'invitation_email_reminders',
-                          'application_metrics',
-                          'risk_categories',
-                          'risks',
-                          'risk_controls',
-                          'risk_treatments',
-                          'risk_status_history',
-                          'evidence_items',
-                          'evidence_versions',
-                          'documents',
-                          'document_versions',
-                          'audits',
-                          'audit_controls',
-                          'audit_tests',
-                          'findings',
-                          'actions',
-                          'action_comments',
-                          'action_evidence_links'
-                      )
+                      AND c.relkind IN ('r', 'p')
                 )
                 """
             )

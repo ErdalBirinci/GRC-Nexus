@@ -21,6 +21,7 @@ def make_settings(**overrides: object) -> Settings:
     if environment in {AppEnvironment.STAGING, AppEnvironment.PRODUCTION}:
         values["app_public_url"] = "https://app.example.test"
         values["smtp_security"] = SmtpSecurity.STARTTLS
+        values["malware_scanner_backend"] = "clamav"
     values.update(overrides)
     return Settings(**values)  # type: ignore[arg-type]
 

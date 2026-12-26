@@ -4,14 +4,17 @@ from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.database import DatabaseHealthChecker, get_session
 from app.core.errors import ErrorResponse
-from app.core.metrics import read_metrics
+from app.core.metrics import INVITATION_EMAIL_METRIC_KEYS, read_metrics
 
 router = APIRouter()
+
+_PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4"
 
 
 class LivenessResponse(BaseModel):
@@ -114,4 +117,97 @@ async def metrics(
             snapshot["invitation_email"]
         ),
         alerts=compute_metric_alerts(snapshot, settings),
+    )
+
+
+def _prometheus_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def render_prometheus_metrics(
+    *,
+    snapshot: dict[str, dict[str, int]],
+    alerts: list[str],
+    service: str,
+    version: str,
+    database_ready: bool,
+) -> str:
+    """Render Prometheus text exposition with aggregate, non-personal values only."""
+    lines = [
+        "# HELP grc_nexus_build_info Build and running version information.",
+        "# TYPE grc_nexus_build_info gauge",
+        'grc_nexus_build_info{service="'
+        f'{_prometheus_label(service)}",version="{_prometheus_label(version)}"'
+        "} 1",
+        "# HELP grc_nexus_database_ready Whether the database readiness check passed.",
+        "# TYPE grc_nexus_database_ready gauge",
+        f"grc_nexus_database_ready {1 if database_ready else 0}",
+    ]
+    values = snapshot["invitation_email"]
+    for key in INVITATION_EMAIL_METRIC_KEYS:
+        metric_name = f"grc_nexus_invitation_email_{key}"
+        lines.extend(
+            [
+                f"# HELP {metric_name} Durable aggregate counter for {key}.",
+                f"# TYPE {metric_name} counter",
+                f"{metric_name} {values.get(key, 0)}",
+            ]
+        )
+    if alerts:
+        lines.extend(
+            [
+                "# HELP grc_nexus_operational_alert Active operational alert code (1=active).",
+                "# TYPE grc_nexus_operational_alert gauge",
+            ]
+        )
+        for alert in alerts:
+            lines.append(f'grc_nexus_operational_alert{{alert="{_prometheus_label(alert)}"}} 1')
+    return "\n".join(lines) + "\n"
+
+
+@router.get(
+    "/metrics/prometheus",
+    response_class=Response,
+    summary="Prometheus operational metrics",
+    description=(
+        "Prometheus text exposition of durable aggregate counters, active alert codes, "
+        "database readiness and build information. Contains no tenant or personal data."
+    ),
+)
+async def metrics_prometheus(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    settings = cast(Settings, request.app.state.settings)
+    checker = cast(DatabaseHealthChecker, request.app.state.database_health_checker)
+    try:
+        database_ready = bool(await checker())
+    except Exception:  # noqa: BLE001 - scrape endpoint must report readiness, not fail
+        database_ready = False
+
+    empty_snapshot: dict[str, dict[str, int]] = {
+        "invitation_email": {key: 0 for key in INVITATION_EMAIL_METRIC_KEYS}
+    }
+    if database_ready:
+        try:
+            snapshot = await read_metrics(session)
+        except SQLAlchemyError:
+            database_ready = False
+            snapshot = empty_snapshot
+    else:
+        snapshot = empty_snapshot
+
+    payload = render_prometheus_metrics(
+        snapshot=snapshot,
+        alerts=compute_metric_alerts(snapshot, settings),
+        service=settings.app_name,
+        version=settings.app_version,
+        database_ready=database_ready,
+    )
+    return Response(
+        content=payload,
+        headers={
+            "Content-Type": _PROMETHEUS_CONTENT_TYPE,
+            "Cache-Control": "no-store",
+        },
     )
