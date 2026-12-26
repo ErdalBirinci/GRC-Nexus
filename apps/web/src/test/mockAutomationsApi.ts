@@ -62,6 +62,8 @@ const integrations: Integration[] = [
     last_sync_at: "2026-12-20T09:05:00Z",
     sync_interval_minutes: null,
     next_sync_at: null,
+    oauth_authorized: false,
+    oauth_authorized_at: null,
     sync_count: 1,
     created_by: adminRef,
     created_at: "2026-12-20T09:00:00Z",

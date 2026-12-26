@@ -88,9 +88,11 @@ certification or compliance claims. No existing module was removed or renamed.
 
 ## 5. Migration and backward-compatibility plan
 
-1. Additive Alembic migrations only (`0024_integration_hub` through `0034_key_rotation`);
-   existing tables, APIs and permissions are unchanged. New permissions are additive with
-   default grants for seeded and provisioned tenants.
+1. Additive Alembic migrations only (`0024_integration_hub` through
+   `0035_oauth_authorization_code`); existing tables, APIs and permissions are unchanged. New
+   permissions are additive with default grants for seeded and provisioned tenants. The OAuth
+   transaction table is a non-RLS, hash-lookup platform table like `oidc_login_transactions`;
+   all tenant data tables keep forced RLS.
 2. Every new tenant table enables and forces RLS with `tenant_id = app_current_tenant_id()` and
    composite tenant FKs; runtime DB grants are updated in `db_bootstrap.TABLE_GRANTS`.
 3. Synthetic seed manifests are append-only (`phase10-integration-hub` through
@@ -119,12 +121,15 @@ certification or compliance claims. No existing module was removed or renamed.
   triggers, tests). Remaining modules listed above are **not implemented**.
 - 2026-12-26: Follow-up slices added (`0027_privacy_extensions`, `0028_evidence_links`,
   `0029_remediation_sla`, `0030_durable_jobs`, `0031_framework_versioning`,
-  `0032_governance_registers`, `0033_audit_shipping`, `0034_key_rotation`): privacy registers and
-  DSR due_days, evidence links, remediation SLA, scheduled jobs/worker, framework versioning and
-  mapping approval, AI governance/regulatory registers, audit outbox shipper, key rotation,
-  search/import/export, partial `en`/`tr` shell i18n and operation metrics. Generic REST connector
-  framework added: OAuth2 client-credentials tokens, bounded pagination, per-run rate limiting
-  with 429 retry and shared canonical normalization. Still deferred: provider-specific live
-  connectors and interactive OAuth consent, automated regulatory feeds, analysis/notifications,
-  approvals and external workflow actions, full translation/mobile app and a provisioned audit
-  collector.
+  `0032_governance_registers`, `0033_audit_shipping`, `0034_key_rotation`,
+  `0035_oauth_authorization_code`): privacy registers and DSR due_days, evidence links,
+  remediation SLA, scheduled jobs/worker, framework versioning and mapping approval, AI
+  governance/regulatory registers, audit outbox shipper, key rotation, search/import/export,
+  partial `en`/`tr` shell i18n and operation metrics. Generic REST connector framework added:
+  OAuth2 client-credentials and authorization-code consent (PKCE S256, single-use state,
+  encrypted tokens and refresh), bounded pagination, per-run rate limiting with 429 retry and
+  shared canonical normalization. Mobile accessibility smoke checks cover `/governance`,
+  `/remediation` and `/search`. Still deferred: provider-specific live connectors, advanced OAuth
+  lifecycle features (discovery, dynamic client registration, revocation, introspection,
+  per-user consent), automated regulatory feeds, analysis/notifications, approvals and external
+  workflow actions, full translation/mobile app and a provisioned audit collector.

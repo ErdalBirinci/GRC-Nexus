@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
+import { useLocation } from "react-router-dom";
 
 import {
   connectorCategories,
@@ -9,6 +10,7 @@ import {
   fetchIntegrationSyncs,
   integrationStatuses,
   runIntegrationSync,
+  startIntegrationOAuth,
   testIntegration,
   updateIntegration,
   type Connector,
@@ -105,16 +107,53 @@ type ActionNotice =
   | { kind: "test"; integrationId: string; result: IntegrationTestResult }
   | { kind: "sync"; integrationId: string; run: IntegrationSyncRun };
 
+interface OAuthNotice {
+  status: "success" | "error";
+  reason: string | null;
+  integrationId: string | null;
+}
+
+const oauthErrorMessages: Record<string, string> = {
+  access_denied: "The authorization was cancelled or denied at the provider.",
+  invalid_state:
+    "The authorization response was invalid or was already used. Start the connection again.",
+  expired_state: "The authorization request expired. Start the connection again.",
+  exchange_failed:
+    "The provider did not return usable tokens. Check the client credentials and token URL.",
+  permission_denied: "Your membership can no longer manage this integration.",
+  provider_error: "The provider returned an authorization error.",
+  configuration_error: "The OAuth configuration or encryption key is incomplete.",
+};
+
+function parseOAuthNotice(search: string): OAuthNotice | null {
+  const params = new URLSearchParams(search);
+  const status = params.get("oauth");
+  if (status !== "success" && status !== "error") {
+    return null;
+  }
+  return {
+    status,
+    reason: params.get("reason"),
+    integrationId: params.get("integration_id"),
+  };
+}
+
+function hasOAuthAuthorization(integration: Integration): boolean {
+  return integration.configured_credential_fields.includes("oauth_authorization_url");
+}
+
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
+  const location = useLocation();
   const fieldId = useId();
   const access = useWorkspaceAccess();
+  const oauthNotice = parseOAuthNotice(location.search);
   const [search, setSearch] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState<ConnectorCategory | "">("");
   const [offset, setOffset] = useState(0);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(() => oauthNotice?.integrationId ?? "");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Integration | null>(null);
   const [form, setForm] = useState<IntegrationFormState>(emptyForm);
@@ -256,11 +295,20 @@ export function IntegrationsPage() {
     },
   });
 
+  const oauthMutation = useMutation({
+    mutationFn: (integrationId: string) =>
+      startIntegrationOAuth(access.organizationId, integrationId, access.csrfToken),
+    onSuccess: (started) => {
+      window.location.assign(started.authorization_url);
+    },
+  });
+
   const clearActionFeedback = () => {
     setNotice(null);
     testMutation.reset();
     syncMutation.reset();
     statusMutation.reset();
+    oauthMutation.reset();
   };
 
   const handleTest = (integrationId: string) => {
@@ -276,6 +324,11 @@ export function IntegrationsPage() {
   const handleStatusChange = (integration: Integration) => {
     clearActionFeedback();
     statusMutation.mutate(integration);
+  };
+
+  const handleOAuthConnect = (integrationId: string) => {
+    clearActionFeedback();
+    oauthMutation.mutate(integrationId);
   };
 
   const openCreateForm = () => {
@@ -373,10 +426,30 @@ export function IntegrationsPage() {
       <Alert tone="info" title="What is real in this build" className="mt-6">
         Credentials are encrypted with AES-256-GCM and never returned by the API. The Generic REST
         connector sends a live GET request over HTTPS to hosts listed in{" "}
-        <code>INTEGRATION_ALLOWED_HOSTS</code> that resolve to public addresses. Other connectors
-        store configuration and credentials but never contact the external service; their test and
-        sync results are marked simulation only and do not verify connectivity or permissions.
+        <code>INTEGRATION_ALLOWED_HOSTS</code> that resolve to public addresses. It also supports an
+        interactive OAuth authorization-code flow when an authorization URL is configured. Other
+        connectors store configuration and credentials but never contact the external service; their
+        test and sync results are marked simulation only and do not verify connectivity or
+        permissions.
       </Alert>
+
+      {oauthNotice ? (
+        <Alert
+          tone={oauthNotice.status === "success" ? "info" : "danger"}
+          title={
+            oauthNotice.status === "success"
+              ? "OAuth authorization connected"
+              : "OAuth authorization failed"
+          }
+        >
+          <p>
+            {oauthNotice.status === "success"
+              ? "Tokens were stored encrypted for this integration. You can now test or sync it."
+              : (oauthErrorMessages[oauthNotice.reason ?? ""] ??
+                "The authorization could not be completed. Start the connection again.")}
+          </p>
+        </Alert>
+      ) : null}
 
       <Card className="admin-context-card">
         <div className="card-body admin-context-row">
@@ -882,6 +955,15 @@ export function IntegrationsPage() {
                   >
                     {labelFor(selectedIntegration.status)}
                   </StatusBadge>
+                  {hasOAuthAuthorization(selectedIntegration) ? (
+                    <StatusBadge
+                      tone={selectedIntegration.oauth_authorized ? "success" : "warning"}
+                    >
+                      {selectedIntegration.oauth_authorized
+                        ? "OAuth connected"
+                        : "OAuth authorization required"}
+                    </StatusBadge>
+                  ) : null}
                 </span>
               </div>
               <div className="card-body">
@@ -921,6 +1003,16 @@ export function IntegrationsPage() {
                     </dd>
                   </div>
                   <div>
+                    <dt>OAuth authorization</dt>
+                    <dd>
+                      {!hasOAuthAuthorization(selectedIntegration)
+                        ? "Not configured"
+                        : selectedIntegration.oauth_authorized
+                          ? `Connected · ${formatDateTime(selectedIntegration.oauth_authorized_at)}`
+                          : "Not connected"}
+                    </dd>
+                  </div>
+                  <div>
                     <dt>Configuration</dt>
                     <dd>
                       {Object.entries(selectedIntegration.config).length === 0
@@ -934,6 +1026,18 @@ export function IntegrationsPage() {
 
                 {canManage ? (
                   <div className="form-actions">
+                    {hasOAuthAuthorization(selectedIntegration) ? (
+                      <Button
+                        disabled={oauthMutation.isPending}
+                        onClick={() => handleOAuthConnect(selectedIntegration.id)}
+                      >
+                        {oauthMutation.isPending
+                          ? "Redirecting..."
+                          : selectedIntegration.oauth_authorized
+                            ? "Reconnect OAuth"
+                            : "Connect OAuth"}
+                      </Button>
+                    ) : null}
                     <Button
                       disabled={testMutation.isPending}
                       onClick={() => handleTest(selectedIntegration.id)}
@@ -964,6 +1068,12 @@ export function IntegrationsPage() {
                     Inactive integrations keep their configuration but cannot run syncs. Activate
                     the integration to run a sync.
                   </Alert>
+                ) : null}
+                {oauthMutation.isError ? (
+                  <ApiErrorAlert
+                    title="OAuth authorization could not be started"
+                    error={oauthMutation.error}
+                  />
                 ) : null}
                 {testMutation.isError ? (
                   <ApiErrorAlert title="Connection test failed" error={testMutation.error} />

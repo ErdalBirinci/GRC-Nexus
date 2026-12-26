@@ -842,25 +842,39 @@ Reliability and safety notes:
 
 ### Integration Hub (`/api/v1/integrations`)
 
-All routes require the `organization_id` query parameter and `integration.read`. Mutations, tests
-and syncs require `integration.manage`. Responses never include stored credentials.
+All routes require the `organization_id` query parameter and `integration.read`, except the
+public OAuth callback. Mutations, tests and syncs require `integration.manage`. Responses never
+include stored credentials.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /integrations/catalog` | Connector catalog with auth type, scopes, config/credential fields and implementation mode (`rest` or `simulated`). |
-| `GET /integrations` | List tenant integrations with `search`, `status`, `category`, `limit`, `offset`. |
+| `GET /integrations/catalog` | Connector catalog with auth type, scopes, config/credential fields and implementation mode (`rest` or `simulated`). `generic-rest` credential fields include `oauth_authorization_url` for the interactive flow. |
+| `GET /integrations` | List tenant integrations with `search`, `status`, `category`, `limit`, `offset`. Each item includes `oauth_authorized` and `oauth_authorized_at`. |
 | `POST /integrations` | Create an integration. Credentials are write-only and encrypted with AES-256-GCM; requests that include credentials require `INTEGRATION_ENCRYPTION_KEY` or an `INTEGRATION_ENCRYPTION_KEYS` keyring with a valid active key. Optional `sync_interval_minutes` (5–10080) sets a schedule returned with `next_sync_at`. |
-| `GET /integrations/{integration_id}` | Read one integration, including last test/sync status, `sync_interval_minutes` and `next_sync_at`. |
-| `PATCH /integrations/{integration_id}` | Update name, description, status, non-secret config, sync schedule or rotate/clear credentials. Changing `config.base_url` clears stored credentials unless new credentials are sent in the same request. |
-| `POST /integrations/{integration_id}/test` | Run a connection test. Simulated connectors return `outcome=simulated`, `verified=false` without network calls. |
-| `POST /integrations/{integration_id}/syncs` | Run a manual sync and persist a `live` or `simulated` sync run. Inactive integrations return 409. |
+| `GET /integrations/{integration_id}` | Read one integration, including last test/sync status, `sync_interval_minutes`, `next_sync_at`, `oauth_authorized` and `oauth_authorized_at`. Internal OAuth token fields never appear in `configured_credential_fields`. |
+| `PATCH /integrations/{integration_id}` | Update name, description, status, non-secret config, sync schedule or rotate/clear credentials. Changing `config.base_url` clears stored credentials unless new credentials are sent in the same request. Changing credentials or clearing credentials also resets OAuth authorization; reconnect afterwards. |
+| `POST /integrations/{integration_id}/oauth/authorize` | Requires `integration.manage`. Start the interactive authorization-code flow for `generic-rest`; requires stored `oauth_client_id`, `oauth_client_secret`, `oauth_token_url` and `oauth_authorization_url`, with authorization/token hosts allowlisted and public. Returns `{authorization_url, expires_at}` (PKCE S256, `response_type=code`, optional scope) and sets an HttpOnly SameSite=Lax single-use transaction cookie scoped to the OAuth path. |
+| `GET /integrations/oauth/callback` | Public browser callback (no `organization_id`; rate-limited). Validates the single-use hashed state, expiry and browser cookie, re-checks the initiating active user/membership and `integration.manage`, exchanges the code with PKCE, stores encrypted tokens and redirects to `{APP_PUBLIC_URL}/integrations?oauth=success|error&reason=...`. Failure redirects use safe reasons: `access_denied`, `invalid_state`, `expired_state`, `exchange_failed`, `permission_denied`, `provider_error`, `configuration_error`. Access tokens, refresh tokens and client secrets never appear in redirect URLs, API responses or logs; the provider's one-time code arrives on the callback URL and the app redirect does not include it. |
+| `POST /integrations/{integration_id}/test` | Run a connection test. Simulated connectors return `outcome=simulated`, `verified=false` without network calls. For an authorization-code integration, refreshes and persists an expiring token before the request. |
+| `POST /integrations/{integration_id}/syncs` | Run a manual sync and persist a `live` or `simulated` sync run. Inactive integrations return 409. Refreshes and persists an expiring OAuth token before the request. |
 | `GET /integrations/{integration_id}/syncs` | List sync history newest first. |
 
 The live `generic-rest` connector returns HTTP 422 `integration_blocked` when the target host is
 not in `INTEGRATION_ALLOWED_HOSTS` or resolves to a non-public address. Credentials support one of
-bearer token, API key, basic auth, or OAuth2 client credentials (`oauth_client_id`,
-`oauth_client_secret`, `oauth_token_url`, optional `oauth_scope`); the token endpoint must also be
-allowlisted and resolve to public addresses. Syncs follow `Link: rel="next"` headers or JSON
+bearer token, API key, basic auth, OAuth2 client credentials (`oauth_client_id`,
+`oauth_client_secret`, `oauth_token_url`, optional `oauth_scope`) or OAuth2 authorization code
+(the same fields plus `oauth_authorization_url`); authorization, token and resource endpoints must
+all be allowlisted https hosts that resolve to public addresses. Authorization-code tokens are
+stored encrypted under internal keys excluded from API input and `configured_credential_fields`.
+The flow uses PKCE S256, a hashed single-use state with `INTEGRATION_OAUTH_STATE_TTL_SECONDS`
+(default 600, range 60–1800), a browser-bound HttpOnly transaction cookie, and the redirect URI
+`{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback`. Testing or syncing before consent returns
+HTTP 409 `integration_oauth_required`; a failed refresh returns HTTP 502
+`integration_oauth_refresh_failed`. Starting the flow without the required OAuth fields returns
+HTTP 409 `integration_oauth_not_configured`; other connectors return HTTP 409
+`integration_oauth_not_supported`. Limits: only `generic-rest` supports the flow; there is no OAuth
+discovery, dynamic client registration, token revocation, token introspection, per-user delegated
+consent or interactive flow for simulated connectors. Syncs follow `Link: rel="next"` headers or JSON
 `@odata.nextLink`/`nextLink`/`next` links on allowlisted public hosts, bounded by
 `INTEGRATION_MAX_PAGES` and `INTEGRATION_MAX_RECORDS`; pages wait `INTEGRATION_RATE_LIMIT_PER_MINUTE`
 and one HTTP 429 retry waits at most `INTEGRATION_MAX_RETRY_AFTER_SECONDS`. The sync `summary`
@@ -911,13 +925,14 @@ empty or matching `integration_id`. Triggered runs use `trigger=integration_sync
 safe snapshot (integration id and name, sync run id, sync status, record count, error message).
 Workflow trigger failures never fail the committed sync response.
 
-### Follow-up endpoints (head `0034_key_rotation`)
+### Follow-up endpoints (head `0035_oauth_authorization_code`)
 
 All routes use the normal tenant context and permission checks. Tenant-scoped paths use
 `/api/v1/organizations/{organization_id}` unless noted.
 
 | Area | Endpoint | Permission / notes |
 | --- | --- | --- |
+| Interactive OAuth (Generic REST) | `POST /api/v1/integrations/{integration_id}/oauth/authorize?organization_id=...`, `GET /api/v1/integrations/oauth/callback` | Start needs `integration.manage`; callback is public, rate-limited and browser-cookie/state bound. See the Integration Hub section for flow, reasons and limits. |
 | Evidence links | `GET/POST .../evidence/{evidence_id}/links`, `DELETE .../evidence/{evidence_id}/links/{link_id}` | read `evidence.read`; add/delete `evidence.manage`. Body: `entity_type` (`risk`, `vendor`, `processing_activity`, `audit`) and `entity_id`. Duplicate target 409; unknown/cross-tenant target 422. Responses never expose storage keys. |
 | Remediation SLA | `GET /api/v1/remediation/escalations?organization_id=...` (`status`, `source_type`), `POST /api/v1/remediation/escalations/scan?organization_id=...` (optional `as_of` date), `PATCH /api/v1/remediation/escalations/{id}?organization_id=...` (`status`: `open`, `notified`, `resolved`) | read `remediation.read`; scan/update `remediation.manage`. Scans overdue actions, DSRs, DPIA/processing-activity reviews and vendor reviews; one escalation per source and due date. |
 | Durable jobs | `GET /api/v1/jobs?organization_id=...` (`status`, `job_type`, `limit`, `offset`) | `automation.read`. Read-only queue view; job types `integration_sync` and `automation_workflow`, statuses `queued`, `running`, `completed`, `failed`. Worker CLI writes and processes jobs. |

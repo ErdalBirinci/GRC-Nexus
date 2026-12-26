@@ -46,7 +46,7 @@ _TRUNCATE_SQL = text(
     "notifications, approval_requests, report_schedule_runs, report_schedules, "
     "job_queue, remediation_escalations, ai_systems, regulatory_updates, "
     "automation_run_steps, automation_runs, automation_workflows, "
-    "integration_sync_runs, integrations, "
+    "integration_sync_runs, integration_oauth_states, integrations, "
     "privacy_breaches, privacy_transfers, privacy_consents, "
     "data_subject_requests, dpias, processing_activities, "
     "ai_drafts, vendor_assessments, vendors, assets, "

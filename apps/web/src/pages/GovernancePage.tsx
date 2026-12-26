@@ -700,7 +700,7 @@ export function GovernancePage() {
             ) : null}
 
             {aiQuery.isSuccess ? (
-              <div className="table-wrap" role="region" aria-label="AI systems table">
+              <div className="table-wrap" role="region" aria-label="AI systems table" tabIndex={0}>
                 <table>
                   <thead>
                     <tr>
@@ -984,7 +984,12 @@ export function GovernancePage() {
             ) : null}
 
             {regulatoryQuery.isSuccess ? (
-              <div className="table-wrap" role="region" aria-label="Regulatory updates table">
+              <div
+                className="table-wrap"
+                role="region"
+                aria-label="Regulatory updates table"
+                tabIndex={0}
+              >
                 <table>
                   <thead>
                     <tr>
@@ -1210,7 +1215,12 @@ export function GovernancePage() {
           ) : null}
 
           {versionsQuery.isSuccess ? (
-            <div className="table-wrap" role="region" aria-label="Framework versions table">
+            <div
+              className="table-wrap"
+              role="region"
+              aria-label="Framework versions table"
+              tabIndex={0}
+            >
               <table>
                 <thead>
                   <tr>
@@ -1396,6 +1406,7 @@ export function GovernancePage() {
                   className="table-wrap"
                   role="region"
                   aria-label="Cross-framework mappings table"
+                  tabIndex={0}
                 >
                   <table>
                     <thead>

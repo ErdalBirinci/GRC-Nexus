@@ -60,6 +60,10 @@ class Integration(Base):
             name="credentials_key_pair_valid",
         ),
         CheckConstraint(
+            "oauth_authorized_at IS NULL OR credentials_ciphertext IS NOT NULL",
+            name="oauth_authorized_requires_credentials",
+        ),
+        CheckConstraint(
             "(last_test_at IS NULL) = (last_test_status = 'never')",
             name="last_test_pair_valid",
         ),
@@ -115,6 +119,9 @@ class Integration(Base):
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sync_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     next_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    oauth_authorized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -191,3 +198,64 @@ class IntegrationSyncRun(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     triggered_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+
+
+class IntegrationOAuthState(Base):
+    """Single-use OAuth authorization-code transaction bound to a browser cookie.
+
+    This table is intentionally not tenant-RLS scoped: the public provider callback must look
+    up the transaction by its hashed, unguessable state before tenant context is established.
+    The row only holds a hashed state, an encrypted PKCE verifier and identifiers; no tokens
+    or client secrets are stored here.
+    """
+
+    __tablename__ = "integration_oauth_states"
+    __table_args__ = (
+        CheckConstraint("state_hash ~ '^[0-9a-f]{64}$'", name="state_hash_format"),
+        CheckConstraint("expires_at > created_at", name="expiry_after_creation"),
+        CheckConstraint(
+            "consumed_at IS NULL OR consumed_at >= created_at", name="consumed_after_creation"
+        ),
+        CheckConstraint("length(redirect_uri) > 0", name="redirect_uri_not_blank"),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="CASCADE",
+            name="fk_integration_oauth_states_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "integration_id"],
+            ["integrations.tenant_id", "integrations.id"],
+            ondelete="CASCADE",
+            name="fk_integration_oauth_states_tenant_integration",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "created_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="CASCADE",
+            name="fk_integration_oauth_states_tenant_creator",
+        ),
+        ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            ondelete="CASCADE",
+            name="fk_integration_oauth_states_user_id",
+        ),
+        UniqueConstraint("state_hash", name="uq_integration_oauth_states_state_hash"),
+        Index("ix_integration_oauth_states_expires_at", "expires_at"),
+        Index("ix_integration_oauth_states_integration", "integration_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    integration_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_verifier_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    code_verifier_nonce: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    code_verifier_key_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

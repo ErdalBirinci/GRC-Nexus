@@ -1,10 +1,78 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { stubIntegrationsApi } from "../test/mockIntegrationsApi";
 import { renderApp } from "../test/renderApp";
 
 describe("IntegrationsPage", () => {
+  it("starts OAuth authorization for an integration with an authorization URL", async () => {
+    const { fetchMock, seededOAuthIntegrationId } = stubIntegrationsApi({ oauthIntegration: true });
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        assign,
+        pathname: originalLocation.pathname,
+        search: originalLocation.search,
+      },
+    });
+    try {
+      const { user } = renderApp(["/integrations"]);
+      await screen.findByRole("region", { name: "Integrations table" });
+      await user.click(
+        screen.getByRole("button", { name: "Open integration Synthetic REST OAuth" }),
+      );
+      expect(
+        await screen.findByRole("heading", { name: "Synthetic REST OAuth" }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText("OAuth authorization required").length).toBeGreaterThan(0);
+      expect(screen.getByText("Not connected")).toBeInTheDocument();
+      expect(screen.queryByText("OAuth connected")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Connect OAuth" }));
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalledWith(
+          "https://auth.synthetic.test/oauth2/authorize?client_id=synthetic-oauth-client&state=synthetic-state",
+        );
+      });
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes(`/integrations/${seededOAuthIntegrationId}/oauth/authorize?`) &&
+          (init?.method ?? "GET") === "POST",
+      );
+      expect(call).toBeDefined();
+      const headers = new Headers(call?.[1]?.headers);
+      expect(headers.get("X-CSRF-Token")).toBe("csrf-test-token");
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
+  it("shows an OAuth callback notice and selects the returned integration", async () => {
+    const { seededOAuthIntegrationId } = stubIntegrationsApi({ oauthIntegration: true });
+    renderApp([`/integrations?oauth=success&integration_id=${seededOAuthIntegrationId}`]);
+
+    expect(await screen.findByText("OAuth authorization connected")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Synthetic REST OAuth" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a safe message when the OAuth authorization callback reports an error", async () => {
+    stubIntegrationsApi({ oauthIntegration: true });
+    renderApp(["/integrations?oauth=error&reason=access_denied"]);
+
+    expect(await screen.findByText("OAuth authorization failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("The authorization was cancelled or denied at the provider."),
+    ).toBeInTheDocument();
+  });
+
   it("shows seeded simulation integration, runs a test and sync with honest labels", async () => {
     const { fetchMock } = stubIntegrationsApi();
     const { user } = renderApp(["/integrations"]);

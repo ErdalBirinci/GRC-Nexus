@@ -3,7 +3,7 @@
 **Current scope:** local Docker Compose profile plus repository-side backup, restore-drill and
 monitoring helpers; production targets remain gated
 
-**Status:** working tree after release candidate 0.7.0-rc.1, Alembic head `0034_key_rotation`
+**Status:** working tree after release candidate 0.7.0-rc.1, Alembic head `0035_oauth_authorization_code`
 
 **Release data:** synthetic demo data only; not approved for real company or personal data
 

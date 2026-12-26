@@ -120,12 +120,26 @@ def _rest_credentials() -> tuple[ConnectorField, ...]:
         ConnectorField("oauth_client_id", "OAuth client ID"),
         ConnectorField("oauth_client_secret", "OAuth client secret", secret=True),
         ConnectorField(
+            "oauth_authorization_url",
+            "OAuth authorization URL",
+            placeholder="https://auth.example.test/oauth2/authorize",
+        ),
+        ConnectorField(
             "oauth_token_url",
             "OAuth token URL",
             placeholder="https://auth.example.test/oauth2/token",
         ),
         ConnectorField("oauth_scope", "OAuth scope"),
     )
+
+
+# Internal credential keys written only by the OAuth authorization-code flow.
+OAUTH_ACCESS_TOKEN_KEY = "oauth_access_token"  # noqa: S105 - credential field name, not a secret
+OAUTH_REFRESH_TOKEN_KEY = "oauth_refresh_token"  # noqa: S105 - credential field name
+OAUTH_EXPIRES_AT_KEY = "oauth_expires_at"
+OAUTH_TOKEN_CREDENTIAL_KEYS = frozenset(
+    {OAUTH_ACCESS_TOKEN_KEY, OAUTH_REFRESH_TOKEN_KEY, OAUTH_EXPIRES_AT_KEY}
+)
 
 
 def _simulated(
@@ -689,8 +703,9 @@ def validate_credentials(
             raise ConnectorConfigError(f"{field.label} is required when credentials are provided.")
     if connector.key == "generic-rest":
         oauth_keys = {"oauth_client_id", "oauth_client_secret", "oauth_token_url"}
-        supplied_oauth = oauth_keys.intersection(cleaned)
-        if supplied_oauth and supplied_oauth != oauth_keys:
+        supplied_keys = oauth_keys.intersection(cleaned)
+        supplied_oauth = bool(supplied_keys) or "oauth_authorization_url" in cleaned
+        if supplied_oauth and supplied_keys != oauth_keys:
             raise ConnectorConfigError(
                 "OAuth client credentials require oauth_client_id, oauth_client_secret and "
                 "oauth_token_url."
@@ -712,24 +727,30 @@ def validate_credentials(
         if "oauth_scope" in cleaned and not supplied_oauth:
             raise ConnectorConfigError("OAuth scope requires OAuth client credentials.")
         if supplied_oauth:
-            parsed = urlsplit(cleaned["oauth_token_url"])
-            try:
-                port = parsed.port
-            except ValueError:
-                port = -1
-            if (
-                any(ord(character) < 33 for character in cleaned["oauth_token_url"])
-                or parsed.scheme != "https"
-                or parsed.hostname is None
-                or not _valid_hostname(parsed.hostname.lower())
-                or parsed.username is not None
-                or parsed.password is not None
-                or parsed.query
-                or parsed.fragment
-                or ".." in parsed.path.split("/")
-                or (port is not None and not 1 <= port <= 65535)
+            for key, label in (
+                ("oauth_token_url", "OAuth token URL"),
+                ("oauth_authorization_url", "OAuth authorization URL"),
             ):
-                raise ConnectorConfigError(
-                    "OAuth token URL must be an https URL without credentials, query or fragment."
-                )
+                if key not in cleaned:
+                    continue
+                parsed = urlsplit(cleaned[key])
+                try:
+                    port = parsed.port
+                except ValueError:
+                    port = -1
+                if (
+                    any(ord(character) < 33 for character in cleaned[key])
+                    or parsed.scheme != "https"
+                    or parsed.hostname is None
+                    or not _valid_hostname(parsed.hostname.lower())
+                    or parsed.username is not None
+                    or parsed.password is not None
+                    or parsed.query
+                    or parsed.fragment
+                    or ".." in parsed.path.split("/")
+                    or (port is not None and not 1 <= port <= 65535)
+                ):
+                    raise ConnectorConfigError(
+                        f"{label} must be an https URL without credentials, query or fragment."
+                    )
     return cleaned

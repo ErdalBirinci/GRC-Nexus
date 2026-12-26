@@ -311,6 +311,7 @@ export function RemediationPage() {
                   className="table-scroll"
                   role="region"
                   aria-label="Remediation escalations table"
+                  tabIndex={0}
                 >
                   <table aria-label="Remediation escalations table">
                     <thead>

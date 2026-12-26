@@ -71,6 +71,7 @@ TABLE_GRANTS = {
     "ai_drafts": "SELECT, INSERT",
     "integrations": "SELECT, INSERT, UPDATE",
     "integration_sync_runs": "SELECT, INSERT, UPDATE",
+    "integration_oauth_states": "SELECT, INSERT, UPDATE, DELETE",
     "processing_activities": "SELECT, INSERT, UPDATE",
     "dpias": "SELECT, INSERT, UPDATE",
     "data_subject_requests": "SELECT, INSERT, UPDATE",

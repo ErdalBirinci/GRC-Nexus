@@ -83,10 +83,17 @@ class IntegrationRead(BaseModel):
     last_sync_at: datetime | None
     sync_interval_minutes: int | None
     next_sync_at: datetime | None
+    oauth_authorized: bool
+    oauth_authorized_at: datetime | None
     sync_count: int
     created_by: MembershipRef
     created_at: datetime
     updated_at: datetime
+
+
+class OAuthAuthorizeRead(BaseModel):
+    authorization_url: str
+    expires_at: datetime
 
 
 class IntegrationListResponse(BaseModel):

@@ -258,6 +258,8 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `AUDIT_SHIPPER_BATCH_SIZE`, `AUDIT_SHIPPER_LEASE_SECONDS`, `AUDIT_SHIPPER_TIMEOUT_SECONDS` | `100`, `60`, `10` | Claim batch size, lease duration and HTTPS timeout for the audit shipper. |
 | `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_BATCH_SIZE`, `JOB_MAX_ATTEMPTS` | `5`, `20`, `5` | Durable worker poll interval, job batch size and retry attempt limit. |
 | `INTEGRATION_ENCRYPTION_KEYS`, `INTEGRATION_ACTIVE_KEY_ID` | empty, `v1` | Optional keyring (`id:base64key,...`, 32-byte keys) and active key ID for integration credentials. Keyring takes precedence over the legacy `INTEGRATION_ENCRYPTION_KEY`. |
+| `INTEGRATION_ALLOWED_HOSTS` | empty | Comma-separated hostnames that the live Generic REST connector may contact over https. Also allowlist the OAuth authorization and token hosts for interactive consent. |
+| `INTEGRATION_OAUTH_STATE_TTL_SECONDS` | `600` | Lifetime (60–1800 seconds) of a single-use OAuth authorization-code state. The provider redirect URI is fixed to `{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback`. |
 | `FORWARDED_ALLOW_IPS` | `*` in local Compose | Comma-separated reverse-proxy IPs trusted for `X-Forwarded-For` when uvicorn runs with proxy headers. Set to the edge proxy addresses outside local Compose so auth rate limiting uses the real client IP safely. |
 | `REPORT_EXPORT_DIR` | `./var/report-schedules` | Output directory for the scheduled report CLI; protect it as tenant data. |
 | `AI_ENABLED`, `AI_PROVIDER`, `AI_MODEL` | `false`, `disabled`, unset | Provider-neutral AI draft boundary. Keep disabled until a provider and governance approval exist. |
@@ -355,6 +357,15 @@ needs an admin/RLS-bypass URL and either an approved HTTPS `AUDIT_SHIPPER_URL`/t
 protected local JSONL path. Do not give the runtime API container `DATABASE_ADMIN_URL`. Rotate
 integration keys with `uv run --no-sync python -m app.rotate_integration_keys --dry-run` then
 without `--dry-run` in a one-shot job holding the old+new keyring and admin URL.
+
+For interactive Generic REST OAuth, register `{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback`
+as the exact redirect URI at the provider, keep `APP_PUBLIC_URL` fixed to the public origin behind
+the reverse proxy, set `INTEGRATION_OAUTH_STATE_TTL_SECONDS` if the default 600 seconds does not suit
+the provider, and add both the authorization and token hosts to `INTEGRATION_ALLOWED_HOSTS`. The
+callback is a public GET route and does not require the API port to be exposed directly; serve it
+through the same public origin as the web app. Limits: no OAuth discovery, dynamic client
+registration, token revocation or introspection, and no per-user delegated consent; only
+`generic-rest` supports the flow.
 
 The synthetic seed refuses to run outside `local` and `test`. Provision each real staging
 organization with the operator CLI, using the admin database URL from the one-shot job environment

@@ -243,10 +243,25 @@ synchronize connections (Organization Administrator has both; Auditor and Member
   `INTEGRATION_ALLOWED_HOSTS`; requests require https and hosts must resolve only to public IP
   addresses. Requests time out after `INTEGRATION_HTTP_TIMEOUT_SECONDS`; responses over
   `INTEGRATION_MAX_RESPONSE_BYTES` are rejected and redirects are refused.
-- Generic REST authentication is one of: bearer token, API key, basic auth, or OAuth2 client
+- Generic REST authentication is one of: bearer token, API key, basic auth, OAuth2 client
   credentials (`oauth_client_id`, `oauth_client_secret`, `oauth_token_url`, optional
-  `oauth_scope`). The token URL must also be allowlisted and public, and the token is fetched at
-  test/sync time and never returned. Interactive authorization-code consent is not implemented.
+  `oauth_scope`), or OAuth2 authorization code (the same fields plus `oauth_authorization_url`).
+  The authorization and token URLs must be https, allowlisted and public. In client-credentials
+  mode the token is fetched at test/sync time and never returned.
+- Interactive OAuth authorization code: set `oauth_client_id`, `oauth_client_secret`,
+  `oauth_authorization_url`, `oauth_token_url` and optional `oauth_scope`, then open the
+  integration in `/integrations` and select **Connect OAuth**. Register the provider redirect URI
+  `{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback` exactly and add the authorization host to
+  `INTEGRATION_ALLOWED_HOSTS`. The flow uses PKCE S256, a single-use state valid for
+  `INTEGRATION_OAUTH_STATE_TTL_SECONDS` (default 600, range 60–1800) and an HttpOnly browser-bound
+  transaction cookie. The callback re-checks that the initiating user and membership are active
+  and still have `integration.manage`. Access and refresh tokens are stored encrypted, never
+  shown in API responses or audit logs, and refreshed before test/sync when near expiry. Testing
+  or syncing before consent returns HTTP 409 `integration_oauth_required`. Changing stored
+  credentials or the base URL clears consent, so reconnect afterwards. Limits: only `generic-rest`
+  supports this flow; simulated connectors have no interactive consent; OAuth discovery, dynamic
+  client registration, token revocation and introspection and per-user delegated consent are not
+  implemented.
 - Pagination follows `Link: rel="next"` headers or JSON next-link fields only on allowlisted
   public hosts, up to `INTEGRATION_MAX_PAGES` and `INTEGRATION_MAX_RECORDS`. A request limiter
   applies `INTEGRATION_RATE_LIMIT_PER_MINUTE` between pages and retries HTTP 429 once, waiting at
@@ -258,7 +273,7 @@ synchronize connections (Organization Administrator has both; Auditor and Member
 - Rotate credentials with the Edit form (leave fields blank to keep the stored values, or tick
   "Remove stored credentials"). Changing the base URL clears stored credentials; enter them again
   to connect the integration to the new host. Credential values are never displayed again or
-  written to audit metadata.
+  written to audit metadata. Reconnect OAuth after changing credentials or clearing them.
 
 ## 8. Privacy Operations
 

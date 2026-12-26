@@ -83,10 +83,17 @@ export interface Integration {
   last_sync_at: string | null;
   sync_interval_minutes: number | null;
   next_sync_at: string | null;
+  oauth_authorized: boolean;
+  oauth_authorized_at: string | null;
   sync_count: number;
   created_by: IntegrationMembershipRef;
   created_at: string;
   updated_at: string;
+}
+
+export interface OAuthAuthorizeStart {
+  authorization_url: string;
+  expires_at: string;
 }
 
 export interface IntegrationSyncRun {
@@ -254,6 +261,8 @@ function parseIntegration(value: unknown): Integration {
     last_sync_at: parser.nullableString(record, "last_sync_at"),
     sync_interval_minutes: parseNullableNumber(record, "sync_interval_minutes"),
     next_sync_at: parser.nullableString(record, "next_sync_at"),
+    oauth_authorized: record.oauth_authorized === true,
+    oauth_authorized_at: parser.nullableString(record, "oauth_authorized_at"),
     sync_count: parser.number(record, "sync_count"),
     created_by: parseMembershipRef(record.created_by),
     created_at: parser.string(record, "created_at"),
@@ -375,6 +384,22 @@ export async function updateIntegration(
     { method: "PATCH", body: JSON.stringify(input), csrfToken },
   );
   return parseIntegration(raw);
+}
+
+export async function startIntegrationOAuth(
+  organizationId: string,
+  integrationId: string,
+  csrfToken: string | null,
+): Promise<OAuthAuthorizeStart> {
+  const raw = await apiRequest<unknown>(
+    `/integrations/${encodeURIComponent(integrationId)}/oauth/authorize?${organizationQuery(organizationId)}`,
+    { method: "POST", csrfToken },
+  );
+  const record = parser.record(raw);
+  return {
+    authorization_url: parser.string(record, "authorization_url"),
+    expires_at: parser.string(record, "expires_at"),
+  };
 }
 
 export async function testIntegration(

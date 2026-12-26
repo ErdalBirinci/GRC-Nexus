@@ -180,6 +180,7 @@ class Settings(BaseSettings):
     integration_max_records: int = Field(default=1000, ge=1, le=100_000)
     integration_rate_limit_per_minute: int = Field(default=60, ge=0, le=10_000)
     integration_max_retry_after_seconds: float = Field(default=5.0, ge=0, le=60)
+    integration_oauth_state_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
     session_cookie_name: str = "grc_session"
     session_transaction_cookie_name: str = "grc_oidc_tx"
@@ -677,6 +678,14 @@ class Settings(BaseSettings):
     @property
     def integration_allowed_host_set(self) -> frozenset[str]:
         return frozenset(host for host in self.integration_allowed_hosts.split(",") if host)
+
+    @property
+    def integration_oauth_callback_url(self) -> str:
+        return f"{self.app_public_url}/api/v1/integrations/oauth/callback"
+
+    @property
+    def integration_oauth_post_redirect_url(self) -> str:
+        return f"{self.app_public_url}/integrations"
 
     @property
     def migration_database_url(self) -> str:

@@ -558,6 +558,114 @@ def test_rest_credentials_validate_oauth_client_credentials() -> None:
         validate_credentials(rest, {"oauth_scope": "records.read"})
 
 
+def test_rest_oauth_authorization_url_validation_and_internal_token_fields() -> None:
+    rest = get_connector("generic-rest")
+    oauth = {
+        "oauth_client_id": "synthetic-client",
+        "oauth_client_secret": "synthetic-secret",
+        "oauth_token_url": "https://auth.example.test/oauth2/token",
+        "oauth_authorization_url": "https://auth.example.test/oauth2/authorize",
+        "oauth_scope": "records.read",
+    }
+    assert validate_credentials(rest, oauth) == oauth
+    with pytest.raises(ConnectorConfigError, match="OAuth client credentials require"):
+        validate_credentials(rest, {"oauth_authorization_url": oauth["oauth_authorization_url"]})
+    with pytest.raises(ConnectorConfigError, match="OAuth client credentials require"):
+        validate_credentials(
+            rest,
+            {
+                "oauth_client_id": "synthetic-client",
+                "oauth_client_secret": "synthetic-secret",
+                "oauth_authorization_url": oauth["oauth_authorization_url"],
+            },
+        )
+    for bad_url in (
+        "http://auth.example.test/oauth2/authorize",
+        "https://user:pass@auth.example.test/oauth2/authorize",
+        "https://auth.example.test/oauth2/authorize?x=1",
+        "https://auth.example.test/oauth2/authorize#frag",
+    ):
+        with pytest.raises(ConnectorConfigError, match="OAuth authorization URL"):
+            validate_credentials(rest, {**oauth, "oauth_authorization_url": bad_url})
+    for internal_key in ("oauth_access_token", "oauth_refresh_token", "oauth_expires_at"):
+        with pytest.raises(ConnectorConfigError, match="Unknown credential field"):
+            validate_credentials(rest, {**oauth, internal_key: "synthetic"})
+
+
+@pytest.mark.asyncio
+async def test_rest_oauth_authorization_code_exchange_and_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = make_settings(
+        integration_allowed_hosts="api.example.test, auth.example.test",
+        integration_rate_limit_per_minute=0,
+    )
+
+    async def public_hosts(host: str, port: int) -> list[str]:
+        del port
+        assert host == "auth.example.test"
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(connectors, "_resolve_hosts", public_hosts)
+    bodies: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode("ascii")
+        bodies.append(body)
+        if "grant_type=authorization_code" in body:
+            assert "code=synthetic-code" in body
+            assert "code_verifier=synthetic-verifier" in body
+            assert "redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback" in body
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "synthetic-access",
+                    "refresh_token": "synthetic-refresh",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
+            )
+        assert "grant_type=refresh_token" in body
+        assert "refresh_token=synthetic-refresh" in body
+        return httpx.Response(
+            200, json={"access_token": "synthetic-access-2", "token_type": "Bearer"}
+        )
+
+    transport = httpx.MockTransport(handler)
+    tokens = await connectors.exchange_authorization_code(
+        token_url="https://auth.example.test/oauth2/token",
+        client_id="synthetic-client",
+        client_secret="synthetic-secret",
+        code="synthetic-code",
+        redirect_uri="https://app.example.test/callback",
+        code_verifier="synthetic-verifier",
+        settings=settings,
+        transport=transport,
+    )
+    assert tokens.access_token == "synthetic-access"
+    assert tokens.refresh_token == "synthetic-refresh"
+    assert tokens.expires_in == 3600
+    credentials = {
+        "oauth_client_id": "synthetic-client",
+        "oauth_client_secret": "synthetic-secret",
+        "oauth_token_url": "https://auth.example.test/oauth2/token",
+        "oauth_authorization_url": "https://auth.example.test/oauth2/authorize",
+    }
+    stored = connectors.apply_oauth_token_result(credentials, tokens)
+    assert stored["oauth_access_token"] == "synthetic-access"
+    assert stored["oauth_refresh_token"] == "synthetic-refresh"
+    assert "oauth_expires_at" in stored
+    assert connectors.oauth_access_token_valid(stored) is True
+    refreshed = await connectors.refresh_oauth_token(stored, settings, transport=transport)
+    assert refreshed.access_token == "synthetic-access-2"
+    assert refreshed.refresh_token is None
+    updated = connectors.apply_oauth_token_result(stored, refreshed, replace_refresh_token=False)
+    assert updated["oauth_access_token"] == "synthetic-access-2"
+    assert updated["oauth_refresh_token"] == "synthetic-refresh"
+    assert "oauth_expires_at" not in updated
+    assert len(bodies) == 2
+
+
 @pytest.mark.asyncio
 async def test_rest_url_validation_allows_query_only_for_pagination(
     monkeypatch: pytest.MonkeyPatch,

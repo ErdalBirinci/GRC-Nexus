@@ -315,11 +315,27 @@ async function main() {
       .waitFor({ state: "visible", timeout: 15000 });
     await assertNoHorizontalOverflow(page, "ISMS and controls at 390px");
 
+    // New governance, remediation and search pages must fit and pass axe checks on mobile.
+    for (const [route, label] of [
+      ["/governance", "Governance"],
+      ["/remediation", "Remediation SLA"],
+      ["/search", "Global search"],
+    ]) {
+      await page.goto(`${webUrl}${route}`);
+      await page.getByRole("heading", { name: label, exact: true }).waitFor({
+        state: "visible",
+        timeout: 15000,
+      });
+      await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+      await assertNoHorizontalOverflow(page, `${label} at 390px`);
+      await assertNoAxeViolations(page, `${label} (mobile)`);
+    }
+
     assert.deepEqual(pageErrors, [], `browser page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(consoleErrors, [], `browser console errors: ${consoleErrors.join("; ")}`);
 
     console.log(
-      "Release candidate browser smoke passed: reports, PDF/CSV export, permissions, My Work, core and Phase 8 routes, responsive layout and axe accessibility checks.",
+      "Release candidate browser smoke passed: reports, PDF/CSV export, permissions, My Work, core and Phase 8 routes, mobile governance/remediation/search layout and axe accessibility checks.",
     );
   } finally {
     await browser.close();

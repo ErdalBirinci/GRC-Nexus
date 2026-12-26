@@ -16,14 +16,19 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.config import Settings
-from app.modules.integrations.catalog import ConnectorDefinition
+from app.modules.integrations.catalog import (
+    OAUTH_ACCESS_TOKEN_KEY,
+    OAUTH_EXPIRES_AT_KEY,
+    OAUTH_REFRESH_TOKEN_KEY,
+    ConnectorDefinition,
+)
 
 NORMALIZATION_VERSION = "1"
 NEXT_PAGE_KEYS = ("@odata.nextLink", "nextLink", "next", "next_page_url")
@@ -240,6 +245,14 @@ async def ensure_allowed_oauth_token_target(token_url: str, settings: Settings) 
     )
 
 
+async def ensure_allowed_oauth_authorization_target(
+    authorization_url: str, settings: Settings
+) -> RestTarget:
+    return await _ensure_allowed_url(
+        authorization_url, settings, allow_query=False, label="OAuth authorization URL"
+    )
+
+
 def _auth_headers(credentials: dict[str, str]) -> dict[str, str]:
     headers = {"Accept": "application/json", "User-Agent": "GRC-Nexus-Integration/1.0"}
     bearer = credentials.get("bearer_token")
@@ -330,23 +343,115 @@ async def perform_rest_request(
     )
 
 
-async def _authorized_credentials(
+@dataclass(frozen=True)
+class OAuthTokenResult:
+    access_token: str
+    refresh_token: str | None = None
+    expires_in: int | None = None
+
+
+_OAUTH_EXPIRY_SKEW = timedelta(seconds=60)
+_MAX_TOKEN_LENGTH = 4096
+_MAX_TOKEN_LIFETIME_SECONDS = 315_360_000
+
+
+def _parse_oauth_expiry(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def oauth_access_token_valid(credentials: dict[str, str], *, now: datetime | None = None) -> bool:
+    """Return True when a stored OAuth access token exists and is not near expiry."""
+
+    if not credentials.get(OAUTH_ACCESS_TOKEN_KEY):
+        return False
+    expires_at = _parse_oauth_expiry(credentials.get(OAUTH_EXPIRES_AT_KEY))
+    if expires_at is None:
+        return True
+    return expires_at > (now or datetime.now(UTC)) + _OAUTH_EXPIRY_SKEW
+
+
+def apply_oauth_token_result(
     credentials: dict[str, str],
+    result: OAuthTokenResult,
+    *,
+    now: datetime | None = None,
+    replace_refresh_token: bool = True,
+) -> dict[str, str]:
+    """Return a copy of credentials with internal OAuth token fields updated."""
+
+    updated = dict(credentials)
+    updated[OAUTH_ACCESS_TOKEN_KEY] = result.access_token
+    if result.refresh_token is not None:
+        updated[OAUTH_REFRESH_TOKEN_KEY] = result.refresh_token
+    elif replace_refresh_token:
+        updated.pop(OAUTH_REFRESH_TOKEN_KEY, None)
+    if result.expires_in is not None:
+        expires_at = (now or datetime.now(UTC)) + timedelta(seconds=result.expires_in)
+        updated[OAUTH_EXPIRES_AT_KEY] = expires_at.isoformat()
+    else:
+        updated.pop(OAUTH_EXPIRES_AT_KEY, None)
+    return updated
+
+
+def _parse_token_response(response: RestResponse) -> OAuthTokenResult:
+    if not 200 <= response.status_code < 300:
+        raise ConnectorRequestError(f"OAuth token request failed with HTTP {response.status_code}.")
+    body = response.json_body
+    if not isinstance(body, dict):
+        raise ConnectorRequestError("OAuth token endpoint did not return a valid JSON object.")
+    token = body.get("access_token")
+    token_type = body.get("token_type", "Bearer")
+    if (
+        not isinstance(token, str)
+        or not token.strip()
+        or len(token) > _MAX_TOKEN_LENGTH
+        or any(ord(character) < 33 or ord(character) == 127 for character in token)
+    ):
+        raise ConnectorRequestError("OAuth token endpoint did not return an access token.")
+    if not isinstance(token_type, str) or token_type.lower() != "bearer":
+        raise ConnectorRequestError("OAuth token endpoint returned an unsupported token type.")
+    refresh_token: str | None = None
+    raw_refresh = body.get("refresh_token")
+    if raw_refresh is not None:
+        if (
+            not isinstance(raw_refresh, str)
+            or not raw_refresh.strip()
+            or len(raw_refresh) > _MAX_TOKEN_LENGTH
+            or any(ord(character) < 33 or ord(character) == 127 for character in raw_refresh)
+        ):
+            raise ConnectorRequestError("OAuth token endpoint returned an invalid refresh token.")
+        refresh_token = raw_refresh.strip()
+    expires_in: int | None = None
+    raw_expires_in = body.get("expires_in")
+    if raw_expires_in is not None:
+        if (
+            isinstance(raw_expires_in, bool)
+            or not isinstance(raw_expires_in, int)
+            or not 1 <= raw_expires_in <= _MAX_TOKEN_LIFETIME_SECONDS
+        ):
+            raise ConnectorRequestError("OAuth token endpoint returned an invalid expires_in.")
+        expires_in = raw_expires_in
+    return OAuthTokenResult(
+        access_token=token.strip(), refresh_token=refresh_token, expires_in=expires_in
+    )
+
+
+async def _token_request(
+    token_url: str,
+    form: dict[str, str],
     settings: Settings,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> dict[str, str]:
-    if "oauth_client_id" not in credentials:
-        return credentials
-    target = await ensure_allowed_oauth_token_target(credentials["oauth_token_url"], settings)
-    form = {
-        "grant_type": "client_credentials",
-        "client_id": credentials["oauth_client_id"],
-        "client_secret": credentials["oauth_client_secret"],
-    }
-    scope = credentials.get("oauth_scope")
-    if scope:
-        form["scope"] = scope
+) -> OAuthTokenResult:
+    target = await ensure_allowed_oauth_token_target(token_url, settings)
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -360,23 +465,81 @@ async def _authorized_credentials(
         settings,
         transport=transport,
     )
-    if not 200 <= response.status_code < 300:
-        raise ConnectorRequestError(f"OAuth token request failed with HTTP {response.status_code}.")
-    body = response.json_body
-    if not isinstance(body, dict):
-        raise ConnectorRequestError("OAuth token endpoint did not return a valid JSON object.")
-    token = body.get("access_token")
-    token_type = body.get("token_type", "Bearer")
-    if (
-        not isinstance(token, str)
-        or not token.strip()
-        or len(token) > 4096
-        or any(ord(character) < 33 or ord(character) == 127 for character in token)
-    ):
-        raise ConnectorRequestError("OAuth token endpoint did not return an access token.")
-    if not isinstance(token_type, str) or token_type.lower() != "bearer":
-        raise ConnectorRequestError("OAuth token endpoint returned an unsupported token type.")
-    return {"bearer_token": token.strip()}
+    return _parse_token_response(response)
+
+
+async def exchange_authorization_code(
+    *,
+    token_url: str,
+    client_id: str,
+    client_secret: str,
+    code: str,
+    redirect_uri: str,
+    code_verifier: str,
+    settings: Settings,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> OAuthTokenResult:
+    """Exchange an authorization code using PKCE S256 at the allowlisted token URL."""
+
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "code_verifier": code_verifier,
+    }
+    return await _token_request(token_url, form, settings, transport=transport)
+
+
+async def refresh_oauth_token(
+    credentials: dict[str, str],
+    settings: Settings,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> OAuthTokenResult:
+    refresh_token = credentials.get(OAUTH_REFRESH_TOKEN_KEY)
+    if not refresh_token:
+        raise ConnectorRequestError("OAuth refresh token is not stored.")
+    form = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": credentials["oauth_client_id"],
+        "client_secret": credentials["oauth_client_secret"],
+    }
+    scope = credentials.get("oauth_scope")
+    if scope:
+        form["scope"] = scope
+    return await _token_request(credentials["oauth_token_url"], form, settings, transport=transport)
+
+
+async def _authorized_credentials(
+    credentials: dict[str, str],
+    settings: Settings,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, str]:
+    if "oauth_client_id" not in credentials:
+        return credentials
+    if oauth_access_token_valid(credentials):
+        return {"bearer_token": credentials[OAUTH_ACCESS_TOKEN_KEY]}
+    if "oauth_authorization_url" in credentials:
+        if not credentials.get(OAUTH_REFRESH_TOKEN_KEY):
+            raise ConnectorRequestError("OAuth authorization is required for this integration.")
+        refreshed = await refresh_oauth_token(credentials, settings, transport=transport)
+        return {"bearer_token": refreshed.access_token}
+    form = {
+        "grant_type": "client_credentials",
+        "client_id": credentials["oauth_client_id"],
+        "client_secret": credentials["oauth_client_secret"],
+    }
+    scope = credentials.get("oauth_scope")
+    if scope:
+        form["scope"] = scope
+    result = await _token_request(
+        credentials["oauth_token_url"], form, settings, transport=transport
+    )
+    return {"bearer_token": result.access_token}
 
 
 async def run_rest_test(

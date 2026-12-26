@@ -350,8 +350,8 @@ is in [PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
 
 ## 9.5 Phase 13 follow-up slices (implemented in working tree)
 
-Follow-up migrations `0027_privacy_extensions` through `0034_key_rotation` add the items above
-that were previously listed as gaps:
+Follow-up migrations `0027_privacy_extensions` through `0035_oauth_authorization_code` add the
+items above that were previously listed as gaps:
 
 - Evidence links to risks, vendors, processing activities and audits (`0028_evidence_links`).
 - Privacy breach, transfer and consent registers plus configurable DSR `due_days` 7–90
@@ -368,14 +368,22 @@ that were previously listed as gaps:
 - Integration credential keyring and rotation CLI (`0034_key_rotation`); Generic REST connector
   framework with OAuth2 client-credentials tokens, bounded pagination, per-run rate limiting/429
   retry and shared record normalization.
+- Interactive OAuth authorization-code consent for Generic REST (`0035_oauth_authorization_code`):
+  PKCE S256, single-use hashed state bound to an HttpOnly browser cookie, encrypted token storage,
+  refresh before test/sync, safe callback reasons and audit events. Limits: only `generic-rest`;
+  no OAuth discovery, dynamic client registration, revocation/introspection or per-user consent;
+  simulated connectors keep no interactive flow.
+- Mobile accessibility smoke checks for `/governance`, `/remediation` and `/search` at a
+  390 × 844 viewport for horizontal overflow and automated axe violations.
 - Permission-filtered global search, CSV import/XLSX templates and exports for controls/risks,
   `/search` and `/governance` pages, partial `en`/`tr` shell/navigation i18n and durable
   `operations` health metrics.
 
-Still not implemented: provider-specific live connectors and interactive OAuth consent,
-  automated regulatory feeds, document/DPA
-analysis, workflow approval/external actions, full module translation, native mobile app and a
-provisioned independent audit collector. Synthetic data only; production gates remain.
+Still not implemented: provider-specific live connectors, advanced OAuth lifecycle features
+  (discovery, dynamic client registration, revocation, introspection, per-user delegated
+  consent), automated regulatory feeds, document/DPA analysis, workflow approval/external
+  actions, full module translation, native mobile app and a provisioned independent audit
+  collector. Synthetic data only; production gates remain.
 
 ## 10. Future roadmap (not MVP commitments)
 

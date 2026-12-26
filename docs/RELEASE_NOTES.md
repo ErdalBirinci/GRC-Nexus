@@ -3,7 +3,7 @@
 ## Unreleased — Phase 8–13 follow-up work (working tree)
 
 **Status:** Synthetic-data working tree, not approved for production. Alembic head is
-`0034_key_rotation`.
+`0035_oauth_authorization_code`.
 
 ### Phase 13 follow-up slices (working tree)
 
@@ -31,13 +31,26 @@
   no runtime app-role grants; `python -m app.audit_shipper [--once]` with leases, backoff and
   dead-lettering, local JSONL and HTTPS sinks; `AUDIT_SHIPPER_*` settings; opt-in Compose
   `audit-shipper` profile.
-- Live connector framework (Generic REST): optional OAuth2 client-credentials token flow with
-  allowlisted/public token URL validation; bounded body/`Link` pagination
-  (`INTEGRATION_MAX_PAGES`, `INTEGRATION_MAX_RECORDS`); per-run rate limiting
-  (`INTEGRATION_RATE_LIMIT_PER_MINUTE`) with one bounded HTTP 429 retry
+- Interactive OAuth authorization-code consent for Generic REST (`0035_oauth_authorization_code`):
+  `oauth_authorization_url` plus client credentials enable an authorization-code + PKCE S256 flow
+  started from `/integrations`; the public callback validates a single-use hashed state bound to
+  an HttpOnly browser cookie, re-checks active membership and `integration.manage`, stores tokens
+  encrypted and refreshes them before test/sync. `INTEGRATION_OAUTH_STATE_TTL_SECONDS` (default
+  600) bounds state lifetime; the provider redirect URI is
+  `{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback`; audit events cover start, success and
+  failure. Limits: only `generic-rest`; no OAuth discovery, dynamic client registration, token
+  revocation, introspection or per-user delegated consent; simulated connectors have no
+  interactive flow.
+- Live connector framework (Generic REST): optional OAuth2 client-credentials and authorization-code
+  token flows with allowlisted/public authorization and token URL validation; bounded
+  body/`Link` pagination (`INTEGRATION_MAX_PAGES`, `INTEGRATION_MAX_RECORDS`); per-run rate
+  limiting (`INTEGRATION_RATE_LIMIT_PER_MINUTE`) with one bounded HTTP 429 retry
   (`INTEGRATION_MAX_RETRY_AFTER_SECONDS`); shared canonical record normalization for sync
-  summaries. Other connectors remain labeled simulation shells; interactive OAuth consent and
-  provider-specific connectors are not implemented.
+  summaries. Other connectors remain labeled simulation shells; provider-specific connectors are
+  not implemented.
+- Mobile accessibility checks: the release-candidate smoke test now checks `/governance`,
+  `/remediation` and `/search` at a 390 × 844 viewport for horizontal overflow and automated axe
+  violations.
 - Global search, CSV import and XLSX export: permission-filtered `GET /api/v1/search`;
   `/api/v1/imports` for controls/risks with dry-run/commit, row errors, templates and exports;
   `/search`, `/governance`, `/remediation` pages and register import/export panels.
@@ -216,7 +229,8 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
 
 - Run `uv run alembic upgrade head` with the owner/admin database URL before deploying the new API
   image. At the 0.7.0-rc.1 tag no schema change was expected on a database already at
-  `0017_reporting`; the current working tree requires migrations through `0034_key_rotation`.
+  `0017_reporting`; the current working tree requires migrations through
+  `0035_oauth_authorization_code`.
 - Provision the limited application database role through `python -m app.db_bootstrap` using the
   owner URL; never give the owner/admin URL to the runtime API service.
 - Update the base images and rebuild. Review the CI container scan and SBOM artifacts for the

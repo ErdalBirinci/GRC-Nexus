@@ -298,10 +298,12 @@ summaries. Responses are normalized and summarized, not stored. All other connec
 clearly labeled simulation shells that never contact external services. This slice adds migration
 `0024_integration_hub`; seed manifest
 `phase10-integration-hub` adds synthetic demonstration connections. Follow-up migrations through
-`0034_key_rotation` add optional sync schedules executed by the durable worker and
-keyring-based credential rotation (see
-"Follow-up slices" below). Interactive OAuth authorization-code consent flows, provider-specific
-live connectors and non-sync event triggers remain future work.
+`0035_oauth_authorization_code` add optional sync schedules executed by the durable worker,
+keyring-based credential rotation and interactive OAuth authorization-code consent for
+`generic-rest` with PKCE S256, encrypted access/refresh tokens and refresh before test/sync (see
+"Follow-up slices" below). Only `generic-rest` is live; provider-specific live connectors, OAuth
+discovery/dynamic client registration, token revocation and introspection, per-user delegated
+consent and non-sync event triggers remain future work.
 
 ## Privacy Operations (Phase 12 slice)
 
@@ -327,7 +329,7 @@ migrations add durable jobs and scheduled workflow triggers run by the worker. S
 `phase12-automation-engine` adds synthetic demonstration workflows. Approval steps, arbitrary
 actions and an external event bus are not implemented yet.
 
-## Follow-up slices (working tree, head `0034_key_rotation`)
+## Follow-up slices (working tree, head `0035_oauth_authorization_code`)
 
 These slices extend the Phase 8–13 foundation. They are synthetic-data development work, not a
 production approval.
@@ -363,6 +365,18 @@ production approval.
 - **Search and import/export**: `GET /api/v1/search` returns permission-filtered results across
   registers; `/api/v1/imports` supports CSV dry-run/commit for controls and risks plus XLSX
   templates and exports. The `/search` page and register import/export panels use these APIs.
+- **Interactive OAuth authorization-code consent** (`0035_oauth_authorization_code`): the
+  `generic-rest` connector accepts `oauth_authorization_url` with its OAuth client credentials.
+  `/integrations` starts an authorization-code + PKCE S256 flow; the public callback validates a
+  single-use hashed state bound to an HttpOnly browser cookie, re-checks the initiating active
+  membership and `integration.manage`, stores tokens encrypted and refreshes them before
+  test/sync. `INTEGRATION_OAUTH_STATE_TTL_SECONDS` (default 600, 60–1800) bounds the state
+  lifetime and the provider redirect URI is `{APP_PUBLIC_URL}/api/v1/integrations/oauth/callback`.
+  Limits: only `generic-rest`; no OAuth discovery, dynamic client registration, token revocation,
+  introspection or per-user delegated consent; simulated connectors keep no interactive flow.
+- **Mobile accessibility smoke**: the release-candidate smoke test checks `/governance`,
+  `/remediation` and `/search` at a 390 × 844 viewport for horizontal overflow and automated axe
+  violations, in addition to the existing desktop checks.
 - **Observability**: durable `operations` counters and alerts in `/health/metrics` and
   Prometheus (`integration_sync_failures_total`, `automation_run_failures_total`,
   `job_failures_total`, `audit_shipper_failures_total`, `remediation_escalations_total`).

@@ -54,6 +54,41 @@ const connectors: Connector[] = [
         secret: true,
         placeholder: null,
       },
+      {
+        key: "oauth_client_id",
+        label: "OAuth client ID",
+        required: false,
+        secret: false,
+        placeholder: null,
+      },
+      {
+        key: "oauth_client_secret",
+        label: "OAuth client secret",
+        required: false,
+        secret: true,
+        placeholder: null,
+      },
+      {
+        key: "oauth_authorization_url",
+        label: "OAuth authorization URL",
+        required: false,
+        secret: false,
+        placeholder: "https://auth.example.test/oauth2/authorize",
+      },
+      {
+        key: "oauth_token_url",
+        label: "OAuth token URL",
+        required: false,
+        secret: false,
+        placeholder: "https://auth.example.test/oauth2/token",
+      },
+      {
+        key: "oauth_scope",
+        label: "OAuth scope",
+        required: false,
+        secret: false,
+        placeholder: null,
+      },
     ],
     simulated_entity: null,
     simulated_record_count: 0,
@@ -143,7 +178,45 @@ const seededIntegration: Integration = {
   last_sync_at: "2026-12-20T09:05:00Z",
   sync_interval_minutes: null,
   next_sync_at: null,
+  oauth_authorized: false,
+  oauth_authorized_at: null,
   sync_count: 1,
+  created_by: adminRef,
+  created_at: "2026-12-20T09:00:00Z",
+  updated_at: "2026-12-20T09:00:00Z",
+};
+
+const seededOAuthIntegrationId = "d1d1d1d1-d1d1-41d1-81d1-000000000002";
+
+const seededOAuthIntegration: Integration = {
+  id: seededOAuthIntegrationId,
+  connector_key: "generic-rest",
+  connector_name: "Generic REST API",
+  category: "custom",
+  implementation: "rest",
+  simulated: false,
+  name: "Synthetic REST OAuth",
+  description: "OAuth authorization-code integration for tests.",
+  status: "active",
+  config: { base_url: "https://api.synthetic.test", path: "/v1/records" },
+  has_credentials: true,
+  configured_credential_fields: [
+    "oauth_authorization_url",
+    "oauth_client_id",
+    "oauth_client_secret",
+    "oauth_token_url",
+    "oauth_scope",
+  ],
+  last_test_status: "never",
+  last_test_at: null,
+  last_test_message: null,
+  last_sync_status: "never",
+  last_sync_at: null,
+  sync_interval_minutes: null,
+  next_sync_at: null,
+  oauth_authorized: false,
+  oauth_authorized_at: null,
+  sync_count: 0,
   created_by: adminRef,
   created_at: "2026-12-20T09:00:00Z",
   updated_at: "2026-12-20T09:00:00Z",
@@ -172,11 +245,15 @@ const seededRun: IntegrationSyncRun = {
 export interface IntegrationsApiOptions {
   permissions?: string[];
   permissionsGate?: Promise<void>;
+  oauthIntegration?: boolean;
 }
 
 export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
   const permissions = options.permissions ?? ["integration.read", "integration.manage"];
-  const integrations: Integration[] = structuredClone([seededIntegration]);
+  const integrations: Integration[] = structuredClone([
+    seededIntegration,
+    ...(options.oauthIntegration ? [seededOAuthIntegration] : []),
+  ]);
   const runs: IntegrationSyncRun[] = structuredClone([seededRun]);
 
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -272,6 +349,8 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
         last_sync_at: null,
         sync_interval_minutes: body.sync_interval_minutes ?? null,
         next_sync_at: body.sync_interval_minutes ? nextSyncAt(body.sync_interval_minutes) : null,
+        oauth_authorized: false,
+        oauth_authorized_at: null,
         sync_count: 0,
         created_by: adminRef,
         created_at: "2026-12-26T10:00:00Z",
@@ -279,6 +358,24 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
       };
       integrations.push(created);
       return Promise.resolve(jsonResponse(created, { status: 201 }));
+    }
+    const oauthMatch = path.match(/^\/api\/v1\/integrations\/([^/]+)\/oauth\/authorize$/);
+    if (oauthMatch && method === "POST") {
+      const target = integrations.find((item) => item.id === oauthMatch[1]);
+      if (!target) {
+        return Promise.resolve(
+          jsonResponse(
+            { error: { code: "not_found", message: "Not found.", request_id: "r" } },
+            { status: 404 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse({
+          authorization_url: `https://auth.synthetic.test/oauth2/authorize?client_id=synthetic-oauth-client&state=synthetic-state`,
+          expires_at: "2026-12-26T10:10:00Z",
+        }),
+      );
     }
     const testMatch = path.match(/^\/api\/v1\/integrations\/([^/]+)\/test$/);
     if (testMatch && method === "POST") {
@@ -397,5 +494,5 @@ export function stubIntegrationsApi(options: IntegrationsApiOptions = {}) {
   });
 
   vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, integrations };
+  return { fetchMock, integrations, seededOAuthIntegrationId };
 }

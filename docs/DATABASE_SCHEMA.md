@@ -559,6 +559,13 @@ composite tenant foreign keys; timestamps are UTC.
   lease fields, shipped_at, last_error, created_at). No grants for the runtime app role.
 - **Key rotation (`0034_key_rotation`):** `credentials_key_id` on integration connection
   credential storage identifies which keyring entry decrypts the ciphertext.
+- **OAuth authorization code (`0035_oauth_authorization_code`):** `oauth_authorized_at` on
+  `integrations` (nullable; requires stored credentials when set) and non-RLS
+  `integration_oauth_states` (tenant_id, integration_id, user_id, created_by_membership_id,
+  unique hashed `state_hash`, encrypted PKCE `code_verifier` + nonce + key ID, `redirect_uri`,
+  created_at/expires_at/consumed_at, expiry index). The table stores no tokens or client secrets
+  and is looked up by unguessable state hash before tenant context is set; tokens remain only in
+  the encrypted integration credentials payload.
 
 ## 3. Relationships
 

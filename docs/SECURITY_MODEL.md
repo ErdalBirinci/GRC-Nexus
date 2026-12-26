@@ -167,7 +167,7 @@ Infected uploads are moved to isolated storage key `quarantine/{tenant_id}/{id}`
 - Apply Content Security Policy and secure HTTP headers.
 - Configure CORS with explicit allowed origins.
 - Rate-limit authentication, expensive searches, exports and upload endpoints.
-- Protect against SSRF: do not fetch arbitrary user-supplied URLs from the backend without strict allowlisting and network controls. The live Generic REST connector validates base URLs, OAuth token URLs and pagination links against `INTEGRATION_ALLOWED_HOSTS`, requires https without credentials/fragments, resolves only public addresses and pins the validated address; redirects are not followed.
+- Protect against SSRF: do not fetch arbitrary user-supplied URLs from the backend without strict allowlisting and network controls. The live Generic REST connector validates base URLs, OAuth authorization URLs, OAuth token URLs and pagination links against `INTEGRATION_ALLOWED_HOSTS`, requires https without credentials/fragments (except query parameters on pagination links), resolves only public addresses and pins the validated address; redirects are not followed. The OAuth authorization-code flow adds PKCE S256, a hashed single-use state with a short TTL (`INTEGRATION_OAUTH_STATE_TTL_SECONDS`), a browser-bound HttpOnly SameSite=Lax transaction cookie, a rate-limited public callback that re-checks active membership and `integration.manage`, and AES-256-GCM encrypted token storage under internal credential keys that API callers cannot supply. Access tokens, refresh tokens and client secrets are never put in redirect URLs, API responses or logs; the provider's one-time authorization code arrives on the callback URL and is exchanged server-side immediately. Limits: only `generic-rest` supports the flow; OAuth discovery, dynamic client registration, token revocation and introspection and per-user delegated consent are not implemented, so the configured provider must pre-register the exact callback URI.
 - Avoid mass assignment; explicitly allow writable fields.
 - Use pagination and query limits.
 - Return generic client errors; do not expose stack traces.
@@ -186,7 +186,7 @@ Log at least:
 - Audit creation, scope/test changes, finding creation/closure/reopen, corrective action
   creation, progress updates, comments and evidence links.
 - Exports and sensitive administrative actions.
-- Integration configuration changes.
+- Integration configuration changes, OAuth authorization starts, successful connections and failures (with safe reason codes only).
 
 Each event should include actor, tenant, timestamp, action, entity reference, request/correlation ID and allowlisted metadata.
 

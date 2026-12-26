@@ -131,11 +131,30 @@ async def get_tenant_context(
             "You do not have access to this organization.",
         )
 
+    return await load_role_grant_context(
+        session,
+        organization=organization,
+        user=current_user,
+        membership_id=membership.id,
+        request_id=request_id_from(request),
+    )
+
+
+async def load_role_grant_context(
+    session: AsyncSession,
+    *,
+    organization: Organization,
+    user: CurrentUser,
+    membership_id: uuid.UUID,
+    request_id: str,
+) -> TenantContext:
+    """Build a tenant context with the role and permission grants of a membership."""
+
     role_rows = (
         await session.execute(
             select(Role.id, Role.name)
             .join(MembershipRole, MembershipRole.role_id == Role.id)
-            .where(MembershipRole.membership_id == membership.id)
+            .where(MembershipRole.membership_id == membership_id)
             .order_by(Role.name)
         )
     ).all()
@@ -144,17 +163,16 @@ async def get_tenant_context(
             select(Permission.code)
             .join(RolePermission, RolePermission.permission_id == Permission.id)
             .join(MembershipRole, MembershipRole.role_id == RolePermission.role_id)
-            .where(MembershipRole.membership_id == membership.id)
+            .where(MembershipRole.membership_id == membership_id)
         )
     ).all()
-
     return TenantContext(
         organization_id=organization.id,
         organization_name=organization.name,
-        user=current_user,
-        membership_id=membership.id,
+        user=user,
+        membership_id=membership_id,
         role_ids=frozenset(row[0] for row in role_rows),
         role_names=tuple(row[1] for row in role_rows),
         permissions=frozenset(permission_codes),
-        request_id=request_id_from(request),
+        request_id=request_id,
     )
