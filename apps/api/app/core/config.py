@@ -42,6 +42,11 @@ class SmtpSecurity(StrEnum):
     SSL = "ssl"
 
 
+class StorageBackend(StrEnum):
+    LOCAL = "local"
+    S3 = "s3"
+
+
 def _validate_absolute_url(value: str, field: str, *, allow_query: bool = False) -> str:
     parsed = urlsplit(value)
     if (
@@ -131,7 +136,14 @@ class Settings(BaseSettings):
     ops_alert_min_samples: int = Field(default=5, ge=1, le=10000)
     ops_alert_failed_threshold: int = Field(default=5, ge=1, le=10000)
     ops_alert_stuck_seconds: int = Field(default=600, ge=60, le=86400)
+    evidence_storage_backend: StorageBackend = StorageBackend.LOCAL
     evidence_storage_path: str = ".data/evidence"
+    evidence_s3_endpoint_url: str | None = None
+    evidence_s3_bucket: str | None = None
+    evidence_s3_access_key: str | None = None
+    evidence_s3_secret_key: SecretStr | None = None
+    evidence_s3_region: str = "us-east-1"
+    evidence_s3_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     evidence_max_upload_bytes: int = Field(default=5_242_880, ge=1024, le=20_000_000)
 
     session_cookie_name: str = "grc_session"
@@ -366,6 +378,66 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("evidence_s3_endpoint_url")
+    @classmethod
+    def validate_evidence_s3_endpoint_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip().rstrip("/")
+        parsed = urlsplit(normalized)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.hostname is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                "EVIDENCE_S3_ENDPOINT_URL must be an http(s) URL without path, "
+                "query, credentials or fragment."
+            )
+        return normalized
+
+    @field_validator("evidence_s3_bucket")
+    @classmethod
+    def validate_evidence_s3_bucket(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", normalized):
+            raise ValueError(
+                "EVIDENCE_S3_BUCKET must be 3-63 lowercase letters, digits or hyphens."
+            )
+        return normalized
+
+    @field_validator("evidence_s3_access_key")
+    @classmethod
+    def validate_evidence_s3_access_key(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        normalized = value.strip()
+        if len(normalized) > 200 or any(ord(character) < 33 for character in normalized):
+            raise ValueError("EVIDENCE_S3_ACCESS_KEY must be a single line value.")
+        return normalized
+
+    @field_validator("evidence_s3_secret_key")
+    @classmethod
+    def validate_evidence_s3_secret_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        return SecretStr(value.get_secret_value().strip())
+
+    @field_validator("evidence_s3_region")
+    @classmethod
+    def validate_evidence_s3_region(cls, value: str) -> str:
+        normalized = value.strip()
+        if not re.fullmatch(r"[a-z0-9-]{1,32}", normalized):
+            raise ValueError("EVIDENCE_S3_REGION is not valid.")
+        return normalized
+
     @field_validator("bounce_inbox_mailbox")
     @classmethod
     def validate_bounce_inbox_mailbox(cls, value: str) -> str:
@@ -435,6 +507,24 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "DATABASE_URL and DATABASE_ADMIN_URL must use different database roles."
                 )
+
+        if self.evidence_storage_backend is StorageBackend.S3:
+            if (
+                self.evidence_s3_endpoint_url is None
+                or self.evidence_s3_bucket is None
+                or self.evidence_s3_access_key is None
+                or self.evidence_s3_secret_key is None
+            ):
+                raise ValueError(
+                    "EVIDENCE_STORAGE_BACKEND=s3 requires EVIDENCE_S3_ENDPOINT_URL, "
+                    "EVIDENCE_S3_BUCKET, EVIDENCE_S3_ACCESS_KEY and EVIDENCE_S3_SECRET_KEY."
+                )
+            if (
+                self.app_env in {AppEnvironment.STAGING, AppEnvironment.PRODUCTION}
+                and self.evidence_s3_endpoint_url is not None
+                and urlsplit(self.evidence_s3_endpoint_url).scheme != "https"
+            ):
+                raise ValueError("EVIDENCE_S3_ENDPOINT_URL must use https outside local/test.")
 
         if self.session_absolute_timeout_seconds < self.session_idle_timeout_seconds:
             raise ValueError(

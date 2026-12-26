@@ -116,11 +116,16 @@ Acceptance criteria:
 
 ## 6. Phase 4 — Evidence and document management
 
-**Delivery note:** the first Phase 4 vertical slice is implemented: tenant-scoped evidence
-metadata, private local file versions with validation, SHA-256 checksums, authenticated download,
-review workflow, permissions, RLS, audit events, seed grants and an `/evidence` page. S3/MinIO
-object storage, malware scanning, evidence-control/audit links and the controlled document
-register are deferred to later Phase 4 slices.
+**Delivery note:** Phase 4 is implemented: tenant-scoped evidence metadata and private file
+versions with validation, SHA-256 checksums, authenticated download and review workflow; a
+private storage abstraction with local filesystem and S3-compatible adapters; a local
+S3-compatible Compose profile (Silo, a MinIO-compatible community fork, because the official
+`minio/minio` images are no longer published); a controlled document register with version
+history and approval workflow; computed review-due indicators (`not_set`, `scheduled`,
+`due_soon`, `overdue`, `not_applicable`); an honest `scan_status` of `not_scanned` on every
+version; permissions, RLS, audit events, seed grants; and `/evidence` and `/documents` pages.
+Malware scanning/quarantine, multiple control/requirement links and evidence-to-audit links are
+deferred (audit links need Phase 5 audit records).
 
 **Goal:** Securely manage evidence and controlled document metadata.
 
@@ -144,6 +149,16 @@ Acceptance criteria:
 - Tenant isolation is tested at metadata and object-storage layers.
 
 ## 7. Phase 5 — Audit and action management
+
+**Delivery note:** Phase 5 is implemented: tenant-scoped audit plans with scope, criteria,
+lead auditor, planned dates and guarded status transitions; audit-control links with derived test
+status; audit tests that can reference same-tenant evidence for the same control; findings with
+severity, ownership, due dates and a closure-review workflow requiring `finding.close`, a closure
+note and no open corrective actions; corrective actions (manual or created from a finding) with
+progress, status transitions, comments, evidence links and computed due-date indicators;
+permissions, RLS, audit events, seed grants and synthetic demo records (`phase5.1`); and `/audits`
+and `/actions` pages with status filters. Audit plan approval, action closure approval beyond
+completion, separate evidence-to-audit link tables and notification delivery are deferred.
 
 **Goal:** Connect control testing, findings and remediation.
 

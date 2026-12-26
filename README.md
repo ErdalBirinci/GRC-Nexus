@@ -4,19 +4,25 @@ GRC Nexus is a multi-tenant enterprise governance, risk and compliance workspace
 requirements, controls, risks, evidence, audits and corrective actions in one system of record.
 
 This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
-foundation**, **Phase 2 ISMS and control management** and the first **Phase 3 risk management**
-slice and the first **Phase 4 evidence management** slice. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
+foundation**, **Phase 2 ISMS and control management**, the first **Phase 3 risk management**
+slice, the **Phase 4 evidence and document management** slice and **Phase 5 audit and action
+management**. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
 PostgreSQL row-level security (RLS), audit events, OIDC login with PKCE, and server-managed
 sessions with CSRF protection. Phase 2 adds a synthetic framework and requirement catalog, a
 control register with ownership and requirement mappings, assessment workflow and status history,
 and the Statement of Applicability with CSV export. Phase 3 adds risk categories, a risk register
 with status history, deterministic likelihood × impact scoring, risk-control links and treatment
-plans. Phase 4 adds tenant-scoped evidence metadata, private file versions with SHA-256 checksums
-and a review workflow. The administration screens cover memberships, invitations, failed email
+plans. Phase 4 adds tenant-scoped evidence and controlled document records, private file versions
+with SHA-256 checksums stored through a local or S3-compatible private adapter, review and
+approval workflows and computed review-due indicators. Phase 5 adds audit plans with scope,
+criteria and control tests that can reference evidence, findings with severity, ownership and
+closure review, and corrective actions with progress updates, comments, due-date indicators and
+linked evidence. The administration screens cover memberships, invitations, failed email
 addresses, roles and audit
 events. The
-ISMS workspace is available at `/controls`, the risk register at `/risks` and the evidence
-register at `/evidence`. A minimal frontend
+ISMS workspace is available at `/controls`, the risk register at `/risks`, the evidence
+register at `/evidence`, the controlled document register at `/documents`, the audit program at
+`/audits` and the action center at `/actions`. A minimal frontend
 OIDC sign-in and sign-out flow is available at `/login`, and invitation acceptance is available
 at `/invitations/accept`. Invitation links are sent by a queued email worker over an
 operator-configured SMTP relay with retries for temporary failures; local Compose captures them in
@@ -134,35 +140,83 @@ The Phase 3 slice in this build covers risk categories, register/detail, scoring
 links and treatment plans. Asset register links, risk acceptance approval workflow and dashboard
 widgets remain later Phase 3 slices.
 
-Phase 4 backend and frontend (first slice) deliver:
+Phase 4 backend and frontend deliver:
 
 - Tenant-scoped evidence records with optional same-tenant control and requirement references,
   owner, source, collection and review dates, and statuses `draft`, `submitted`, `reviewed`,
   `rejected`, `expired` and `archived`.
+- Tenant-scoped controlled document records with code, type, owner, review due date, statuses
+  `draft`, `in_review`, `approved`, `rejected` and `retired`, and version history.
 - Private file versions uploaded as validated JSON base64 (PDF, PNG, JPEG, UTF-8 text, CSV,
   JSON; default 5 MiB limit), stored with server-generated keys, SHA-256 checksums and
-  monotonically increasing version numbers. Existing versions are never replaced.
-- A review workflow: uploading a version moves evidence to `submitted`; `evidence.review` can
-  approve or reject with a note. Downloads are authenticated, audited and served as attachments
-  with `no-store` and `nosniff` headers.
-- New permissions: `evidence.read`, `evidence.manage` and `evidence.review`. Organization
-  Administrator receives all three; Auditor receives read and review; Member receives none.
-- New tenant-scoped tables protected by PostgreSQL RLS: `evidence_items` and `evidence_versions`.
-- A Phase 4 seed manifest (`phase4-evidence-access`, version `phase4.1`) adding evidence grants
-  to default roles. No synthetic evidence files are seeded.
-- An `/evidence` page with organization selector, permission-aware actions, create form, upload,
-  download and review controls.
+  monotonically increasing evidence version numbers or per-document version labels. Existing
+  versions are never replaced.
+- A review workflow for evidence (`evidence.review`) and an approval workflow for the latest
+  document version (`document.approve`). Downloads are authenticated, audited and served as
+  attachments with `no-store` and `nosniff` headers.
+- A private storage abstraction with a local filesystem adapter (`EVIDENCE_STORAGE_BACKEND=local`)
+  and an S3-compatible adapter (`EVIDENCE_STORAGE_BACKEND=s3`, path-style requests and SigV4).
+  Compose runs a local S3-compatible service (Silo, a MinIO-compatible community fork) with a
+  private bucket created by `minio-init`; the official `minio/minio` images are no longer
+  published.
+- Honest scan state: every version stores `scan_status` and is shown as **Not scanned** because
+  no malware scanner is configured. Computed `review_state` values (`not_set`, `scheduled`,
+  `due_soon`, `overdue`, `not_applicable`) mark review due dates and overdue items.
+- New permissions: `evidence.read`, `evidence.manage`, `evidence.review`, `document.read`,
+  `document.manage` and `document.approve`. Organization Administrator receives all six; Auditor
+  receives read/review for evidence and read/approve for documents; Member receives `document.read`.
+- New tenant-scoped tables protected by PostgreSQL RLS: `evidence_items`, `evidence_versions`,
+  `documents` and `document_versions`.
+- Phase 4 seed manifests (`phase4-evidence-access`, version `phase4.1`, and
+  `phase4-document-access`, version `phase4.2`) adding grants to default roles. No synthetic
+  evidence or document files are seeded.
+- `/evidence` and `/documents` pages with organization selector, permission-aware actions,
+  create forms, upload, download, review/approval controls and review-due indicators.
 
-This Phase 4 slice uses a **local private filesystem storage adapter**
-(`EVIDENCE_STORAGE_PATH`). S3/MinIO object storage, malware scanning, evidence-control link
-management, audit links and the controlled document register are deferred to later Phase 4
-slices. Local filesystem storage is for development and tests only.
+Malware scanning and quarantine, multiple control/requirement links and separate evidence-to-audit
+link records are deferred; audit tests and actions reference existing evidence records directly.
+The local filesystem adapter and the local S3-compatible Compose service are for
+development and tests only; do not use real company evidence or documents.
+
+Phase 5 backend and frontend deliver:
+
+- Tenant-scoped audit plans with code, type (`internal`, `external`, `supplier`,
+  `certification`), scope, criteria, lead auditor, planned dates and lifecycle statuses
+  `planned`, `in_progress`, `completed` and `cancelled` with guarded transitions.
+- Audit-control scope links with derived test status (`not_tested`, `in_progress`, `passed`,
+  `failed`, `not_applicable`) and audit test records (objective, procedure, result, tester and
+  optional reference to a same-tenant evidence item for the same control). The control status
+  follows the latest test that has a recorded result; `not_tested` tests do not change it.
+- Findings with code, severity, owner, due date and statuses `open`, `in_progress`,
+  `ready_for_closure` and `closed`. Closing needs `finding.close`, a closure note and no open
+  corrective actions. Reopening also needs `finding.close` and clears closure fields.
+- Corrective actions with optional server-generated codes, source finding links, priority,
+  owner, due date, progress and statuses `open`, `in_progress`, `blocked`, `completed` and
+  `cancelled`. Owners can update status/progress, add comments and link or unlink evidence;
+  audit managers can also change action details. Adding an action to a finding needs both
+  `action.manage` and `audit_program.manage`. Computed due-state indicators use the shared
+  `review_state` values; completed and cancelled actions report `not_applicable`.
+- `GET /action-evidence-options` (available with `action.read` or `audit_program.read`) lists
+  minimal evidence references (id, title, status). Callers with `evidence.read` see all tenant
+  evidence; callers without it see only evidence they own. Linking action evidence and
+  referencing evidence in audit tests use the same visibility rule.
+- New permissions: `audit_program.read`, `audit_program.manage`, `finding.close`, `action.read`
+  and `action.manage`. Organization Administrator receives all five; Auditor receives read/manage
+  for audits, finding closure and action read; Member receives action read and manage.
+- New tenant-scoped tables protected by PostgreSQL RLS: `audits`, `audit_controls`,
+  `audit_tests`, `findings`, `actions`, `action_comments` and `action_evidence_links`.
+- A Phase 5 seed manifest (`phase5-audits-actions-demo`, version `phase5.1`) with synthetic
+  audits, tests, findings, actions and comments for both tenants, plus role grants.
+- `/audits` and `/actions` pages with organization and identity selectors, audit scope and test
+  forms, finding closure review, corrective action creation, progress updates, comments,
+  evidence linking, status filters and due-date indicators.
 
 The frontend includes Phase 1 administration screens at `/administration/memberships`,
 `/administration/invitations`, `/administration/failed-addresses`, `/administration/roles` and
 `/administration/audit-events`, the
-Phase 2 ISMS workspace at `/controls`, the Phase 3 risk register at `/risks` and the Phase 4
-evidence register at `/evidence`. The ISMS
+Phase 2 ISMS workspace at `/controls`, the Phase 3 risk register at `/risks`, the Phase 4
+evidence and document registers at `/evidence` and `/documents`, the Phase 5 audit program at
+`/audits` and the action center at `/actions`. The ISMS
 workspace shows the control register and detail, framework and requirement catalog, requirement
 mappings, assessments, status history and the Statement of Applicability with CSV export. The
 risk register shows scoring, status history, linked controls and treatment plans, and lets
@@ -174,13 +228,13 @@ screens to send `X-Dev-User`. The selector stores only the synthetic subject in
 `sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
 flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
 sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
-local dev identity selector cannot accept invitations. The remaining Phase 3 and Phase 4
-slices and Phases 5–7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+local dev identity selector cannot accept invitations. The remaining Phase 3 slices and
+Phases 6–7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Quick start with Docker Compose
 
 Requirements: Docker Desktop or Docker Engine with Compose v2, and free ports 5432, 8000, 8080,
-1025 and 8025 on `127.0.0.1`.
+1025, 8025, 9000 and 9001 on `127.0.0.1`.
 
 ```bash
 cp .env.example .env
@@ -197,6 +251,10 @@ Open:
 - Local captured email (Mailpit): <http://127.0.0.1:8025>
 - ISMS and controls: <http://127.0.0.1:8080/controls>
 - Risk register: <http://127.0.0.1:8080/risks>
+- Evidence register: <http://127.0.0.1:8080/evidence>
+- Controlled documents: <http://127.0.0.1:8080/documents>
+- Audit program: <http://127.0.0.1:8080/audits>
+- Action center: <http://127.0.0.1:8080/actions>
 - Sign in: <http://127.0.0.1:8080/login>
 - API liveness: <http://127.0.0.1:8000/api/v1/health/live>
 - API readiness: <http://127.0.0.1:8000/api/v1/health/ready>
@@ -451,14 +509,22 @@ customer, supplier or infrastructure data.
   and audit events. The ISMS
   workspace at `/controls` covers the Phase 2 catalog, controls, assessments and SoA. The risk
   register at `/risks` covers risk categories, scoring, risk-control links and treatment plans.
-  Evidence, audit, action and document modules remain non-interactive and marked “Planned”.
+  The evidence register at `/evidence` and the controlled document register at `/documents` cover
+  private versions, review/approval workflows and review-due indicators. The audit program at
+  `/audits` and the action center at `/actions` cover audit plans, control tests, findings,
+  closure review and corrective actions with comments, evidence links and due-date views.
 - Authentication endpoints do not yet have distributed rate limiting or real identity-provider
   configuration examples for each deployment profile.
 - The Phase 3 slice does not yet include an asset register, risk acceptance approval workflow or
-  dashboard widgets; these remain later Phase 3 work. Evidence, audit, action and document modules
-  are not started.
-- No MinIO, Redis or separate worker deployment yet. Invitation email uses an in-process worker
-  and a PostgreSQL outbox. Export jobs and other background work remain future additions.
+  dashboard widgets; these remain later Phase 3 work.
+- Malware scanning and quarantine, multiple control/requirement links for evidence and
+  separate evidence-to-audit link records are deferred. Audit tests and actions can reference
+  existing evidence records. Audit and finding approval workflows beyond the documented
+  permissions are not implemented.
+- Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
+  official `minio/minio` images are no longer published. No Redis or separate worker deployment
+  yet. Invitation email uses an in-process worker and a PostgreSQL outbox. Export jobs and other
+  background work remain future additions.
 - Container image scanning is part of the Phase 7 release hardening job, not Phase 1 CI.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production
   configuration.

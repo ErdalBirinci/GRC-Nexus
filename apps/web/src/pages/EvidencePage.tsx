@@ -295,6 +295,8 @@ function EvidenceCard({
             Owner: {item.owner_display_name}
             {item.source ? ` · Source: ${item.source}` : ""}
             {item.review_due_on ? ` · Review due: ${formatDate(item.review_due_on)}` : ""}
+            {item.review_state === "overdue" ? " · Review overdue" : ""}
+            {item.review_state === "due_soon" ? " · Review due soon" : ""}
           </p>
         </div>
         <StatusBadge tone={statusTone(item.status)}>{statusLabels[item.status]}</StatusBadge>
@@ -321,7 +323,8 @@ function EvidenceCard({
                 </span>{" "}
                 <span className="cell-subtle">
                   {formatSize(version.size_bytes)} · {formatDate(version.uploaded_at)} · SHA-256{" "}
-                  {version.sha256.slice(0, 12)}…
+                  {version.sha256.slice(0, 12)}… ·{" "}
+                  {version.scan_status === "not_scanned" ? "Not scanned" : version.scan_status}
                 </span>{" "}
                 {canRead ? (
                   <Button variant="secondary" size="sm" onClick={() => onDownload(version)}>
@@ -520,9 +523,9 @@ export function EvidencePage() {
       </header>
 
       <Alert tone="info" title="Private evidence storage" className="mt-6">
-        This slice stores file versions through the private local storage adapter. S3 or MinIO
-        object storage, malware scanning and a controlled document register are later work. Do not
-        use real company evidence in this build.
+        File versions use the private storage adapter (local filesystem, or the S3-compatible local
+        profile). Malware scanning is not enabled; versions show Not scanned. Do not use real
+        company evidence in this build.
       </Alert>
 
       <Card className="admin-context-card">

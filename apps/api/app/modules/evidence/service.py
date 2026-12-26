@@ -1,9 +1,6 @@
 """Tenant-scoped evidence services with private storage, versioning and review."""
 
-import base64
-import binascii
 import hashlib
-import json
 import uuid
 from datetime import UTC, datetime
 
@@ -13,13 +10,12 @@ from sqlalchemy.orm import aliased
 
 from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
+from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
+from app.core.review_state import compute_review_state
 from app.core.storage import EvidenceStorage
-from app.core.tenant_context import (
-    TenantContext,
-    set_current_tenant_setting,
-    set_current_user_setting,
-)
+from app.core.tenant_context import TenantContext, restore_tenant_context
+from app.core.uploads import decode_upload_bytes, validate_file_content
 from app.modules.evidence.models import EvidenceItem, EvidenceVersion
 from app.modules.evidence.schemas import (
     EvidenceCreate,
@@ -31,55 +27,6 @@ from app.modules.evidence.schemas import (
 from app.modules.identity.models import OrganizationMembership, User
 from app.modules.isms.models import Control, Requirement
 
-_ALLOWED_SIGNATURES: dict[str, tuple[bytes, ...]] = {
-    "application/pdf": (b"%PDF-",),
-    "image/png": (b"\x89PNG\r\n\x1a\n",),
-    "image/jpeg": (b"\xff\xd8\xff",),
-}
-
-
-async def _restore_tenant_context(session: AsyncSession, context: TenantContext) -> None:
-    await set_current_tenant_setting(session, context.organization_id)
-    await set_current_user_setting(session, context.user.id)
-
-
-def _validate_content(content_type: str, data: bytes) -> None:
-    if len(data) == 0:
-        raise AppError(422, "validation_error", "The uploaded file is empty.")
-    signatures = _ALLOWED_SIGNATURES.get(content_type)
-    if signatures is not None:
-        if not any(data.startswith(signature) for signature in signatures):
-            raise AppError(
-                422,
-                "validation_error",
-                "The file content does not match the declared file type.",
-            )
-        return
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise AppError(422, "validation_error", "The text file must use UTF-8 encoding.") from None
-    if "\x00" in text:
-        raise AppError(422, "validation_error", "The text file contains invalid characters.")
-    if content_type == "application/json":
-        try:
-            json.loads(text)
-        except json.JSONDecodeError:
-            raise AppError(422, "validation_error", "The JSON file is not valid JSON.") from None
-
-
-def _decode_upload(payload: EvidenceVersionCreate, max_bytes: int) -> bytes:
-    if len(payload.content_base64) > max_bytes * 2:
-        raise AppError(413, "payload_too_large", "The uploaded file is too large.")
-    try:
-        data = base64.b64decode(payload.content_base64, validate=True)
-    except (binascii.Error, ValueError):
-        raise AppError(422, "validation_error", "The file content is not valid base64.") from None
-    if len(data) > max_bytes:
-        raise AppError(413, "payload_too_large", "The uploaded file is too large.")
-    _validate_content(payload.content_type, data)
-    return data
-
 
 def _version_read(version: EvidenceVersion) -> EvidenceVersionRead:
     return EvidenceVersionRead(
@@ -89,6 +36,7 @@ def _version_read(version: EvidenceVersion) -> EvidenceVersionRead:
         content_type=version.content_type,
         size_bytes=version.size_bytes,
         sha256=version.sha256,
+        scan_status=version.scan_status,
         uploaded_by_membership_id=version.uploaded_by_membership_id,
         uploaded_at=version.uploaded_at,
     )
@@ -151,6 +99,9 @@ async def _load_evidence(session: AsyncSession, evidence_id: uuid.UUID) -> Evide
         source=item.source,
         collected_on=item.collected_on,
         review_due_on=item.review_due_on,
+        review_state=compute_review_state(
+            item.review_due_on, item.status, inactive_statuses=frozenset({"archived"})
+        ),
         status=item.status,
         owner_membership_id=item.owner_membership_id,
         owner_display_name=owner_name,
@@ -191,23 +142,16 @@ async def get_evidence(
     return item
 
 
-async def _ensure_membership(session: AsyncSession, membership_id: uuid.UUID) -> None:
-    exists = await session.scalar(
-        select(OrganizationMembership.id).where(
-            OrganizationMembership.id == membership_id,
-            OrganizationMembership.status == "active",
-        )
-    )
-    if exists is None:
-        raise AppError(422, "validation_error", "The selected owner is not an active member.")
-
-
 async def create_evidence(
     session: AsyncSession, context: TenantContext, payload: EvidenceCreate
 ) -> EvidenceRead:
     context.require(PermissionCode.EVIDENCE_MANAGE)
     owner_membership_id = payload.owner_membership_id or context.membership_id
-    await _ensure_membership(session, owner_membership_id)
+    await require_active_membership(
+        session,
+        owner_membership_id,
+        message="The selected owner is not an active member.",
+    )
     if payload.control_id is not None:
         control = await session.scalar(select(Control.id).where(Control.id == payload.control_id))
         if control is None:
@@ -253,7 +197,7 @@ async def create_evidence(
         },
     )
     await session.commit()
-    await _restore_tenant_context(session, context)
+    await restore_tenant_context(session, context)
     result = await _load_evidence(session, item.id)
     if result is None:
         raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
@@ -277,7 +221,8 @@ async def add_evidence_version(
         raise AppError(404, "not_found", "The requested resource was not found.")
     if item.status == "archived":
         raise AppError(409, "conflict", "Archived evidence cannot receive new versions.")
-    data = _decode_upload(payload, max_upload_bytes)
+    data = decode_upload_bytes(payload.content_base64, max_upload_bytes)
+    validate_file_content(payload.content_type, data)
     latest = await session.scalar(
         select(func.coalesce(func.max(EvidenceVersion.version_number), 0)).where(
             EvidenceVersion.evidence_id == item.id
@@ -323,7 +268,7 @@ async def add_evidence_version(
         await session.rollback()
         await storage.delete(storage_key)
         raise
-    await _restore_tenant_context(session, context)
+    await restore_tenant_context(session, context)
     result = await _load_evidence(session, item.id)
     if result is None:
         raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
@@ -358,7 +303,7 @@ async def review_evidence(
         metadata={"decision": payload.decision},
     )
     await session.commit()
-    await _restore_tenant_context(session, context)
+    await restore_tenant_context(session, context)
     result = await _load_evidence(session, item.id)
     if result is None:
         raise AppError(503, "service_unavailable", "The service is temporarily unavailable.")
@@ -398,5 +343,5 @@ async def download_evidence_version(
         metadata={"version_number": version.version_number},
     )
     await session.commit()
-    await _restore_tenant_context(session, context)
+    await restore_tenant_context(session, context)
     return version.filename, version.content_type, data

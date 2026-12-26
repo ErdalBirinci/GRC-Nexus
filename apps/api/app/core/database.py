@@ -99,7 +99,16 @@ async def verify_runtime_database_role(engine: AsyncEngine) -> None:
                           'risk_treatments',
                           'risk_status_history',
                           'evidence_items',
-                          'evidence_versions'
+                          'evidence_versions',
+                          'documents',
+                          'document_versions',
+                          'audits',
+                          'audit_controls',
+                          'audit_tests',
+                          'findings',
+                          'actions',
+                          'action_comments',
+                          'action_evidence_links'
                       )
                 )
                 """

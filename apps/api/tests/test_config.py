@@ -8,6 +8,7 @@ from app.core.config import (
     AuthMode,
     Settings,
     SmtpSecurity,
+    StorageBackend,
 )
 
 
@@ -368,3 +369,68 @@ def test_smtp_password_is_not_exposed_in_validation_errors() -> None:
 
     assert secret not in str(exc_info.value)
     assert secret not in repr(exc_info.value)
+
+
+def s3_values(**overrides: object) -> dict[str, object]:
+    values: dict[str, object] = {
+        "evidence_storage_backend": StorageBackend.S3,
+        "evidence_s3_endpoint_url": "http://minio.test:9000/",
+        "evidence_s3_bucket": "grc-nexus-evidence",
+        "evidence_s3_access_key": "synthetic-minio-access-key",
+        "evidence_s3_secret_key": "synthetic-minio-secret-key",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_storage_defaults_to_local_adapter() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.evidence_storage_backend is StorageBackend.LOCAL
+    assert settings.evidence_storage_path == ".data/evidence"
+
+
+def test_s3_storage_settings_are_normalized_and_secret_is_hidden() -> None:
+    settings = make_settings(**s3_values())
+
+    assert settings.evidence_storage_backend is StorageBackend.S3
+    assert settings.evidence_s3_endpoint_url == "http://minio.test:9000"
+    assert settings.evidence_s3_bucket == "grc-nexus-evidence"
+    assert "synthetic-minio-secret-key" not in repr(settings)
+
+
+def test_s3_storage_requires_complete_settings() -> None:
+    for missing in (
+        "evidence_s3_endpoint_url",
+        "evidence_s3_bucket",
+        "evidence_s3_access_key",
+        "evidence_s3_secret_key",
+    ):
+        values = s3_values()
+        values[missing] = None
+        with pytest.raises(ValidationError, match="EVIDENCE_STORAGE_BACKEND=s3 requires"):
+            make_settings(**values)
+
+
+def test_s3_storage_production_requires_https_endpoint() -> None:
+    with pytest.raises(ValidationError, match="EVIDENCE_S3_ENDPOINT_URL must use https"):
+        make_settings(
+            app_env=AppEnvironment.PRODUCTION,
+            **s3_values(evidence_s3_endpoint_url="http://minio.test:9000"),
+        )
+    valid = make_settings(
+        app_env=AppEnvironment.PRODUCTION,
+        **s3_values(evidence_s3_endpoint_url="https://s3.example.test"),
+    )
+    assert valid.evidence_storage_backend is StorageBackend.S3
+
+
+def test_invalid_s3_storage_settings_are_rejected() -> None:
+    for overrides in (
+        {"evidence_s3_endpoint_url": "http://minio.test:9000/prefix"},
+        {"evidence_s3_endpoint_url": "ftp://minio.test"},
+        {"evidence_s3_bucket": "Not A Bucket"},
+        {"evidence_s3_region": "US EAST"},
+    ):
+        with pytest.raises(ValidationError):
+            make_settings(**s3_values(**overrides))

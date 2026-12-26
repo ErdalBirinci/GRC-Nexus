@@ -36,6 +36,15 @@ TENANT_TABLES = (
     "risk_status_history",
     "evidence_items",
     "evidence_versions",
+    "documents",
+    "document_versions",
+    "audits",
+    "audit_controls",
+    "audit_tests",
+    "findings",
+    "actions",
+    "action_comments",
+    "action_evidence_links",
 )
 
 
@@ -73,7 +82,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0014_evidence_management"]
+    assert heads == ["0016_audits_actions"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -97,6 +106,15 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
         "invitation_email_reminders",
         "evidence_items",
         "evidence_versions",
+        "documents",
+        "document_versions",
+        "audits",
+        "audit_controls",
+        "audit_tests",
+        "findings",
+        "actions",
+        "action_comments",
+        "action_evidence_links",
         "application_metrics",
         "oidc_login_transactions",
         "user_sessions",
@@ -133,7 +151,16 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'risk_treatments',
             'risk_status_history',
             'evidence_items',
-            'evidence_versions'
+            'evidence_versions',
+            'documents',
+            'document_versions',
+            'audits',
+            'audit_controls',
+            'audit_tests',
+            'findings',
+            'actions',
+            'action_comments',
+            'action_evidence_links'
         )
         """,
     )
@@ -141,7 +168,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 17
+    assert permission_count == 25
 
     hardening_constraints = {
         row[0]
@@ -231,6 +258,15 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert _table_exists(database_url, "invitation_email_reminders") is False
     assert _table_exists(database_url, "evidence_items") is False
     assert _table_exists(database_url, "evidence_versions") is False
+    assert _table_exists(database_url, "documents") is False
+    assert _table_exists(database_url, "document_versions") is False
+    assert _table_exists(database_url, "audits") is False
+    assert _table_exists(database_url, "audit_controls") is False
+    assert _table_exists(database_url, "audit_tests") is False
+    assert _table_exists(database_url, "findings") is False
+    assert _table_exists(database_url, "actions") is False
+    assert _table_exists(database_url, "action_comments") is False
+    assert _table_exists(database_url, "action_evidence_links") is False
     assert _table_exists(database_url, "application_metrics") is False
     assert _table_exists(database_url, "audit_events") is False
     assert _table_exists(database_url, "seed_runs") is False
@@ -253,6 +289,15 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert _table_exists(database_url, "invitation_email_reminders") is True
     assert _table_exists(database_url, "evidence_items") is True
     assert _table_exists(database_url, "evidence_versions") is True
+    assert _table_exists(database_url, "documents") is True
+    assert _table_exists(database_url, "document_versions") is True
+    assert _table_exists(database_url, "audits") is True
+    assert _table_exists(database_url, "audit_controls") is True
+    assert _table_exists(database_url, "audit_tests") is True
+    assert _table_exists(database_url, "findings") is True
+    assert _table_exists(database_url, "actions") is True
+    assert _table_exists(database_url, "action_comments") is True
+    assert _table_exists(database_url, "action_evidence_links") is True
     assert _table_exists(database_url, "application_metrics") is True
     assert _table_exists(database_url, "risks") is True
     assert _table_exists(database_url, "risk_treatments") is True

@@ -49,6 +49,15 @@ TABLE_GRANTS = {
     "risk_status_history": "SELECT, INSERT",
     "evidence_items": "SELECT, INSERT, UPDATE",
     "evidence_versions": "SELECT, INSERT",
+    "documents": "SELECT, INSERT, UPDATE",
+    "document_versions": "SELECT, INSERT, UPDATE",
+    "audits": "SELECT, INSERT, UPDATE",
+    "audit_controls": "SELECT, INSERT, UPDATE, DELETE",
+    "audit_tests": "SELECT, INSERT, UPDATE",
+    "findings": "SELECT, INSERT, UPDATE",
+    "actions": "SELECT, INSERT, UPDATE",
+    "action_comments": "SELECT, INSERT",
+    "action_evidence_links": "SELECT, INSERT, DELETE",
 }
 
 

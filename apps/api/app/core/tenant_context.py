@@ -64,6 +64,13 @@ async def set_current_tenant_setting(session: AsyncSession, tenant_id: uuid.UUID
     await session.execute(select(func.set_config("app.tenant_id", str(tenant_id), True)))
 
 
+async def restore_tenant_context(session: AsyncSession, context: TenantContext) -> None:
+    """Restore transaction-local tenant settings after a service commit."""
+
+    await set_current_tenant_setting(session, context.organization_id)
+    await set_current_user_setting(session, context.user.id)
+
+
 async def get_current_user(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],

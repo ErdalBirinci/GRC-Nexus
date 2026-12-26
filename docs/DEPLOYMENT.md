@@ -14,7 +14,8 @@ production role provisioning, provider-specific setup and security review.
 ### Prerequisites
 
 - Docker Desktop or Docker Engine with Compose v2.
-- Ports 5432, 8000, 8080, 1025 and 8025 free on `127.0.0.1`, or alternate ports in `.env`.
+- Ports 5432, 8000, 8080, 1025, 8025, 9000 and 9001 free on `127.0.0.1`, or alternate ports in
+  `.env`.
 
 ### Start
 
@@ -26,15 +27,22 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Compose starts four long-running services and one setup service:
+Compose starts five long-running services and two setup services:
 
 | Service | Purpose | Local address |
 | --- | --- | --- |
 | `db` | PostgreSQL 17 with a named volume | `127.0.0.1:5432` |
+| `minio` | Local private S3-compatible store for evidence and document files (Silo, a MinIO-compatible community fork) | `127.0.0.1:9000` API, `http://127.0.0.1:9001` console |
+| `minio-init` | One-shot creation of the private `grc-nexus-evidence` bucket | Not exposed |
 | `mailpit` | Local SMTP catcher and inbox for invitation email | `127.0.0.1:1025` SMTP, `http://127.0.0.1:8025` inbox |
 | `migrate` | One-shot migrations, role bootstrap and synthetic seed | Not exposed |
 | `api` | FastAPI application | `http://127.0.0.1:8000` |
 | `web` | nginx serving the built React app and proxying `/api/v1/*` | `http://127.0.0.1:8080` |
+
+The official `minio/minio` and `minio/mc` Docker Hub images are no longer published. The local
+profile uses `pgsty/silo`, a community MinIO fork with the same S3 API, environment variables and
+ports. It is for local development only; use a managed or approved private S3-compatible store
+for any deployed environment.
 
 Local URLs:
 
@@ -94,10 +102,15 @@ and operational alert thresholds use the `INVITATION_*`, `EMAIL_*` and `OPS_ALER
 delivery failures. The invitation screen labels SMTP acceptance as "SMTP accepted" because final
 mailbox delivery is not confirmed.
 
-Evidence file versions use the private local adapter at `EVIDENCE_STORAGE_PATH`. Compose mounts a
-named `evidence_data` volume at `/app/.data/evidence`; do not use host paths or real company
-evidence. This adapter is for development and tests only. S3/MinIO storage and malware scanning
-are not yet implemented. `EVIDENCE_MAX_UPLOAD_BYTES` defaults to 5 MiB.
+Evidence and controlled document file versions use the private storage adapter selected by
+`EVIDENCE_STORAGE_BACKEND`. Compose sets `COMPOSE_EVIDENCE_STORAGE_BACKEND=s3` by default and
+points the API at the local S3-compatible `minio` service (`http://minio:9000`) with the private
+`grc-nexus-evidence` bucket created by `minio-init`. Set `COMPOSE_EVIDENCE_STORAGE_BACKEND=local`
+to use the named `evidence_data` volume at `EVIDENCE_STORAGE_PATH` instead. Host-based development
+defaults to the local filesystem adapter (`EVIDENCE_STORAGE_BACKEND=local`). Both profiles are for
+development and tests only; do not use real company evidence or documents. Malware scanning is not
+implemented; every version records and shows `scan_status=not_scanned`. `EVIDENCE_MAX_UPLOAD_BYTES`
+defaults to 5 MiB.
 
 The API docs are available on the API port. The web container's nginx configuration proxies only
 `/api/v1/*`, and its strict Content Security Policy applies to the web application. Direct API
@@ -220,8 +233,15 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated explicit origins; wildcards, credentials, paths, invalid ports and whitespace are rejected |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `API_DOCS_ENABLED` | `true` | Set to `false` to disable `/api/docs`, `/api/redoc` and the OpenAPI URL |
+| `EVIDENCE_STORAGE_BACKEND` | `local` | `local` or `s3`; Compose uses `COMPOSE_EVIDENCE_STORAGE_BACKEND` (default `s3`) |
+| `EVIDENCE_STORAGE_PATH` | `.data/evidence` | Root for the local private filesystem adapter; Compose mounts `evidence_data` at `/app/.data/evidence` |
+| `EVIDENCE_S3_ENDPOINT_URL`, `EVIDENCE_S3_BUCKET` | `http://127.0.0.1:9000`, `grc-nexus-evidence` | S3-compatible endpoint (no path, query or credentials) and private bucket; Compose uses `http://minio:9000` |
+| `EVIDENCE_S3_ACCESS_KEY`, `EVIDENCE_S3_SECRET_KEY` | Local demo placeholders | S3 credentials; both required with `EVIDENCE_STORAGE_BACKEND=s3`; HTTPS endpoint required outside `local`/`test` |
+| `EVIDENCE_S3_REGION`, `EVIDENCE_S3_TIMEOUT_SECONDS` | `us-east-1`, `10` | SigV4 signing region and request timeout |
+| `EVIDENCE_MAX_UPLOAD_BYTES` | `5242880` | Maximum evidence and document version size (5 MiB) |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_PORT` | `8000`, `8080`, `5432` | Compose host ports, bound to `127.0.0.1` |
 | `MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT` | `1025`, `8025` | Compose Mailpit host ports, bound to `127.0.0.1` |
+| `MINIO_API_PORT`, `MINIO_CONSOLE_PORT` | `9000`, `9001` | Compose local S3-compatible store host ports, bound to `127.0.0.1` |
 
 If a password changes, update the matching URLs and URL-encode characters such as `@`, `:`, `/`,
 `#` and `%` in the password part.
@@ -240,6 +260,8 @@ Safety checks enforced by backend configuration:
 - Built-in local demo database URLs in `staging` or `production` stop startup.
 - `DATABASE_URL` and `DATABASE_ADMIN_URL` must use different database roles.
 - The API runtime role must not be a superuser, bypass RLS or own tenant tables.
+- `EVIDENCE_STORAGE_BACKEND=s3` without endpoint, bucket and credentials stops startup, and the
+  endpoint must use HTTPS outside `local`/`test`.
 - A wildcard or malformed CORS origin stops startup.
 - A non-PostgreSQL database URL stops startup.
 - Demo seeding and role bootstrap stop outside their allowed local/test use.
@@ -253,10 +275,12 @@ These checks are tested, but they do not make this build production-ready.
 - `apps/web/Dockerfile` builds with Node 24 and serves static files with nginx. No Node runtime is
   shipped in the final image.
 - Both images are rebuilt by `docker compose up --build`.
-- The local profile has no TLS terminator or object storage. MinIO arrives with the evidence
-  phase. Invitation email uses a PostgreSQL outbox processed by a background task inside the API
-  process; a separate worker deployment is a future scaling option. Mailpit receives local
-  invitation email over plain SMTP on `127.0.0.1:1025` and is not a production mail relay.
+- The local profile has no TLS terminator. It includes a local S3-compatible store (Silo, a
+  MinIO-compatible community fork) with a private bucket; this is a development profile, not a
+  production object-store configuration. Invitation email uses a PostgreSQL outbox processed by a
+  background task inside the API process; a separate worker deployment is a future scaling
+  option. Mailpit receives local invitation email over plain SMTP on `127.0.0.1:1025` and is not
+  a production mail relay.
 
 ## 5. Production readiness gates
 
@@ -269,7 +293,8 @@ Do not deploy this build to production. Before any production decision, complete
 - Production provisioning for the limited database role and production review of the minimal
   tenant administration screens.
 - Production secrets management, TLS, network restrictions, logging destination and monitoring.
-- Private object storage and upload controls.
+- Private production object storage (pre-created private bucket, least-privilege IAM, TLS
+  endpoint, encryption and backup), malware scanning and quarantine, and upload controls.
 - Backup and restore drills with agreed recovery targets.
 - Dependency, secret, static analysis and container image scanning.
 - Human security review and approval for the target environment.

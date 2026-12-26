@@ -24,6 +24,7 @@ from app.core.base import Base
 
 EVIDENCE_STATUSES = "'draft', 'submitted', 'reviewed', 'rejected', 'expired', 'archived'"
 REVIEWED_STATUSES = "'reviewed', 'rejected'"
+SCAN_STATUSES = "'not_scanned', 'clean', 'infected', 'scan_failed'"
 
 
 class EvidenceItem(Base):
@@ -102,6 +103,7 @@ class EvidenceVersion(Base):
         CheckConstraint("version_number >= 1", name="version_number_valid"),
         CheckConstraint("size_bytes > 0", name="size_valid"),
         CheckConstraint("sha256 ~ '^[a-f0-9]{64}$'", name="sha256_format"),
+        CheckConstraint(f"scan_status IN ({SCAN_STATUSES})", name="scan_status_valid"),
         ForeignKeyConstraint(
             ["tenant_id"],
             ["organizations.id"],
@@ -135,6 +137,9 @@ class EvidenceVersion(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    scan_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="not_scanned", server_default="not_scanned"
+    )
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     uploaded_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(

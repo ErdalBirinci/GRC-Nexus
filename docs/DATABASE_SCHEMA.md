@@ -300,9 +300,13 @@ Risk acceptance must require an explicit permission, rationale and attributable 
 
 ### 2.5 Evidence and documents
 
-The Phase 4 vertical slice implements `evidence_items` and `evidence_versions` (migration
-`0014_evidence_management`). Links to audits, multiple control/requirement links, malware scan
-status and the document register are deferred to later Phase 4 slices.
+Phase 4 implements `evidence_items`, `evidence_versions`, `documents` and `document_versions`
+(migrations `0014_evidence_management` and `0015_documents`). Phase 5 adds `audits`,
+`audit_controls`, `audit_tests`, `findings`, `actions`, `action_comments` and
+`action_evidence_links` (migration `0016_audits_actions`). Multiple control/requirement links,
+separate evidence-to-audit link tables and a real malware scanner integration are deferred;
+`scan_status` records `not_scanned` when no scanner is configured. Audit tests and actions
+reference `evidence_items` directly through tenant-scoped composite foreign keys.
 
 **evidence_items** (implemented)
 - id (UUID, PK), tenant_id (FK organizations, RLS-scoped)
@@ -320,13 +324,40 @@ status and the document register are deferred to later Phase 4 slices.
 **evidence_versions** (implemented)
 - id (UUID, PK), tenant_id, evidence_id (composite tenant FK with cascade delete)
 - version_number (unique per evidence item, starts at 1)
-- filename, content_type, size_bytes, sha256, storage_key (unique)
+- filename, content_type, size_bytes, sha256, scan_status (`not_scanned`, `clean`, `infected`,
+  `scan_failed`; default `not_scanned`), storage_key (unique)
 - uploaded_by_membership_id (composite tenant FK), uploaded_at
 - Storage keys are server-generated as `{tenant_id}/{evidence_id}/{version_id}`; the filename is
-  metadata only. File bytes live in the private storage adapter, not in PostgreSQL.
+  metadata only. File bytes live in the private storage adapter (local filesystem or private
+  S3-compatible bucket), not in PostgreSQL.
 - RLS: tenant isolation; app role has SELECT and INSERT only
 
-**Planned evidence links and document register (not implemented)**
+**documents** (implemented, migration `0015_documents`)
+- id (UUID, PK), tenant_id (FK organizations, RLS-scoped)
+- document_code (unique per tenant; 2–40 letters, digits, dots, underscores or hyphens;
+  normalized to uppercase), title, description, document_type (`policy`, `procedure`, `standard`,
+  `guideline`, `plan`, `record`, `other`)
+- owner_membership_id (composite tenant FK), status (`draft`, `in_review`, `approved`,
+  `rejected`, `retired`), review_due_on (date)
+- created_at, updated_at
+- RLS: tenant isolation; app role has SELECT, INSERT and UPDATE
+
+**document_versions** (implemented)
+- id (UUID, PK), tenant_id, document_id (composite tenant FK with cascade delete)
+- version_label (unique per document; 1–30 letters, digits, dots, underscores or hyphens),
+  filename, content_type, size_bytes, sha256, scan_status (default `not_scanned`), storage_key
+  (unique)
+- uploaded_by_membership_id (composite tenant FK), uploaded_at
+- approval_status (`pending`, `approved`, `rejected`), approved_by_membership_id (composite
+  tenant FK), approved_at, approval_note, change_summary
+- Check constraints enforce approval time paired with the approved/rejected status and with the
+  approver membership; only the latest version can be reviewed and rejected versions require a
+  note.
+- Storage keys are server-generated as `documents/{tenant_id}/{document_id}/{version_id}`; the
+  filename is metadata only. File bytes live in the private storage adapter.
+- RLS: tenant isolation; app role has SELECT, INSERT and UPDATE
+
+**Planned evidence links (not implemented)**
 
 **evidence_control_links**
 - tenant_id
@@ -344,109 +375,62 @@ status and the document register are deferred to later Phase 4 slices.
 - evidence_item_id
 - audit_id
 
-**documents**
-- id
-- tenant_id
-- document_code
-- title
-- document_type
-- owner_membership_id
-- current_version
-- status
-- review_due_at
-- created_at
-- updated_at
-
-**document_versions**
-- id
-- tenant_id
-- document_id
-- version_label
-- object_key
-- checksum
-- uploaded_by_membership_id
-- uploaded_at
-- approval_status
-- approved_by_membership_id
-- approved_at
-- change_summary
 
 ### 2.6 Audit and remediation
 
-**audits**
-- id
-- tenant_id
-- audit_code
-- title
-- audit_type
-- scope
-- criteria
-- lead_auditor_membership_id
-- planned_start
-- planned_end
-- status
-- created_at
-- updated_at
+Phase 5 implements the audit and remediation tables (migration `0016_audits_actions`). All are
+tenant-scoped with RLS tenant isolation and composite tenant foreign keys.
 
-**audit_controls**
-- tenant_id
-- audit_id
-- control_id
-- test_status
-- test_notes
+**audits** (implemented)
+- id (UUID, PK), tenant_id (FK organizations)
+- audit_code (2–64 letters, digits, dots, underscores or hyphens; unique per tenant), title,
+  audit_type (`internal`, `external`, `supplier`, `certification`), scope, criteria
+- lead_auditor_membership_id (composite tenant FK), planned_start, planned_end (not before start)
+- status (`planned`, `in_progress`, `completed`, `cancelled`), created_at, updated_at
 
-**audit_tests**
-- id
-- tenant_id
-- audit_id
-- control_id
-- test_objective
-- test_procedure
-- result
-- tested_by_membership_id
-- tested_at
-- notes
+**audit_controls** (implemented)
+- id (UUID, PK), tenant_id, audit_id (composite tenant FK with cascade delete), control_id
+  (composite tenant FK)
+- test_status (`not_tested`, `in_progress`, `passed`, `failed`, `not_applicable`), derived by
+  the service from the latest test with a recorded result; `not_tested` tests do not change it
+- notes; unique (tenant_id, audit_id, control_id); created_at, updated_at
 
-**findings**
-- id
-- tenant_id
-- finding_code
-- audit_id
-- control_id
-- title
-- description
-- severity
-- root_cause
-- owner_membership_id
-- due_date
-- status
-- closure_notes
-- closed_by_membership_id
-- closed_at
+**audit_tests** (implemented)
+- id (UUID, PK), tenant_id, audit_id (composite tenant FK with cascade delete), control_id
+  (composite tenant FK)
+- test_objective, test_procedure, result (`not_tested`, `pass`, `fail`, `partial`)
+- tested_by_membership_id (composite tenant FK, required for a recorded result), tested_at
+- notes, evidence_id (optional composite tenant FK to `evidence_items`), created_at, updated_at
+- Check constraints pair the tested fields with the result and reject blank objective/procedure.
 
-**actions**
-- id
-- tenant_id
-- action_code
-- title
-- description
-- source_type
-- source_id
-- owner_membership_id
-- priority
-- status
-- due_date
-- completed_at
-- created_at
-- updated_at
+**findings** (implemented)
+- id (UUID, PK), tenant_id, finding_code (unique per tenant), audit_id (composite tenant FK),
+  control_id (optional composite tenant FK)
+- title, description, severity (`low`, `medium`, `high`, `critical`), root_cause
+- owner_membership_id (composite tenant FK), due_date
+- status (`open`, `in_progress`, `ready_for_closure`, `closed`)
+- closure_notes, closed_by_membership_id (composite tenant FK), closed_at
+- Check constraints require closure fields exactly when closed and a non-blank closure note.
+- created_at, updated_at
 
-**action_comments**
-- id
-- tenant_id
-- action_id
-- author_membership_id
-- comment
-- created_at
+**actions** (implemented)
+- id (UUID, PK), tenant_id, action_code (unique per tenant, server-generated when omitted),
+  title, description
+- source_type (`finding`, `manual`), finding_id (composite tenant FK; required exactly for
+  `finding` source)
+- owner_membership_id (composite tenant FK), priority (`low`, `medium`, `high`, `critical`)
+- status (`open`, `in_progress`, `blocked`, `completed`, `cancelled`), progress_percent (0–100)
+- due_date, completed_at (set exactly when completed, with progress 100), created_at, updated_at
+
+**action_comments** (implemented)
+- id (UUID, PK), tenant_id, action_id (composite tenant FK with cascade delete)
+- author_membership_id (composite tenant FK), comment (non-blank), created_at
+
+**action_evidence_links** (implemented)
+- id (UUID, PK), tenant_id, action_id (composite tenant FK with cascade delete), evidence_id
+  (composite tenant FK to `evidence_items`)
+- linked_by_membership_id (composite tenant FK), created_at
+- unique (tenant_id, action_id, evidence_id)
 
 ### 2.7 Audit trail and platform operations
 

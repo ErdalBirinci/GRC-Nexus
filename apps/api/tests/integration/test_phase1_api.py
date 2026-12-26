@@ -499,8 +499,13 @@ async def test_role_lockout_guards(
     admin_role = next(
         item for item in role_list.json()["items"] if item["name"] == "Organization Administrator"
     )
-    assert len(admin_role["permissions"]) == 17
+    assert len(admin_role["permissions"]) == 25
     assert {
+        "audit_program.read",
+        "audit_program.manage",
+        "finding.close",
+        "action.read",
+        "action.manage",
         "framework.read",
         "control.read",
         "control.manage",
@@ -511,6 +516,9 @@ async def test_role_lockout_guards(
         "evidence.read",
         "evidence.manage",
         "evidence.review",
+        "document.read",
+        "document.manage",
+        "document.approve",
     } <= set(admin_role["permissions"])
     await _assign_role(
         owner_session_factory,

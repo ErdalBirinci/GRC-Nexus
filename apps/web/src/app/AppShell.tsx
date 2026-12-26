@@ -29,6 +29,15 @@ function pageLabelForPath(pathname: string): string {
   if (pathname.startsWith("/evidence")) {
     return "Evidence";
   }
+  if (pathname.startsWith("/documents")) {
+    return "Documents";
+  }
+  if (pathname.startsWith("/audits")) {
+    return "Audits";
+  }
+  if (pathname.startsWith("/actions")) {
+    return "Actions";
+  }
   if (pathname.startsWith("/administration/memberships")) {
     return "Memberships";
   }
@@ -173,6 +182,66 @@ function EvidenceIcon() {
     >
       <path d="M6 3.5h8l4 4V20.5H6V3.5Z" />
       <path d="M14 3.5v4h4M9 12h6M9 15.5h6" />
+    </svg>
+  );
+}
+
+function DocumentsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M3.5 7.5h6l2 2h9v9.5a1.5 1.5 0 0 1-1.5 1.5h-14a1.5 1.5 0 0 1-1.5-1.5V9a1.5 1.5 0 0 1 1.5-1.5Z" />
+      <path d="M8.5 13.5h7M8.5 17h4.5" />
+    </svg>
+  );
+}
+
+function AuditsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="5" y="4.5" width="14" height="16" rx="2" />
+      <path d="M9 4.5V3.5h6v1M9 10h6M9 13.5h6M9 17h3.5" />
+    </svg>
+  );
+}
+
+function ActionsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="4" y="4" width="16" height="16" rx="2.5" />
+      <path d="m8 12.3 2.6 2.7 5.4-5.5" />
     </svg>
   );
 }
@@ -429,6 +498,42 @@ export function AppShell() {
                   <EvidenceIcon />
                 </span>
                 <span>Evidence</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/documents"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <DocumentsIcon />
+                </span>
+                <span>Documents</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/audits"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <AuditsIcon />
+                </span>
+                <span>Audits</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/actions"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ActionsIcon />
+                </span>
+                <span>Actions</span>
               </NavLink>
             </li>
           </ul>

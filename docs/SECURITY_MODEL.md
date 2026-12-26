@@ -75,6 +75,21 @@ Key threat scenarios:
 - Require explicit privileged permission for risk acceptance, control approval, audit closure, role assignment and sensitive exports.
 - UI visibility is not a security boundary.
 
+Phase 5 implements audit and remediation controls through service-layer permissions:
+`audit_program.read`, `audit_program.manage`, `finding.close`, `action.read` and
+`action.manage`. Finding closure and reopening require the distinct `finding.close` permission,
+a non-blank closure note and no open corrective actions; the closer is recorded. Adding a
+corrective action to a finding requires both `action.manage` and `audit_program.manage`, and the
+finding row is locked while closure and finding-linked action creation check open actions.
+Action owners may update only their own action progress/status and add comments or evidence;
+changing action details or another owner's action requires `audit_program.manage`. All audit
+records and references (controls, evidence, findings, memberships) are tenant-scoped by RLS and
+composite foreign keys. The evidence options endpoint returns only minimal evidence references
+(id, title, status) and never file contents or storage keys. Callers with `evidence.read` can
+list all tenant evidence references; callers without `evidence.read` receive only evidence
+records they own. Action evidence linking and audit-test evidence references apply the same
+visibility rule, so a member cannot attach or reference another owner's evidence by ID.
+
 ## 5. Tenant isolation
 
 - Validate tenant membership on every request.
@@ -102,12 +117,14 @@ Key threat scenarios:
 
 ## 7. Evidence and upload security
 
-The first Phase 4 slice implements these controls with the local private storage adapter
-(`app/core/storage.py`): allowed content types and size limits, signature and UTF-8 checks,
-server-generated storage keys, private storage, attachment downloads with `no-store` and
-`nosniff`, tenant and permission checks before every download, SHA-256 version metadata, and
-audited upload/download/review events. Malware scanning, object storage and retention deletion
-for evidence remain later work.
+Phase 4 implements these controls for evidence and controlled documents through the private
+storage abstraction (`app/core/storage.py`), which supports a local filesystem adapter and a
+private S3-compatible adapter with path-style requests and SigV4 signing: allowed content types
+and size limits, signature and UTF-8 checks, server-generated storage keys, private storage,
+attachment downloads with `no-store` and `nosniff`, tenant and permission checks before every
+download, SHA-256 version metadata, and audited upload/download/review/approval events. Without a
+configured malware scanner, every version stores and displays `scan_status=not_scanned`; it is
+never shown as scanned. Malware scanning, quarantine and retention deletion remain later work.
 
 - Allowlist permitted file types and enforce size limits.
 - Validate extension, declared MIME type and file signature where practical.
@@ -146,7 +163,8 @@ Log at least:
 - Control, risk, treatment and assessment changes.
 - Risk acceptance and approvals.
 - Evidence upload, review, download, replacement and archive.
-- Audit creation, finding changes and closure.
+- Audit creation, scope/test changes, finding creation/closure/reopen, corrective action
+  creation, progress updates, comments and evidence links.
 - Exports and sensitive administrative actions.
 - Integration configuration changes.
 
