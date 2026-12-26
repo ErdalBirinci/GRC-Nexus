@@ -7,7 +7,6 @@ import { stubAdminApi } from "../test/mockAdminApi";
 import { stubAuthApi, testAuthSession } from "../test/mockAuthApi";
 import { stubHealthApi } from "../test/mockApi";
 import { renderApp } from "../test/renderApp";
-import { plannedModules } from "./navigation";
 
 vi.mock("../lib/redirect", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/redirect")>();
@@ -19,7 +18,7 @@ describe("AppShell", () => {
     vi.mocked(redirectToPath).mockClear();
   });
 
-  it("shows planned modules as non-interactive labels, not links", async () => {
+  it("shows workspace links", async () => {
     stubHealthApi();
     renderApp();
 
@@ -28,10 +27,16 @@ describe("AppShell", () => {
 
     expect(overviewLink).toHaveAttribute("href", "/");
     expect(overviewLink).toHaveAttribute("aria-current", "page");
-    for (const module of plannedModules) {
-      expect(within(sidebar).getByText(module.label).closest("a")).toBeNull();
-    }
-    expect(within(sidebar).getAllByText("Planned")).toHaveLength(plannedModules.length);
+    expect(within(sidebar).getByRole("link", { name: "My Work" })).toHaveAttribute(
+      "href",
+      "/my-work",
+    );
+    expect(within(sidebar).getByRole("link", { name: "Reports" })).toHaveAttribute(
+      "href",
+      "/reports",
+    );
+    expect(within(sidebar).queryByText("Planned modules")).not.toBeInTheDocument();
+    expect(within(sidebar).queryByText("Planned")).not.toBeInTheDocument();
     await screen.findByText("Ready");
   });
 

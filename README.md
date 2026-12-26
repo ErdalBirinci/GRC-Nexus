@@ -5,8 +5,8 @@ requirements, controls, risks, evidence, audits and corrective actions in one sy
 
 This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
 foundation**, **Phase 2 ISMS and control management**, the first **Phase 3 risk management**
-slice, the **Phase 4 evidence and document management** slice and **Phase 5 audit and action
-management**. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
+slice, the **Phase 4 evidence and document management** slice, **Phase 5 audit and action
+management** and **Phase 6 executive dashboard and reporting**. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
 PostgreSQL row-level security (RLS), audit events, OIDC login with PKCE, and server-managed
 sessions with CSRF protection. Phase 2 adds a synthetic framework and requirement catalog, a
 control register with ownership and requirement mappings, assessment workflow and status history,
@@ -17,10 +17,14 @@ with SHA-256 checksums stored through a local or S3-compatible private adapter, 
 approval workflows and computed review-due indicators. Phase 5 adds audit plans with scope,
 criteria and control tests that can reference evidence, findings with severity, ownership and
 closure review, and corrective actions with progress updates, comments, due-date indicators and
-linked evidence. The administration screens cover memberships, invitations, failed email
+linked evidence. Phase 6 adds a tenant-scoped executive dashboard with persisted KPIs, record
+links and drill-downs, metric definitions, CSV exports, recent activity and overdue/upcoming
+items, plus a My Work page for the caller's open actions. The administration screens cover
+memberships, invitations, failed email
 addresses, roles and audit
 events. The
-ISMS workspace is available at `/controls`, the risk register at `/risks`, the evidence
+executive dashboard is available at `/reports`, My Work at `/my-work`, the
+ISMS workspace at `/controls`, the risk register at `/risks`, the evidence
 register at `/evidence`, the controlled document register at `/documents`, the audit program at
 `/audits` and the action center at `/actions`. A minimal frontend
 OIDC sign-in and sign-out flow is available at `/login`, and invitation acceptance is available
@@ -211,12 +215,46 @@ Phase 5 backend and frontend deliver:
   forms, finding closure review, corrective action creation, progress updates, comments,
   evidence linking, status filters and due-date indicators.
 
+Phase 6 backend and frontend deliver:
+
+- An executive dashboard at `/reports` calculated only from persisted tenant data: control
+  implementation and assessment coverage, open/high/unscored residual risks and overdue
+  treatments, evidence and document reviews, audit test pass rate, findings by severity and
+  corrective action due states. Every KPI links to a drill-down list of the records behind it.
+  Unknown and Not Assessed controls are not counted as compliant; empty denominators return
+  `null` rates and empty tenants return zero counts and empty lists without errors.
+- Backend drill-down filters for controls, risks, evidence, documents, audits, audit controls,
+  findings and actions, with a bounded window of 7 to 90 days (default 30). Overdue and upcoming
+  items use the same tenant context and read permissions. The recent activity feed also needs
+  `audit.read`. A custom role with only `report.read` can view report counts, titles and drill-down
+  records across domains, read-only; this broad reporting access is intentional and explicit.
+- Metric definitions (`GET .../reports/metric-definitions`) describing each KPI formula, source
+  and counting rules for both the page and API clients.
+- Eight synchronous full-register CSV exports (`controls`, `risks`, `evidence`, `documents`,
+  `audits`, `audit_controls`, `findings`, `actions`) under
+  `GET .../reports/exports/{report_name}.csv`. Exports require both `report.read` and
+  `report.export`, apply the same tenant scope and RLS as the dashboard, neutralize spreadsheet
+  formula prefixes and leading control characters, and record a `report.exported` audit event
+  with the report name and row count. Responses include `Cache-Control: private, no-store`,
+  `X-Data-Classification: synthetic-demo` and a `-synthetic-demo.csv` filename suffix; the UI
+  shows the same label.
+- New permissions: `report.read` and `report.export`. Organization Administrator and Auditor
+  receive both; the default Member role receives neither. My Work at `/my-work` uses the
+  existing `action.read` permission and lists open actions assigned to the caller's membership.
+- No new tables. Migration `0017_reporting` adds the two permissions and role grants. A Phase 6
+  seed manifest (`phase6-reporting-access`, version `phase6.1`) records the grants and synthetic
+  demo records (the dashboard reads the existing Phase 2–5 demo records; no duplicate data).
+- `/reports` and `/my-work` pages with organization and identity selectors, window filter,
+  metric definition display, drill-down records, CSV download links and a recent activity feed.
+  PDF reports are deferred; only CSV exports are implemented.
+
 The frontend includes Phase 1 administration screens at `/administration/memberships`,
 `/administration/invitations`, `/administration/failed-addresses`, `/administration/roles` and
 `/administration/audit-events`, the
 Phase 2 ISMS workspace at `/controls`, the Phase 3 risk register at `/risks`, the Phase 4
 evidence and document registers at `/evidence` and `/documents`, the Phase 5 audit program at
-`/audits` and the action center at `/actions`. The ISMS
+`/audits`, the action center at `/actions`, the Phase 6 executive dashboard at `/reports` and
+My Work at `/my-work`. The ISMS
 workspace shows the control register and detail, framework and requirement catalog, requirement
 mappings, assessments, status history and the Statement of Applicability with CSV export. The
 risk register shows scoring, status history, linked controls and treatment plans, and lets
@@ -229,7 +267,7 @@ screens to send `X-Dev-User`. The selector stores only the synthetic subject in
 flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
 sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
 local dev identity selector cannot accept invitations. The remaining Phase 3 slices and
-Phases 6–7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+Phase 7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Quick start with Docker Compose
 
@@ -255,6 +293,8 @@ Open:
 - Controlled documents: <http://127.0.0.1:8080/documents>
 - Audit program: <http://127.0.0.1:8080/audits>
 - Action center: <http://127.0.0.1:8080/actions>
+- Executive dashboard: <http://127.0.0.1:8080/reports>
+- My Work: <http://127.0.0.1:8080/my-work>
 - Sign in: <http://127.0.0.1:8080/login>
 - API liveness: <http://127.0.0.1:8000/api/v1/health/live>
 - API readiness: <http://127.0.0.1:8000/api/v1/health/ready>
@@ -492,7 +532,12 @@ demo controls with owners and mappings, assessments, status history and SoA entr
 organizations, plus Phase 2 permission grants for the default roles. The Phase 3 manifest
 (`phase3-risk-demo`, version `phase3.1`) adds risk categories, demo risks with inherent and
 residual scores, control links, treatment plans and initial status history, plus Phase 3 risk
-permission grants for the default roles.
+permission grants for the default roles. The Phase 4 manifests (`phase4-evidence-access` and
+`phase4-document-access`) add evidence and document permission grants, the Phase 5 manifest
+(`phase5-audits-actions-demo`, version `phase5.1`) adds synthetic audits, tests, findings,
+actions and comments, and the Phase 6 manifest (`phase6-reporting-access`, version `phase6.1`)
+adds the reporting permission grants. The dashboard reads these existing records; Phase 6 does
+not duplicate demo data.
 
 All emails use synthetic `.test` addresses. The development identity seam accepts `X-Dev-User`
 with a synthetic subject only when `AUTH_MODE=dev` in local/test. Do not load real employee,
@@ -512,7 +557,10 @@ customer, supplier or infrastructure data.
   The evidence register at `/evidence` and the controlled document register at `/documents` cover
   private versions, review/approval workflows and review-due indicators. The audit program at
   `/audits` and the action center at `/actions` cover audit plans, control tests, findings,
-  closure review and corrective actions with comments, evidence links and due-date views.
+  closure review and corrective actions with comments, evidence links and due-date views. The
+  executive dashboard at `/reports` and My Work at `/my-work` cover Phase 6 KPIs, drill-downs,
+  metric definitions and CSV exports; PDF reports and scheduled or asynchronous exports are
+  deferred.
 - Authentication endpoints do not yet have distributed rate limiting or real identity-provider
   configuration examples for each deployment profile.
 - The Phase 3 slice does not yet include an asset register, risk acceptance approval workflow or

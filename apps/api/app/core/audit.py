@@ -81,6 +81,7 @@ class AuditAction(StrEnum):
     ACTION_COMMENT_ADDED = "action.comment_added"
     ACTION_EVIDENCE_LINKED = "action.evidence_linked"
     ACTION_EVIDENCE_UNLINKED = "action.evidence_unlinked"
+    REPORT_EXPORTED = "report.exported"
     AUTH_LOGIN_SUCCEEDED = "auth.login_succeeded"
     AUTH_LOGIN_FAILED = "auth.login_failed"
     AUTH_LOGOUT = "auth.logout"

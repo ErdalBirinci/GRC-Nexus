@@ -182,6 +182,17 @@ Acceptance criteria:
 
 ## 8. Phase 6 — Executive dashboard and reporting
 
+**Delivery note:** Phase 6 is implemented: a tenant-scoped executive dashboard and eight drill-down
+categories calculated from persisted data; control, risk, evidence, document, audit, finding and
+action KPIs; overdue and upcoming items with a bounded window; a recent activity feed; metric
+definitions; synchronous full-register CSV exports with formula-prefix neutralization, shared
+tenant/permission checks, synthetic-demo filenames/headers and `report.exported` audit events;
+`/reports` and `/my-work` pages labelled as synthetic demo data; `report.read` and `report.export`
+permissions (migration `0017_reporting`, no new
+tables) and a `phase6.1` seed manifest. Unknown and Not Assessed controls are not counted as
+compliant, and empty tenants return zero counts, empty lists and `null` rates. PDF reports and
+scheduled/asynchronous export jobs are deferred; only CSV exports are implemented.
+
 **Goal:** Provide reliable management visibility.
 
 Deliverables:

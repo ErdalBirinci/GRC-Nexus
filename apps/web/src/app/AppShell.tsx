@@ -5,7 +5,6 @@ import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Button } from "../components/Button";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { cn } from "../lib/cn";
-import { plannedModules } from "./navigation";
 import { useAuthSession } from "./useAuthSession";
 import { useLogout } from "./useLogout";
 
@@ -20,6 +19,12 @@ const administrationLinks = [
 ] as const;
 
 function pageLabelForPath(pathname: string): string {
+  if (pathname.startsWith("/my-work")) {
+    return "My Work";
+  }
+  if (pathname.startsWith("/reports")) {
+    return "Reports";
+  }
   if (pathname.startsWith("/controls")) {
     return "ISMS & Controls";
   }
@@ -122,6 +127,47 @@ function OverviewIcon() {
       <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
       <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
       <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+function MyWorkIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5" />
+      <path d="m15.5 14 1.8 1.8 3.2-3.3" />
+    </svg>
+  );
+}
+
+function ReportsIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 20V4h16v16H4Z" />
+      <path d="M8 16v-5M12 16V8M16 16v-3" />
     </svg>
   );
 }
@@ -466,6 +512,30 @@ export function AppShell() {
             </li>
             <li>
               <NavLink
+                to="/my-work"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <MyWorkIcon />
+                </span>
+                <span>My Work</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/reports"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ReportsIcon />
+                </span>
+                <span>Reports</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
                 to="/controls"
                 className={({ isActive }) => cn("nav-link", isActive && "is-active")}
                 onClick={closeMenu}
@@ -557,18 +627,6 @@ export function AppShell() {
                 </li>
               );
             })}
-          </ul>
-
-          <p className="nav-section-label nav-section-spaced">Planned modules</p>
-          <ul className="nav-list" aria-label="Planned modules">
-            {plannedModules.map((module) => (
-              <li key={module.label}>
-                <span className="nav-planned" title={module.description}>
-                  <span>{module.label}</span>
-                  <span className="planned-badge">Planned</span>
-                </span>
-              </li>
-            ))}
           </ul>
         </nav>
 

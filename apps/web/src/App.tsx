@@ -11,8 +11,10 @@ import { ControlsPage } from "./pages/ControlsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EvidencePage } from "./pages/EvidencePage";
 import { LoginPage } from "./pages/LoginPage";
+import { MyWorkPage } from "./pages/MyWorkPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { ReportsPage } from "./pages/ReportsPage";
 import { RisksPage } from "./pages/RisksPage";
 import { AdministrationLayout } from "./pages/administration/AdministrationLayout";
 import { AuditEventsPage } from "./pages/administration/AuditEventsPage";
@@ -26,6 +28,8 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<OverviewPage />} />
+        <Route path="my-work" element={<MyWorkPage />} />
+        <Route path="reports" element={<ReportsPage />} />
         <Route path="controls" element={<ControlsPage />} />
         <Route path="risks" element={<RisksPage />} />
         <Route path="evidence" element={<EvidencePage />} />

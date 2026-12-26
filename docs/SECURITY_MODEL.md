@@ -90,6 +90,24 @@ list all tenant evidence references; callers without `evidence.read` receive onl
 records they own. Action evidence linking and audit-test evidence references apply the same
 visibility rule, so a member cannot attach or reference another owner's evidence by ID.
 
+Phase 6 implements reporting controls through two distinct permissions: `report.read` for the
+executive dashboard, drill-downs and metric definitions, and `report.export` for CSV exports.
+`report.read` is an explicit privileged reporting permission: it grants read-only access to
+report counts, due items, drill-down records and titles across compliance domains, including
+controls, risks, evidence, documents, audits, findings and actions. It is granted only to the
+seeded Organization Administrator and Auditor roles by default. The dashboard `recent_activity`
+list requires `audit.read` in addition and stays empty without it. Exports require both
+`report.read` and `report.export` and apply the same active tenant context, PostgreSQL RLS and
+composite tenant scope as the dashboard, so a custom role cannot read a tenant's dashboard
+without export rights or export another tenant's records. CSV cells beginning with `=`, `+`, `-`
+or `@` (including after leading whitespace or tab/CR/LF control characters) are prefixed with a
+single quote to prevent spreadsheet formula injection. Every export records a tenant-scoped
+`report.exported` audit event with the report name and row count, without row contents. Export
+responses use `Cache-Control: private, no-store`, `Content-Disposition: attachment`, a
+`-synthetic-demo.csv` filename and `X-Data-Classification: synthetic-demo`. Dashboard and
+drill-down windows are bounded to 7–90 days; exports are full-register read-only queries. PDF
+reports and asynchronous export jobs are deferred.
+
 ## 5. Tenant isolation
 
 - Validate tenant membership on every request.
