@@ -1,10 +1,35 @@
 # GRC Nexus — Release Notes
 
-## Unreleased — Phase 8 follow-up work (working tree)
+## Unreleased — Phase 8–13 follow-up work (working tree)
 
 **Status:** Synthetic-data working tree, not approved for production. Alembic head is
-`0023_upload_quarantine`.
+`0026_automation_engine`.
 
+- Automation Engine foundation (migration `0026_automation_engine`): tenant-scoped workflow
+  templates, workflows, logged runs and run steps with forced RLS, `automation.read` /
+  `automation.manage` permissions, audit events and the `/automations` workspace. Four built-in
+  templates run real in-app actions (notification for the configured recipient; count inactive
+  integrations). Active workflows run manually, failed runs retry as a new linked attempt, and
+  completed or failed Integration Hub syncs trigger matching active workflows (all integrations
+  or one scoped integration). Seed manifest `phase12-automation-engine` (`phase12.1`) adds
+  synthetic demonstration workflows. Scheduled triggers, approval steps and external actions are
+  not implemented.
+
+- Privacy Operations first slice (migration `0025_privacy_operations`): tenant-scoped processing
+  activities (RoPA), DPIAs and data subject requests with forced RLS, `privacy.read` /
+  `privacy.manage` permissions, audit events and the `/privacy` workspace. DPIAs require a DPO
+  opinion for approval or rejection. Data subject requests use a default 30-day due date, show
+  overdue state and require a resolution summary to complete. Seed manifest
+  `phase11-privacy-operations` (`phase11.1`) adds synthetic demonstration records. Platform
+  inventory and module gap matrix are in `docs/PLATFORM_ASSESSMENT.md`.
+
+- Integration Hub first slice (migration `0024_integration_hub`): 35-connector catalog,
+  tenant-scoped connections with AES-256-GCM encrypted write-only credentials
+  (`INTEGRATION_ENCRYPTION_KEY`), connection tests, manual sync history, audit events,
+  `integration.read` / `integration.manage` permissions and the `/integrations` workspace. Only
+  `generic-rest` makes live HTTPS GET requests to allowlisted public hosts; all other connectors
+  are labeled simulation shells that never contact external services. Seed manifest
+  `phase10-integration-hub` (`phase10.1`) adds demonstration connections.
 - Reporting services are split into focused modules under `app/modules/reporting/` (dashboard,
   drilldown, metric definitions, exports, PDF, schedules) with the unused compatibility facade
   removed. Schedule runs now use the creator's real roles and active membership, record
@@ -23,10 +48,10 @@
 - Independent audit-log shipping design (ADR-009): transactional outbox trigger, dedicated
   lease/retry worker, idempotent HTTPS append-only collector contract, planned configuration,
   metrics/alerts and phased rollout. Design only; not implemented and no collector selected.
-- Real-tenant onboarding hardening: `python -m app.provision` now grants the seeded Auditor
-  defaults (`risk.accept`, `quarantine.read`) and Member defaults unchanged; an integration test
-  verifies provisioned tenants are visible only inside their own tenant under the limited
-  runtime role.
+- Real-tenant onboarding hardening: `python -m app.provision` now grants the seeded Auditor and
+  Member defaults, including read-only access to Integration Hub, Privacy Operations and
+  Automation Engine; an integration test verifies provisioned tenants are visible only inside
+  their own tenant under the limited runtime role.
 - Staging preflight: `scripts/validate-staging.sh` now checks API security headers/HSTS, disabled
   API docs and OpenAPI schema, health metrics, Prometheus build/readiness, the unauthenticated
   session gate, the OIDC login redirect and secure HttpOnly transaction cookie, web `/healthz`,
@@ -135,7 +160,7 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
 
 - Run `uv run alembic upgrade head` with the owner/admin database URL before deploying the new API
   image. At the 0.7.0-rc.1 tag no schema change was expected on a database already at
-  `0017_reporting`; the current working tree requires migrations through `0023_upload_quarantine`.
+  `0017_reporting`; the current working tree requires migrations through `0026_automation_engine`.
 - Provision the limited application database role through `python -m app.db_bootstrap` using the
   owner URL; never give the owner/admin URL to the runtime API service.
 - Update the base images and rebuild. Review the CI container scan and SBOM artifacts for the

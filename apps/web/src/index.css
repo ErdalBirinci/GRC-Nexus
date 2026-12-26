@@ -1270,6 +1270,144 @@
     font-size: 0.82rem;
   }
 
+  .page {
+    display: grid;
+  }
+
+  .page-description {
+    max-width: 720px;
+    margin: 6px 0 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  .section-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .section-heading h2 {
+    margin: 0;
+    color: var(--text);
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .meta-text {
+    margin: 2px 0 0;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .table-scroll table {
+    width: 100%;
+    min-width: 760px;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+
+  .table-scroll th {
+    padding: 10px 14px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .table-scroll td {
+    padding: 12px 14px;
+    color: var(--text);
+    line-height: 1.5;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .table-scroll tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .button-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+    margin: 4px 0 14px;
+  }
+
+  .form-stack {
+    display: grid;
+    gap: 14px;
+    margin-top: 16px;
+  }
+
+  .checkbox-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 0.85rem;
+  }
+
+  .cell-detail {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+
+  .detail-list {
+    display: grid;
+    gap: 10px;
+    margin: 14px 0;
+  }
+
+  .detail-list > div {
+    display: grid;
+    grid-template-columns: minmax(130px, 180px) 1fr;
+    gap: 10px;
+  }
+
+  .detail-list dt {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  .detail-list dd {
+    margin: 0;
+    color: var(--text);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
   .mono-break {
     margin: 2px 0 0;
     font-family: var(--font-mono);

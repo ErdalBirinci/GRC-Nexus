@@ -69,6 +69,14 @@ TABLE_GRANTS = {
     "vendors": "SELECT, INSERT, UPDATE",
     "vendor_assessments": "SELECT, INSERT, UPDATE",
     "ai_drafts": "SELECT, INSERT",
+    "integrations": "SELECT, INSERT, UPDATE",
+    "integration_sync_runs": "SELECT, INSERT, UPDATE",
+    "processing_activities": "SELECT, INSERT, UPDATE",
+    "dpias": "SELECT, INSERT, UPDATE",
+    "data_subject_requests": "SELECT, INSERT, UPDATE",
+    "automation_workflows": "SELECT, INSERT, UPDATE",
+    "automation_runs": "SELECT, INSERT, UPDATE",
+    "automation_run_steps": "SELECT, INSERT, UPDATE",
 }
 
 

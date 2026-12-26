@@ -284,6 +284,39 @@ register and risk acceptance approval workflow) and future roadmap items remain 
 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) and the
 [release notes](docs/RELEASE_NOTES.md).
 
+## Integration Hub (Phase 11 slice)
+
+The `/integrations` workspace adds a 35-connector catalog, tenant-scoped connections, write-only
+credentials encrypted with AES-256-GCM (`INTEGRATION_ENCRYPTION_KEY`), connection tests, manual
+syncs with history and audit events. Only `generic-rest` makes live read-only HTTPS GET requests to
+hosts in `INTEGRATION_ALLOWED_HOSTS` that resolve to public addresses. All other connectors are
+clearly labeled simulation shells that never contact external services. This slice adds migration
+`0024_integration_hub` (current Alembic head is `0026_automation_engine`); seed manifest
+`phase10-integration-hub` adds synthetic demonstration connections. Live provider connectors,
+OAuth authorization flows, scheduled syncs and non-sync event triggers remain future work.
+
+## Privacy Operations (Phase 12 slice)
+
+The `/privacy` workspace adds records of processing activities (RoPA), data protection impact
+assessments (DPIA) and data subject requests (DSR). Processing activities can link to active
+members and existing vendors. DPIAs require a DPO opinion before approval or rejection. DSRs
+track identity verification, a default 30-day due date, overdue state and a resolution summary.
+This slice adds migration `0025_privacy_operations` (current Alembic head is
+`0026_automation_engine`); seed manifest `phase11-privacy-operations` adds synthetic demonstration
+rows. Consent management, transfer registers, breach records, document
+analysis and automated regulatory notifications are not implemented.
+
+## Automation Engine (Phase 13 slice)
+
+The `/automations` workspace adds built-in workflow templates, named tenant-scoped workflows,
+logged runs with per-step results and manual retry of failed runs as a new attempt. Steps run real
+in-app actions: create a notification for the configured recipient and count inactive Integration
+Hub connections. Active workflows can be triggered by Integration Hub sync results (sync completed
+or sync failed, optionally scoped to one integration), and every sync-triggered run records its
+safe trigger snapshot. Migrations end at `0026_automation_engine`; seed manifest
+`phase12-automation-engine` adds synthetic demonstration workflows. Scheduled triggers, approval
+steps, arbitrary actions and an external event bus are not implemented yet.
+
 ## Quick start with Docker Compose
 
 Requirements: Docker Desktop or Docker Engine with Compose v2, and free ports 5432, 8000, 8080,
@@ -609,6 +642,16 @@ customer, supplier or infrastructure data.
 
 ## Known limitations
 
+- Privacy Operations limitations: RoPA, DPIA and DSR records are implemented with tenant RLS
+  and audit events. Consent, legitimate interest assessments, transfer register, breach
+  readiness, DPA/template document analysis, automated deadlines escalation and regulatory
+  notifications are not implemented. Deadlines use a fixed 30-day default from the received date,
+  not a legal determination.
+- Integration Hub limitations: only the Generic REST connector makes live
+  requests (allowlisted public https hosts, read-only GET, summary only). Other catalog
+  connectors are simulation shells with encrypted configuration and clearly labeled synthetic
+  results. OAuth authorization flows, scheduled syncs, inbound webhooks and workflow triggers other
+  than Integration Hub sync completion or failure are not implemented yet.
 - Minimal frontend OIDC login, logout and invitation screens exist. Invitation email delivery
   uses SMTP; local Compose captures messages in Mailpit instead of delivering them externally.
   Production SMTP credentials and automatic relay bounce ingestion are not implemented; bounce

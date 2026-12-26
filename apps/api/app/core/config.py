@@ -1,5 +1,7 @@
 """Application settings with validation for safe defaults."""
 
+import base64
+import binascii
 import re
 from email.utils import getaddresses
 from enum import StrEnum
@@ -158,6 +160,10 @@ class Settings(BaseSettings):
     auth_rate_limit_max_requests: int = Field(default=60, ge=1, le=10_000)
     auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
     audit_shipping_enabled: bool = False
+    integration_encryption_key: SecretStr | None = None
+    integration_allowed_hosts: str = ""
+    integration_http_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    integration_max_response_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
 
     session_cookie_name: str = "grc_session"
     session_transaction_cookie_name: str = "grc_oidc_tx"
@@ -443,6 +449,42 @@ class Settings(BaseSettings):
             return None
         return SecretStr(value.get_secret_value().strip())
 
+    @field_validator("integration_encryption_key")
+    @classmethod
+    def validate_integration_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        raw = value.get_secret_value().strip()
+        try:
+            decoded = base64.b64decode(raw, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError(
+                "INTEGRATION_ENCRYPTION_KEY must be base64-encoded 32 bytes."
+            ) from None
+        if len(decoded) != 32:
+            raise ValueError("INTEGRATION_ENCRYPTION_KEY must be base64-encoded 32 bytes.")
+        return SecretStr(raw)
+
+    @field_validator("integration_allowed_hosts")
+    @classmethod
+    def validate_integration_allowed_hosts(cls, value: str) -> str:
+        hosts = [host.strip().lower().rstrip(".") for host in value.split(",") if host.strip()]
+        for host in hosts:
+            labels = host.split(".")
+            if (
+                not host
+                or len(host) > 253
+                or host == "localhost"
+                or host.endswith(".localhost")
+                or re.fullmatch(r"[0-9.]+", host)
+                or any(
+                    not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in labels
+                )
+            ):
+                raise ValueError("INTEGRATION_ALLOWED_HOSTS must be comma-separated hostnames.")
+        return ",".join(dict.fromkeys(hosts))
+
     @field_validator("evidence_s3_region")
     @classmethod
     def validate_evidence_s3_region(cls, value: str) -> str:
@@ -600,6 +642,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin for origin in self.cors_origins.split(",") if origin]
+
+    @property
+    def integration_allowed_host_set(self) -> frozenset[str]:
+        return frozenset(host for host in self.integration_allowed_hosts.split(",") if host)
 
     @property
     def migration_database_url(self) -> str:

@@ -211,3 +211,61 @@ written triage decision.
   procedure.
 - **Suspected data tampering:** preserve logs and audit exports, restrict access, then restore from
   a trusted verified backup into an isolated environment for investigation.
+
+## 7. Integration Hub
+
+The `/integrations` workspace shows the connector catalog, tenant connections and sync history.
+Users need `integration.read` to view the hub and `integration.manage` to add, edit, test or
+synchronize connections (Organization Administrator has both; Auditor and Member are read-only).
+
+- Configure `INTEGRATION_ENCRYPTION_KEY` (base64-encoded 32 random bytes) before storing
+  credentials. Without it, credential-bearing requests return HTTP 503 and no secret is saved.
+- Only `generic-rest` makes real requests. Add approved hostnames to
+  `INTEGRATION_ALLOWED_HOSTS`; requests require https and hosts must resolve only to public IP
+  addresses. Requests time out after `INTEGRATION_HTTP_TIMEOUT_SECONDS`; responses over
+  `INTEGRATION_MAX_RESPONSE_BYTES` are rejected and redirects are refused.
+- All other connectors are simulation shells. Their test and sync results are marked
+  "Simulation only" / "Not verified" and never prove real connectivity or permissions.
+- Rotate credentials with the Edit form (leave fields blank to keep the stored values, or tick
+  "Remove stored credentials"). Changing the base URL clears stored credentials; enter them again
+  to connect the integration to the new host. Credential values are never displayed again or
+  written to audit metadata.
+
+## 8. Privacy Operations
+
+The `/privacy` workspace contains records of processing activities (RoPA), DPIAs and data subject
+requests. Users need `privacy.read` to view the workspace and `privacy.manage` to add or change
+records (Organization Administrator has both; Auditor and Member are read-only).
+
+- Link a processing activity to an active member owner and, where relevant, to a vendor from the
+  shared vendor register. Vendor links are tenant-scoped.
+- A DPIA cannot be approved or rejected without a recorded DPO opinion. This is an application
+  control, not a legal determination.
+- Data subject requests store a default 30-day due date from the received date. Overdue status is
+  shown while the request is open. Completing a request requires a resolution summary; closing
+  sets the completion time. Reopening clears it.
+- The workspace does not send notifications to supervisory authorities. All demonstration rows
+  are synthetic and must not be replaced with real personal data in shared environments.
+
+## 9. Automation Engine
+
+The `/automations` workspace lists built-in workflow templates, tenant workflows and logged runs.
+Users need `automation.read` to view the workspace and `automation.manage` to create or change
+workflows, run workflows manually and retry failed runs (Organization Administrator has both;
+Auditor and Member are read-only).
+
+- Workflows are created from templates. The template fixes the trigger and steps; each workflow
+  has its own name, active/inactive status, optional integration scope (sync triggers only) and
+  notification recipient (default: the workflow creator).
+- Templates use real in-app actions: count inactive Integration Hub connections and create an
+  in-app notification for the recipient in the existing notifications workspace. No external
+  service is contacted by the Automation Engine.
+- Active sync-triggered workflows run automatically after a committed Integration Hub sync run.
+  Scope a workflow to one integration or leave the scope empty to match every integration in the
+  organization. Inactive workflows never run automatically or manually.
+- Every run stores its trigger, safe trigger snapshot, step log, duration and outcome. A failed
+  step marks the run as failed and records the error on the run and step; later steps are logged as
+  skipped. Retry creates a new attempt linked to the failed run and uses the original trigger
+  snapshot. Only failed runs can be retried, and the workflow must be active.
+- Scheduled triggers, approval steps, arbitrary actions and external service calls are not part
+  of this foundation slice.

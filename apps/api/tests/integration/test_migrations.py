@@ -55,6 +55,14 @@ TENANT_TABLES = (
     "vendor_assessments",
     "ai_drafts",
     "quarantined_uploads",
+    "integrations",
+    "integration_sync_runs",
+    "processing_activities",
+    "dpias",
+    "data_subject_requests",
+    "automation_workflows",
+    "automation_runs",
+    "automation_run_steps",
 )
 
 
@@ -92,7 +100,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0023_upload_quarantine"]
+    assert heads == ["0026_automation_engine"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -180,7 +188,15 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'vendors',
             'vendor_assessments',
             'ai_drafts',
-            'quarantined_uploads'
+            'quarantined_uploads',
+            'integrations',
+            'integration_sync_runs',
+            'processing_activities',
+            'dpias',
+            'data_subject_requests',
+            'automation_workflows',
+            'automation_runs',
+            'automation_run_steps'
         )
         """,
     )
@@ -188,7 +204,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 37
+    assert permission_count == 43
 
     hardening_constraints = {
         row[0]

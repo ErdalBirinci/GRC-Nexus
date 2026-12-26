@@ -29,6 +29,8 @@ from app.modules.audits.models import (
     AuditTest,
     Finding,
 )
+from app.modules.automations.catalog import get_template as get_workflow_template
+from app.modules.automations.models import AutomationWorkflow
 from app.modules.identity.models import (
     MembershipRole,
     OrganizationMembership,
@@ -38,6 +40,8 @@ from app.modules.identity.models import (
     User,
 )
 from app.modules.identity.service import DEFAULT_ROLE_DEFINITIONS, create_default_roles
+from app.modules.integrations.catalog import CONNECTORS, get_connector
+from app.modules.integrations.models import Integration, IntegrationSyncRun
 from app.modules.isms.models import (
     Control,
     ControlAssessment,
@@ -48,6 +52,8 @@ from app.modules.isms.models import (
     SoAEntry,
 )
 from app.modules.organizations.models import Organization
+from app.modules.privacy.models import DataSubjectRequest, Dpia, ProcessingActivity
+from app.modules.privacy.schemas import compute_dsr_due_date
 from app.modules.risks.models import (
     Risk,
     RiskCategory,
@@ -55,7 +61,13 @@ from app.modules.risks.models import (
     RiskStatusHistory,
     RiskTreatment,
 )
+from app.modules.vendors.models import Vendor  # noqa: F401 - registers vendors FK metadata
 from app.platform.models import SeedRun
+
+# Integration demo specs select connector keys from the full catalog in
+# app.modules.integrations.catalog. The catalog size is derived from the actual connector tuple,
+# never hardcoded in seed comments or summaries.
+INTEGRATION_CATALOG_SIZE = len(CONNECTORS)
 
 ORGANIZATION_SPECS = (
     ("acme", "Synthetic Acme", "synthetic-acme"),
@@ -446,6 +458,157 @@ PHASE9_ROLE_PERMISSION_GRANTS = {
     "Organization Administrator": ("quarantine.read", "quarantine.manage"),
     "Auditor": ("quarantine.read",),
 }
+
+PHASE10_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("integration.read", "integration.manage"),
+    "Auditor": ("integration.read",),
+    "Member": ("integration.read",),
+}
+
+PHASE11_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("privacy.read", "privacy.manage"),
+    "Auditor": ("privacy.read",),
+    "Member": ("privacy.read",),
+}
+
+PHASE12_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("automation.read", "automation.manage"),
+    "Auditor": ("automation.read",),
+    "Member": ("automation.read",),
+}
+
+# (organization, workflow name, template key, optional scoped integration connector key)
+WORKFLOW_DEMO_SPECS = (
+    (
+        "acme",
+        "Synthetic sync failure alert",
+        "sync-failure-alert",
+        "entra-id",
+    ),
+    (
+        "acme",
+        "Synthetic inactive integration review",
+        "inactive-integration-review",
+        None,
+    ),
+    (
+        "globex",
+        "Synthetic sync completion digest",
+        "sync-completion-digest",
+        None,
+    ),
+)
+
+PRIVACY_ACTIVITY_DEMO_SPECS = (
+    (
+        "acme",
+        "HR-PROC-001",
+        "Synthetic employee HR records",
+        "Synthetic workforce administration and payroll preparation for demonstration.",
+        "contract",
+        "controller",
+        True,
+        "Synthetic employees",
+        "Contact details, employment and absence data",
+        "Synthetic HRIS and payroll system",
+        "7 years after employment ends",
+        "None - EEA only",
+        "active",
+        date(2026, 12, 1),
+        date(2027, 12, 1),
+    ),
+    (
+        "acme",
+        "CUST-PROC-001",
+        "Synthetic customer support tickets",
+        "Synthetic customer support and service request handling.",
+        "legitimate_interests",
+        "controller",
+        False,
+        "Synthetic customers and prospects",
+        "Contact details and ticket content",
+        "Synthetic support desk",
+        "3 years after ticket closure",
+        None,
+        "active",
+        date(2026, 11, 15),
+        date(2027, 11, 15),
+    ),
+    (
+        "globex",
+        "MKT-PROC-001",
+        "Synthetic marketing contacts",
+        "Synthetic email campaign management for business contacts.",
+        "legitimate_interests",
+        "controller",
+        False,
+        "Synthetic business contacts",
+        "Business contact details and preferences",
+        "Synthetic CRM and email platform",
+        "2 years after last interaction",
+        "SCC - synthetic demo entry",
+        "under_review",
+        date(2026, 10, 20),
+        date(2027, 4, 20),
+    ),
+)
+
+DPIA_DEMO_SPECS = (
+    (
+        "acme",
+        "HR-PROC-001",
+        "Synthetic HR records DPIA",
+        "pending_dpo",
+        "required",
+        "high",
+        "Synthetic assessment: processing is necessary for workforce administration.",
+        "Synthetic assessment: special category data increases impact if misused.",
+        "Synthetic mitigation: role-based access and encryption in the HR system.",
+        "medium",
+        None,
+        date(2027, 6, 1),
+    ),
+)
+
+DSR_DEMO_SPECS = (
+    (
+        "acme",
+        "DSR-2026-001",
+        "access",
+        "Synthetic Employee A",
+        True,
+        date(2026, 12, 10),
+        "in_progress",
+        "HR-PROC-001",
+    ),
+)
+
+INTEGRATION_DEMO_SPECS = (
+    (
+        "acme",
+        "entra-id",
+        "Synthetic Entra ID directory",
+        "Demonstration Entra ID connection. No external service is contacted.",
+        "https://synthetic-acme.example.test",
+        True,
+    ),
+    (
+        "acme",
+        "github",
+        "Synthetic GitHub organization",
+        "Demonstration GitHub connection. No external service is contacted.",
+        "https://synthetic-github.example.test",
+        False,
+    ),
+    (
+        "globex",
+        "okta",
+        "Synthetic Okta tenant",
+        "Demonstration Okta connection. No external service is contacted.",
+        "https://synthetic-globex.example.test",
+        False,
+    ),
+)
 
 AUDIT_SPECS = (
     (
@@ -964,6 +1127,89 @@ def _phase9_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase10_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE10_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    for org_key, connector_key, name, _, _, with_sync in INTEGRATION_DEMO_SPECS:
+        records.append(
+            {
+                "kind": "integration",
+                "organization": org_key,
+                "connector": connector_key,
+                "name": name,
+                "simulated": True,
+            }
+        )
+        if with_sync:
+            records.append(
+                {
+                    "kind": "integration_sync",
+                    "organization": org_key,
+                    "connector": connector_key,
+                    "mode": "simulated",
+                }
+            )
+    return tuple(records)
+
+
+def _phase12_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE12_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    for org_key, name, template_key, integration_connector in WORKFLOW_DEMO_SPECS:
+        records.append(
+            {
+                "kind": "automation_workflow",
+                "organization": org_key,
+                "name": name,
+                "template_key": template_key,
+                "integration_connector": integration_connector,
+                "synthetic": True,
+            }
+        )
+    return tuple(records)
+
+
+def _phase11_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE11_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    for activity_spec in PRIVACY_ACTIVITY_DEMO_SPECS:
+        records.append(
+            {
+                "kind": "processing_activity",
+                "organization": activity_spec[0],
+                "activity_code": activity_spec[1],
+                "name": activity_spec[2],
+                "synthetic": True,
+            }
+        )
+    for dpia_spec in DPIA_DEMO_SPECS:
+        records.append(
+            {
+                "kind": "dpia",
+                "organization": dpia_spec[0],
+                "activity_code": dpia_spec[1],
+                "title": dpia_spec[2],
+                "synthetic": True,
+            }
+        )
+    for dsr_spec in DSR_DEMO_SPECS:
+        records.append(
+            {
+                "kind": "data_subject_request",
+                "organization": dsr_spec[0],
+                "request_code": dsr_spec[1],
+                "synthetic": True,
+            }
+        )
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -1045,6 +1291,24 @@ PHASE9_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase9_records(),
 )
+PHASE10_DEMO_SEED = SeedManifest(
+    name="phase10-integration-hub",
+    version="phase10.1",
+    synthetic_only=True,
+    records=_phase10_records(),
+)
+PHASE11_DEMO_SEED = SeedManifest(
+    name="phase11-privacy-operations",
+    version="phase11.1",
+    synthetic_only=True,
+    records=_phase11_records(),
+)
+PHASE12_DEMO_SEED = SeedManifest(
+    name="phase12-automation-engine",
+    version="phase12.1",
+    synthetic_only=True,
+    records=_phase12_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
@@ -1056,6 +1320,9 @@ SEED_MANIFESTS = (
     PHASE6_DEMO_SEED,
     PHASE8_DEMO_SEED,
     PHASE9_DEMO_SEED,
+    PHASE10_DEMO_SEED,
+    PHASE11_DEMO_SEED,
+    PHASE12_DEMO_SEED,
 )
 
 
@@ -1853,6 +2120,247 @@ async def _apply_phase9_demo(session: AsyncSession) -> int:
     return await _apply_role_grants(session, PHASE9_ROLE_PERMISSION_GRANTS)
 
 
+async def _apply_phase10_demo(session: AsyncSession) -> int:
+    created = await _apply_role_grants(session, PHASE10_ROLE_PERMISSION_GRANTS)
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+    admin_subjects = {"acme": "dev-acme-admin", "globex": "dev-globex-admin"}
+    tested_at = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    sync_at = datetime(2026, 12, 20, 9, 5, tzinfo=UTC)
+    for (
+        org_key,
+        connector_key,
+        name,
+        description,
+        instance_url,
+        with_sync,
+    ) in INTEGRATION_DEMO_SPECS:
+        org_id = organization_ids[org_key]
+        admin_membership_id = _seed_uuid(f"membership:{org_key}:{admin_subjects[org_key]}")
+        connector = get_connector(connector_key)
+        integration_id = _seed_uuid(f"phase10:integration:{org_key}:{connector_key}")
+        session.add(
+            Integration(
+                id=integration_id,
+                tenant_id=org_id,
+                connector_key=connector_key,
+                name=name,
+                description=description,
+                status="active",
+                config={"instance_url": instance_url},
+                credentials_ciphertext=None,
+                credentials_nonce=None,
+                credentials_fields=[],
+                last_test_status="simulated",
+                last_test_at=tested_at,
+                last_test_message=(
+                    "Demonstration record: simulation only, no external service was contacted."
+                ),
+                last_sync_status="completed" if with_sync else "never",
+                last_sync_at=sync_at if with_sync else None,
+                created_by_membership_id=admin_membership_id,
+                created_at=tested_at,
+                updated_at=tested_at,
+            )
+        )
+        created += 1
+        if with_sync:
+            session.add(
+                IntegrationSyncRun(
+                    id=_seed_uuid(f"phase10:sync:{org_key}:{connector_key}:1"),
+                    tenant_id=org_id,
+                    integration_id=integration_id,
+                    trigger="manual",
+                    mode="simulated",
+                    status="completed",
+                    records_fetched=connector.simulated_record_count,
+                    duration_ms=120,
+                    error_message=None,
+                    summary={
+                        "simulated": True,
+                        "record_count": connector.simulated_record_count,
+                        "entity": connector.simulated_entity or "records",
+                        "note": (
+                            "Synthetic demonstration sync. No external service was contacted."
+                        ),
+                    },
+                    started_at=sync_at,
+                    finished_at=sync_at,
+                    triggered_by_membership_id=admin_membership_id,
+                )
+            )
+            created += 1
+    await session.flush()
+    return created
+
+
+async def _apply_phase11_demo(session: AsyncSession) -> int:
+    created = await _apply_role_grants(session, PHASE11_ROLE_PERMISSION_GRANTS)
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+    admin_subjects = {"acme": "dev-acme-admin", "globex": "dev-globex-admin"}
+    recorded_at = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+    activity_ids: dict[tuple[str, str], uuid.UUID] = {}
+    for (
+        org_key,
+        activity_code,
+        name,
+        purpose,
+        lawful_basis,
+        controller_role,
+        special_category_data,
+        data_subjects,
+        personal_data,
+        systems,
+        retention,
+        transfer,
+        status,
+        last_reviewed,
+        next_review,
+    ) in PRIVACY_ACTIVITY_DEMO_SPECS:
+        org_id = organization_ids[org_key]
+        activity_id = _seed_uuid(f"phase11:activity:{org_key}:{activity_code}")
+        activity_ids[(org_key, activity_code)] = activity_id
+        session.add(
+            ProcessingActivity(
+                id=activity_id,
+                tenant_id=org_id,
+                activity_code=activity_code,
+                name=name,
+                purpose=purpose,
+                lawful_basis=lawful_basis,
+                controller_role=controller_role,
+                special_category_data=special_category_data,
+                data_subject_categories=data_subjects,
+                personal_data_categories=personal_data,
+                systems=systems,
+                retention_period=retention,
+                transfer_mechanism=transfer,
+                vendor_id=None,
+                owner_membership_id=_seed_uuid(f"membership:{org_key}:{admin_subjects[org_key]}"),
+                status=status,
+                last_reviewed_at=last_reviewed,
+                next_review_at=next_review,
+                created_at=recorded_at,
+                updated_at=recorded_at,
+            )
+        )
+        created += 1
+    await session.flush()
+    for (
+        d_org_key,
+        d_activity_code,
+        d_title,
+        d_status,
+        d_screening,
+        d_risk_rating,
+        d_necessity,
+        d_risk_description,
+        d_mitigation,
+        d_residual,
+        d_dpo_opinion,
+        d_next_review,
+    ) in DPIA_DEMO_SPECS:
+        d_org_id = organization_ids[d_org_key]
+        session.add(
+            Dpia(
+                id=_seed_uuid(f"phase11:dpia:{d_org_key}:{d_activity_code}"),
+                tenant_id=d_org_id,
+                processing_activity_id=activity_ids[(d_org_key, d_activity_code)],
+                title=d_title,
+                status=d_status,
+                screening_outcome=d_screening,
+                risk_rating=d_risk_rating,
+                necessity_assessment=d_necessity,
+                risk_description=d_risk_description,
+                mitigation_measures=d_mitigation,
+                residual_risk_rating=d_residual,
+                dpo_opinion=d_dpo_opinion,
+                next_review_at=d_next_review,
+                created_by_membership_id=_seed_uuid(
+                    f"membership:{d_org_key}:{admin_subjects[d_org_key]}"
+                ),
+                created_at=recorded_at,
+                updated_at=recorded_at,
+            )
+        )
+        created += 1
+    await session.flush()
+    for (
+        q_org_key,
+        q_request_code,
+        q_request_type,
+        q_requester_name,
+        q_identity_verified,
+        q_received_at,
+        q_status,
+        q_activity_code,
+    ) in DSR_DEMO_SPECS:
+        q_org_id = organization_ids[q_org_key]
+        session.add(
+            DataSubjectRequest(
+                id=_seed_uuid(f"phase11:dsr:{q_org_key}:{q_request_code}"),
+                tenant_id=q_org_id,
+                request_code=q_request_code,
+                request_type=q_request_type,
+                requester_name=q_requester_name,
+                identity_verified=q_identity_verified,
+                received_at=q_received_at,
+                due_at=compute_dsr_due_date(q_received_at),
+                status=q_status,
+                processing_activity_id=activity_ids.get((q_org_key, q_activity_code)),
+                resolution_summary=None,
+                completed_at=None,
+                created_by_membership_id=_seed_uuid(
+                    f"membership:{q_org_key}:{admin_subjects[q_org_key]}"
+                ),
+                created_at=recorded_at,
+                updated_at=recorded_at,
+            )
+        )
+        created += 1
+    await session.flush()
+    return created
+
+
+async def _apply_phase12_demo(session: AsyncSession) -> int:
+    created = await _apply_role_grants(session, PHASE12_ROLE_PERMISSION_GRANTS)
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+    admin_subjects = {"acme": "dev-acme-admin", "globex": "dev-globex-admin"}
+    recorded_at = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    for org_key, name, template_key, integration_connector in WORKFLOW_DEMO_SPECS:
+        template = get_workflow_template(template_key)
+        integration_id = (
+            _seed_uuid(f"phase10:integration:{org_key}:{integration_connector}")
+            if integration_connector is not None
+            else None
+        )
+        session.add(
+            AutomationWorkflow(
+                id=_seed_uuid(f"phase12:workflow:{org_key}:{template_key}"),
+                tenant_id=organization_ids[org_key],
+                template_key=template.key,
+                name=name,
+                trigger_type=template.trigger_type.value,
+                integration_id=integration_id,
+                recipient_membership_id=None,
+                status="active",
+                created_by_membership_id=_seed_uuid(
+                    f"membership:{org_key}:{admin_subjects[org_key]}"
+                ),
+                created_at=recorded_at,
+                updated_at=recorded_at,
+            )
+        )
+        created += 1
+    await session.flush()
+    return created
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
@@ -1865,6 +2373,9 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE6_DEMO_SEED.name: _apply_phase6_demo,
     PHASE8_DEMO_SEED.name: _apply_phase8_demo,
     PHASE9_DEMO_SEED.name: _apply_phase9_demo,
+    PHASE10_DEMO_SEED.name: _apply_phase10_demo,
+    PHASE11_DEMO_SEED.name: _apply_phase11_demo,
+    PHASE12_DEMO_SEED.name: _apply_phase12_demo,
 }
 
 

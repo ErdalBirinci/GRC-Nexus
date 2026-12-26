@@ -123,10 +123,20 @@ async def test_provision_tenant_creates_org_roles_admin_membership_and_audit(
         "asset.read",
         "vendor.read",
         "quarantine.read",
+        "integration.read",
+        "privacy.read",
+        "automation.read",
     } <= auditor_permissions
-    assert {"risk.read", "action.manage", "document.read", "asset.read", "vendor.read"} <= (
-        member_permissions
-    )
+    assert {
+        "risk.read",
+        "action.manage",
+        "document.read",
+        "asset.read",
+        "vendor.read",
+        "integration.read",
+        "privacy.read",
+        "automation.read",
+    } <= member_permissions
     assert len(audit_events) == 1
     assert audit_events[0].action == "organization.provisioned"
     assert audit_events[0].entity_id == result.organization_id

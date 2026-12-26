@@ -289,6 +289,61 @@ target environment.
 
 Remaining production gates are tracked in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
+## 9.2 Phase 11 — Integration Hub (implemented slice)
+
+Migration `0024_integration_hub` adds tenant-scoped `integrations` and `integration_sync_runs`
+tables with forced RLS, `integration.read` / `integration.manage` permissions and default role
+grants. The Integration Hub at `/integrations` provides a 35-connector catalog across identity,
+Microsoft, cloud, ITSM, security, business, custom and threat-intelligence categories, a
+connection wizard, write-only credentials encrypted with AES-256-GCM (tenant-bound additional
+authenticated data, `INTEGRATION_ENCRYPTION_KEY`), connection tests, manual syncs with history and
+audit events, and a connector health/last-sync view. Only `generic-rest` performs live read-only
+GET requests: targets must be https, listed in `INTEGRATION_ALLOWED_HOSTS` and resolve only to
+public addresses; responses are bounded in size, redirects are not followed and only a summary is
+stored. Every other connector is an explicitly labeled simulation shell that stores configuration
+and credentials but never contacts the external service; its test and sync results are marked
+`simulated` with `verified=false`. Seed manifest `phase10-integration-hub` (`phase10.1`) adds three
+synthetic demonstration connections and one simulated sync. Out of scope for this slice:
+per-connector live implementations (OAuth authorization flow, API-specific pagination and
+normalization), scheduled/automatic syncs, inbound webhooks and workflow triggers other than
+Integration Hub sync completion or failure. This is the first slice of the Integration Hub and
+shared automation foundation, not the complete module.
+
+## 9.3 Phase 12 — Privacy Operations (implemented slice)
+
+Migration `0025_privacy_operations` adds tenant-scoped `processing_activities`, `dpias` and
+`data_subject_requests` tables with forced RLS, tenant-scoped composite foreign keys (vendors,
+memberships, processing activities), checks that block DPIA decisions without a DPO opinion and
+completed DSRs without a resolution summary, `privacy.read` / `privacy.manage` permissions and
+default role grants. The `/privacy` workspace provides a searchable and filterable RoPA table,
+DPIA creation and editing, manager approval/rejection with DPO opinion, and data subject request
+creation, identity verification, status tracking, default 30-day deadline, overdue indicator and
+resolution capture. Mutations write audit events. Seed manifest `phase11-privacy-operations`
+(`phase11.1`) adds synthetic processing activities, one DPIA and one DSR. Remaining privacy scope:
+consent and legitimate interest registers, international transfer assessments, breach readiness
+and Article 33/34 tracking, DPA and notice document analysis, privacy evidence graph links beyond
+vendor/activity/owner, automated SLA escalation and scheduled reviews. The module inventory and
+gap analysis for the broader consolidation brief is in
+[PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
+
+## 9.4 Phase 13 — Automation Engine (implemented slice)
+
+Migration `0026_automation_engine` adds tenant-scoped `automation_workflows`, `automation_runs`
+and `automation_run_steps` tables with forced RLS, composite tenant foreign keys and checks for
+valid triggers, statuses, attempt numbering, step counts and failed-run messages.
+`automation.read` / `automation.manage` permissions and default role grants are added. The
+`/automations` workspace lists four built-in templates, creates workflows from templates, runs
+active workflows manually, shows logged runs with per-step results and retries failed runs as a
+new attempt linked to the failed run. Steps perform real in-app actions: create a notification
+for the configured recipient and count inactive Integration Hub connections. Integration Hub
+sync completion and failure triggers run matching active workflows (all integrations or one
+scoped integration) and log a safe trigger snapshot; workflow errors never fail the committed
+sync response. Mutations and runs write audit events. Seed manifest `phase12-automation-engine`
+(`phase12.1`) adds synthetic demonstration workflows. Remaining automation scope: scheduled/cron
+triggers, event bus, approval and human-task steps, parallel/branching steps, external actions,
+and a separate worker. The module inventory and gap analysis for the broader consolidation brief
+is in [PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
+
 ## 10. Future roadmap (not MVP commitments)
 
 ### Compliance Intelligence

@@ -37,6 +37,15 @@ function pageLabelForPath(pathname: string): string {
   if (pathname.startsWith("/documents")) {
     return "Documents";
   }
+  if (pathname.startsWith("/integrations")) {
+    return "Integration Hub";
+  }
+  if (pathname.startsWith("/privacy")) {
+    return "Privacy Operations";
+  }
+  if (pathname.startsWith("/automations")) {
+    return "Automation Engine";
+  }
   if (pathname.startsWith("/audits")) {
     return "Audits";
   }
@@ -418,7 +427,11 @@ const administrationIcons = {
   "/administration/audit-events": AuditIcon,
 } as const;
 
-function ModuleIcon({ kind }: { kind: "assets" | "vendors" | "notifications" | "ai" }) {
+function ModuleIcon({
+  kind,
+}: {
+  kind: "assets" | "vendors" | "notifications" | "ai" | "integrations" | "privacy" | "automations";
+}) {
   return (
     <svg
       width="17"
@@ -446,6 +459,22 @@ function ModuleIcon({ kind }: { kind: "assets" | "vendors" | "notifications" | "
         <>
           <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5l1.5-2Z" />
           <path d="M10 20.5h4" />
+        </>
+      ) : kind === "integrations" ? (
+        <>
+          <path d="M9.5 14.5 14.5 9.5" />
+          <path d="M7 12.5 5.5 14a3.5 3.5 0 0 0 5 5l1.5-1.5M17 11.5 18.5 10a3.5 3.5 0 0 0-5-5L12 6.5" />
+        </>
+      ) : kind === "privacy" ? (
+        <>
+          <path d="M12 3.5 5.5 6v5.5c0 4.2 2.8 7.5 6.5 9 3.7-1.5 6.5-4.8 6.5-9V6L12 3.5Z" />
+          <path d="M9.5 12l1.8 1.8 3.4-3.6" />
+        </>
+      ) : kind === "automations" ? (
+        <>
+          <path d="M5 7h5l3 5h6" />
+          <path d="M3.5 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0ZM17.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0ZM14.5 17h-5l-3-5" />
+          <path d="M17 18.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0Z" />
         </>
       ) : (
         <>
@@ -634,6 +663,42 @@ export function AppShell() {
                   <DocumentsIcon />
                 </span>
                 <span>Documents</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/integrations"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="integrations" />
+                </span>
+                <span>Integrations</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/privacy"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="privacy" />
+                </span>
+                <span>Privacy</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/automations"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="automations" />
+                </span>
+                <span>Automation</span>
               </NavLink>
             </li>
             <li>

@@ -7,13 +7,16 @@ from app.modules.ai import router as ai_router
 from app.modules.assets import router as assets_router
 from app.modules.audit import router as audit_router
 from app.modules.audits import router as audits_router
+from app.modules.automations import router as automations_router
 from app.modules.documents import router as documents_router
 from app.modules.evidence import router as evidence_router
 from app.modules.identity import auth_router, bounce_router
 from app.modules.identity import router as identity_router
+from app.modules.integrations import router as integrations_router
 from app.modules.isms import router as isms_router
 from app.modules.notifications import router as notifications_router
 from app.modules.organizations import router as organizations_router
+from app.modules.privacy import router as privacy_router
 from app.modules.quarantine import router as quarantine_router
 from app.modules.reporting import router as reporting_router
 from app.modules.risks import router as risks_router
@@ -29,6 +32,9 @@ api_router.include_router(isms_router.router)
 api_router.include_router(assets_router.router)
 api_router.include_router(risks_router.router)
 api_router.include_router(vendors_router.router)
+api_router.include_router(integrations_router.router)
+api_router.include_router(privacy_router.router)
+api_router.include_router(automations_router.router)
 api_router.include_router(notifications_router.router)
 api_router.include_router(ai_router.router)
 api_router.include_router(evidence_router.router)

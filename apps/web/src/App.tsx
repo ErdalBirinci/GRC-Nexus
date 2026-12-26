@@ -8,15 +8,18 @@ import { AcceptInvitationPage } from "./pages/AcceptInvitationPage";
 import { ActionsPage } from "./pages/ActionsPage";
 import { AiDraftsPage } from "./pages/AiDraftsPage";
 import { AssetsPage } from "./pages/AssetsPage";
+import { AutomationPage } from "./pages/AutomationPage";
 import { AuditsPage } from "./pages/AuditsPage";
 import { ControlsPage } from "./pages/ControlsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EvidencePage } from "./pages/EvidencePage";
+import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MyWorkPage } from "./pages/MyWorkPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { PrivacyPage } from "./pages/PrivacyPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { RisksPage } from "./pages/RisksPage";
@@ -39,6 +42,9 @@ export function AppRoutes() {
         <Route path="risks" element={<RisksPage />} />
         <Route path="evidence" element={<EvidencePage />} />
         <Route path="documents" element={<DocumentsPage />} />
+        <Route path="integrations" element={<IntegrationsPage />} />
+        <Route path="privacy" element={<PrivacyPage />} />
+        <Route path="automations" element={<AutomationPage />} />
         <Route path="audits" element={<AuditsPage />} />
         <Route path="actions" element={<ActionsPage />} />
         <Route path="assets" element={<AssetsPage />} />
