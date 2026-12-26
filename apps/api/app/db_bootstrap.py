@@ -51,6 +51,7 @@ TABLE_GRANTS = {
     "evidence_versions": "SELECT, INSERT",
     "documents": "SELECT, INSERT, UPDATE",
     "document_versions": "SELECT, INSERT, UPDATE",
+    "quarantined_uploads": "SELECT, INSERT, UPDATE",
     "audits": "SELECT, INSERT, UPDATE",
     "audit_controls": "SELECT, INSERT, UPDATE, DELETE",
     "audit_tests": "SELECT, INSERT, UPDATE",

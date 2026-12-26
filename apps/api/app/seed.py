@@ -442,6 +442,11 @@ PHASE8_ROLE_PERMISSION_GRANTS = {
     "Member": ("asset.read", "vendor.read"),
 }
 
+PHASE9_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("quarantine.read", "quarantine.manage"),
+    "Auditor": ("quarantine.read",),
+}
+
 AUDIT_SPECS = (
     (
         "acme",
@@ -951,6 +956,14 @@ def _phase8_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase9_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE9_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -1026,6 +1039,12 @@ PHASE8_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase8_records(),
 )
+PHASE9_DEMO_SEED = SeedManifest(
+    name="phase9-upload-quarantine",
+    version="phase9.1",
+    synthetic_only=True,
+    records=_phase9_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
@@ -1036,6 +1055,7 @@ SEED_MANIFESTS = (
     PHASE5_DEMO_SEED,
     PHASE6_DEMO_SEED,
     PHASE8_DEMO_SEED,
+    PHASE9_DEMO_SEED,
 )
 
 
@@ -1784,7 +1804,7 @@ async def _apply_phase6_demo(session: AsyncSession) -> int:
     return created
 
 
-async def _apply_phase8_demo(session: AsyncSession) -> int:
+async def _apply_role_grants(session: AsyncSession, grants: dict[str, tuple[str, ...]]) -> int:
     created = 0
     organization_ids = {
         key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
@@ -1796,7 +1816,7 @@ async def _apply_phase8_demo(session: AsyncSession) -> int:
         ).all()
     }
     for org_key, org_id in organization_ids.items():
-        for role_name, codes in PHASE8_ROLE_PERMISSION_GRANTS.items():
+        for role_name, codes in grants.items():
             role = await session.scalar(
                 select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
             )
@@ -1825,6 +1845,14 @@ async def _apply_phase8_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase8_demo(session: AsyncSession) -> int:
+    return await _apply_role_grants(session, PHASE8_ROLE_PERMISSION_GRANTS)
+
+
+async def _apply_phase9_demo(session: AsyncSession) -> int:
+    return await _apply_role_grants(session, PHASE9_ROLE_PERMISSION_GRANTS)
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
@@ -1836,6 +1864,7 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE5_DEMO_SEED.name: _apply_phase5_demo,
     PHASE6_DEMO_SEED.name: _apply_phase6_demo,
     PHASE8_DEMO_SEED.name: _apply_phase8_demo,
+    PHASE9_DEMO_SEED.name: _apply_phase9_demo,
 }
 
 

@@ -30,6 +30,29 @@ from app.modules.identity.session import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+async def _limited_oidc_session(
+    request: Request, session: AsyncSession, scope: str
+) -> AuthenticatedSession:
+    """Apply the rate limit before session lookup so anonymous calls are covered too."""
+    settings = cast(Settings, request.app.state.settings)
+    await enforce_rate_limit(request=request, settings=settings, scope=scope)
+    return await get_oidc_session(request, session)
+
+
+async def _session_auth(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AuthenticatedSession:
+    return await _limited_oidc_session(request, session, "auth.session")
+
+
+async def _logout_auth(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AuthenticatedSession:
+    return await _limited_oidc_session(request, session, "auth.logout")
+
+
 @router.get("/login", status_code=302)
 async def login(
     request: Request,
@@ -147,12 +170,9 @@ async def callback(
 
 @router.get("/session", response_model=SessionRead)
 async def read_session(
-    request: Request,
     response: Response,
-    auth: Annotated[AuthenticatedSession, Depends(get_oidc_session)],
+    auth: Annotated[AuthenticatedSession, Depends(_session_auth)],
 ) -> SessionRead:
-    settings = cast(Settings, request.app.state.settings)
-    await enforce_rate_limit(request=request, settings=settings, scope="auth.session")
     response.headers["Cache-Control"] = "no-store"
     return SessionRead(
         user=SessionUserRead(
@@ -173,7 +193,7 @@ async def logout_endpoint(
     request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
-    auth: Annotated[AuthenticatedSession, Depends(get_oidc_session)],
+    auth: Annotated[AuthenticatedSession, Depends(_logout_auth)],
 ) -> LogoutRead:
     settings = cast(Settings, request.app.state.settings)
     redirect_url = await logout(request, session, settings, auth)

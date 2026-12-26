@@ -31,7 +31,7 @@ from app.core.malware import (
     NoopMalwareScanner,
     ScanOutcome,
     create_malware_scanner,
-    scan_uploaded_file,
+    inspect_upload,
 )
 from app.core.rate_limit import (
     compute_retry_after,
@@ -288,19 +288,26 @@ class _FakeScanner:
         return MalwareScanResult(outcome=ScanOutcome.CLEAN)
 
 
-async def test_scan_uploaded_file_maps_scanner_failures_to_safe_errors() -> None:
-    assert await scan_uploaded_file(_FakeScanner("clean"), b"data") == "clean"  # type: ignore[arg-type]
-    assert await scan_uploaded_file(NoopMalwareScanner(), b"data") == "not_scanned"
+async def test_inspect_upload_returns_safe_decisions_and_signature() -> None:
+    clean = await inspect_upload(_FakeScanner("clean"), b"data")  # type: ignore[arg-type]
+    not_scanned = await inspect_upload(NoopMalwareScanner(), b"data")
+    infected = await inspect_upload(_FakeScanner("infected"), b"data")  # type: ignore[arg-type]
+    infected_without_signature = await inspect_upload(
+        _FakeScanner("not_clean"),
+        b"data",  # type: ignore[arg-type]
+    )
 
-    for behaviour, status, code in (
-        ("infected", 422, "malware_detected"),
-        ("not_clean", 422, "malware_detected"),
-        ("unavailable", 503, "malware_scanner_unavailable"),
-    ):
-        with pytest.raises(AppError) as exc_info:
-            await scan_uploaded_file(_FakeScanner(behaviour), b"data")  # type: ignore[arg-type]
-        assert exc_info.value.status_code == status
-        assert exc_info.value.code == code
+    assert clean.status == "clean"
+    assert not_scanned.status == "not_scanned"
+    assert infected.status == "infected"
+    assert infected.signature == "Eicar-Test-Signature"
+    assert infected_without_signature.status == "infected"
+    assert infected_without_signature.signature is None
+
+    with pytest.raises(AppError) as exc_info:
+        await inspect_upload(_FakeScanner("unavailable"), b"data")  # type: ignore[arg-type]
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "malware_scanner_unavailable"
 
 
 def _shipped_audit_event() -> AuditEvent:

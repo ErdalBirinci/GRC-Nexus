@@ -14,6 +14,7 @@ from app.modules.identity import router as identity_router
 from app.modules.isms import router as isms_router
 from app.modules.notifications import router as notifications_router
 from app.modules.organizations import router as organizations_router
+from app.modules.quarantine import router as quarantine_router
 from app.modules.reporting import router as reporting_router
 from app.modules.risks import router as risks_router
 from app.modules.vendors import router as vendors_router
@@ -32,6 +33,7 @@ api_router.include_router(notifications_router.router)
 api_router.include_router(ai_router.router)
 api_router.include_router(evidence_router.router)
 api_router.include_router(documents_router.router)
+api_router.include_router(quarantine_router.router)
 api_router.include_router(audits_router.router)
 api_router.include_router(reporting_router.router)
 api_router.include_router(audit_router.router)

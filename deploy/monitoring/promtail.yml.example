@@ -1,0 +1,47 @@
+# GRC Nexus — Promtail log-shipping example for a Docker Compose deployment.
+# Replace the Loki URL and add credentials from the secret manager on the
+# operator host. Adapt discovery for Kubernetes or another orchestrator.
+# This file is an example, not a provisioned log backend.
+#
+# The API emits allowlisted JSON log fields. Do not add raw request bodies,
+# cookies, tokens, file bytes, email addresses or request_id as indexed labels.
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: https://loki.example.invalid/loki/api/v1/push
+    # Credentials must come from the approved secret manager or a mounted file.
+    # basic_auth:
+    #   username: promtail-placeholder
+    #   password_file: /run/secrets/loki-push-password
+
+scrape_configs:
+  - job_name: grc-nexus-docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+    relabel_configs:
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(grc-nexus-api|grc-nexus-web|grc-nexus-db)-?.*"
+        action: keep
+      - source_labels: ["__meta_docker_container_name"]
+        target_label: container
+      - source_labels: ["__meta_docker_container_log_stream"]
+        target_label: stream
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            logger: logger
+            status_code: status_code
+      - labels:
+          level:
+          logger:
+      # Optional routing for the best-effort audit ship stream (ADR-009):
+      # route logger="grc_nexus.audit.ship" to an approved append-only collector.
+      # Independent append-only audit-log shipping is not implemented in the app.

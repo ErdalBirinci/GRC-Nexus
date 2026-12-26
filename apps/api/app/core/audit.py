@@ -70,6 +70,8 @@ class AuditAction(StrEnum):
     DOCUMENT_VERSION_APPROVED = "document.version_approved"
     DOCUMENT_VERSION_REJECTED = "document.version_rejected"
     DOCUMENT_DOWNLOADED = "document.downloaded"
+    UPLOAD_QUARANTINED = "upload.quarantined"
+    QUARANTINE_PURGED = "quarantine.purged"
     AUDIT_CREATED = "audit.created"
     AUDIT_UPDATED = "audit.updated"
     AUDIT_CONTROL_LINKED = "audit.control_linked"

@@ -54,6 +54,7 @@ TENANT_TABLES = (
     "vendors",
     "vendor_assessments",
     "ai_drafts",
+    "quarantined_uploads",
 )
 
 
@@ -91,7 +92,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0022_vendors_ai"]
+    assert heads == ["0023_upload_quarantine"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -178,7 +179,8 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
             'report_schedule_runs',
             'vendors',
             'vendor_assessments',
-            'ai_drafts'
+            'ai_drafts',
+            'quarantined_uploads'
         )
         """,
     )
@@ -186,7 +188,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 35
+    assert permission_count == 37
 
     hardening_constraints = {
         row[0]
@@ -268,6 +270,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
 
     command.downgrade(alembic_config, "base")
     assert _table_exists(database_url, "organizations") is False
+    assert _table_exists(database_url, "quarantined_uploads") is False
     assert _table_exists(database_url, "organization_invitations") is False
     assert _table_exists(database_url, "invitation_email_outbox") is False
     assert _table_exists(database_url, "invitation_email_rate_limits") is False

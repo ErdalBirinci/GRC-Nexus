@@ -259,8 +259,37 @@ jobs:
       - name: Stop application writers before backup drill
         run: docker compose stop api web
 
-      - name: Run backup and restore drill
-        run: bash scripts/backup-restore-drill.sh
+      - name: Run encrypted backup and restore drills
+        run: |
+          set -euo pipefail
+          GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+          BACKUP_DEST_DIR="$(mktemp -d)"
+          export BACKUP_DEST_DIR
+          BACKUP_GPG_PASSPHRASE_FILE="$(mktemp)"
+          head -c 32 /dev/urandom | base64 > "$BACKUP_GPG_PASSPHRASE_FILE"
+          chmod 600 "$BACKUP_GPG_PASSPHRASE_FILE"
+          export BACKUP_GPG_PASSPHRASE_FILE
+          EVIDENCE_DIR="$(mktemp -d)"
+          cleanup() {
+            rm -rf "$GNUPGHOME" "$BACKUP_DEST_DIR" "$BACKUP_GPG_PASSPHRASE_FILE" "$EVIDENCE_DIR"
+          }
+          trap cleanup EXIT
+
+          # Fresh dump drill, then encrypted database backup restored from file.
+          bash scripts/backup-restore-drill.sh
+          BACKUP_MODE=compose BACKUP_ENCRYPTION=gpg bash scripts/backup-database.sh
+          DB_BACKUP="$(ls -1t "$BACKUP_DEST_DIR"/grc_nexus_*.dump.gpg | head -n 1)"
+          DRILL_BACKUP_FILE="$DB_BACKUP" bash scripts/backup-restore-drill.sh
+
+          # Encrypted object-storage archive and disposable restore comparison.
+          mkdir -p "$EVIDENCE_DIR/nested"
+          printf '%s\n' 'synthetic evidence for CI object backup drill' > "$EVIDENCE_DIR/nested/synthetic.txt"
+          BACKUP_STORAGE_MODE=path BACKUP_STORAGE_PATH="$EVIDENCE_DIR" BACKUP_ENCRYPTION=gpg \
+            bash scripts/backup-object-storage.sh
+          OBJECT_BACKUP_FILE="$(ls -1t "$BACKUP_DEST_DIR"/object_storage_*.tar.gz.gpg | head -n 1)" \
+            OBJECT_COMPARE_PATH="$EVIDENCE_DIR" bash scripts/restore-object-storage-drill.sh
 
       - name: Show service logs on failure
         if: failure()

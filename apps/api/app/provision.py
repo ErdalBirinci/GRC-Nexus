@@ -55,7 +55,9 @@ _ADDITIONAL_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "report.read",
         "report.export",
         "asset.read",
+        "risk.accept",
         "vendor.read",
+        "quarantine.read",
     ),
     "Member": (
         "framework.read",

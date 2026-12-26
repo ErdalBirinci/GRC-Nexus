@@ -11,7 +11,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
-from app.core.malware import MalwareScanner, scan_uploaded_file
+from app.core.malware import MalwareScanner, inspect_upload
 from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
 from app.core.review_state import compute_review_state
@@ -27,6 +27,7 @@ from app.modules.documents.schemas import (
     DocumentVersionRead,
 )
 from app.modules.identity.models import OrganizationMembership, User
+from app.modules.quarantine.service import quarantine_infected_upload
 
 
 async def _load_document(session: AsyncSession, document_id: uuid.UUID) -> DocumentRead | None:
@@ -227,7 +228,21 @@ async def add_document_version(
     )
     if duplicate is not None:
         raise AppError(409, "conflict", "This version label already exists for the document.")
-    scan_status = await scan_uploaded_file(malware_scanner, data)
+    scan = await inspect_upload(malware_scanner, data)
+    if scan.status == "infected":
+        await quarantine_infected_upload(
+            session,
+            context,
+            source_type="document",
+            source_id=document.id,
+            filename=payload.filename,
+            content_type=payload.content_type,
+            data=data,
+            signature=scan.signature,
+            storage=storage,
+        )
+        raise AppError(422, "malware_detected", "The uploaded file failed malware scanning.")
+    scan_status = scan.status
     version_id = uuid.uuid4()
     storage_key = f"documents/{context.organization_id}/{document.id}/{version_id}"
     await storage.put(storage_key, data)

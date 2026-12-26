@@ -3,29 +3,76 @@
 ## Unreleased — Phase 8 follow-up work (working tree)
 
 **Status:** Synthetic-data working tree, not approved for production. Alembic head is
-`0022_vendors_ai`.
+`0023_upload_quarantine`.
 
 - Reporting services are split into focused modules under `app/modules/reporting/` (dashboard,
   drilldown, metric definitions, exports, PDF, schedules) with the unused compatibility facade
   removed. Schedule runs now use the creator's real roles and active membership, record
   schedule-specific audit actions, apply explicit tenant filters and write private export files
   with restrictive permissions that are removed on failed commits.
-- Security gates: PostgreSQL-backed auth rate limiting (proxy-header aware behind nginx),
-  fail-closed ClamAV upload scanning (the local/test `noop` scanner records `not_scanned`),
-  audit shipping emitted only after commit, dynamic runtime-role ownership verification,
-  backup URL password rejection and strict staging scanner validation.
+- Security gates: PostgreSQL-backed auth rate limiting (proxy-header aware behind nginx; now
+  also on logout), fail-closed ClamAV upload scanning (the local/test `noop` scanner records
+  `not_scanned`), audit shipping emitted only after commit, dynamic runtime-role ownership
+  verification, backup URL password rejection and strict staging scanner validation.
+- Upload quarantine flow (ADR-008): infected evidence/document uploads return 422 and are stored
+  under `quarantine/{tenant_id}/{id}` with a `quarantined_uploads` register row (forced RLS,
+  `upload.quarantined` audit). New `quarantine.read` / `quarantine.manage` permissions gate list
+  and purge APIs; purge deletes bytes, retains the row as `purged` and audits
+  `quarantine.purged`. Scanner-unavailable responses still store nothing. Seed manifest
+  `phase9-upload-quarantine` (`phase9.1`) adds default grants.
+- Independent audit-log shipping design (ADR-009): transactional outbox trigger, dedicated
+  lease/retry worker, idempotent HTTPS append-only collector contract, planned configuration,
+  metrics/alerts and phased rollout. Design only; not implemented and no collector selected.
+- Real-tenant onboarding hardening: `python -m app.provision` now grants the seeded Auditor
+  defaults (`risk.accept`, `quarantine.read`) and Member defaults unchanged; an integration test
+  verifies provisioned tenants are visible only inside their own tenant under the limited
+  runtime role.
+- Staging preflight: `scripts/validate-staging.sh` now checks API security headers/HSTS, disabled
+  API docs and OpenAPI schema, health metrics, Prometheus build/readiness, the unauthenticated
+  session gate, the OIDC login redirect and secure HttpOnly transaction cookie, web `/healthz`,
+  and web CSP/security headers. Shell behavior is covered by Python tests. This does not replace
+  the target-environment staging run with real providers, which remains a deployment task.
+- Backup, restore and monitoring helpers: `scripts/backup-database.sh` now supports GPG
+  encryption (recipient public key or passphrase file), encrypted-only rclone off-host copy,
+  SHA-256 sidecars and Prometheus textfile metrics (`grc_nexus_database_backup_*`).
+  `scripts/backup-object-storage.sh` archives a local path, Compose evidence volume or rclone
+  source with the same encryption/off-host/metrics/retention controls
+  (`grc_nexus_object_backup_*`). `scripts/backup-restore-drill.sh` can rehearse existing plain or
+  encrypted `.dump`/`.sql.gz` files via `DRILL_BACKUP_FILE`, and
+  `scripts/restore-object-storage-drill.sh` verifies, decrypts, extracts and optionally compares
+  archives by file name and SHA-256. `deploy/monitoring/` adds example Prometheus scrape/alert
+  rules, Alertmanager routing and Promtail log shipping for the API and backup metrics. Scripts
+  and examples are tested locally; production schedules, key custody, off-host targets,
+  monitoring/log backends, paging receivers and isolated restore rehearsals require the real
+  environment.
+- Runbooks: [BACKUP_RESTORE.md](BACKUP_RESTORE.md) adds an approval worksheet for RPO/RTO,
+  encryption/off-host/object-backup commands, recorded local drills and a repo-vs-real-environment
+  boundary; [OPERATIONS.md](OPERATIONS.md) adds monitoring example mapping and an expanded
+  rollback runbook. [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) KL-04, KL-08 and KL-09 record the
+  remaining production gates.
+
 - Phase 8 features: operator provisioning, Prometheus health metrics, asset register and risk
   acceptance, notifications and approvals, dashboard PDF and scheduled exports, vendor risk
   register, and the disabled-by-default AI draft boundary with UI screens and seed manifest.
 
 ### Current local verification
 
-- Backend: Ruff format/lint, mypy, Bandit, 249 unit tests and 91 PostgreSQL integration tests.
+- Backend: Ruff format/lint, mypy, Bandit, 257 unit tests (including encrypted backup/offsite
+  guard, object archive/restore drill and tamper detection tests) and 95 PostgreSQL integration
+  tests.
 - Frontend: Prettier, ESLint, TypeScript, 107 Vitest tests, production build and
-  `npm run smoke:release` (axe checks on `/reports`, `/my-work`, `/controls`, `/assets`,
-  `/vendors`, `/notifications`, `/ai` and `/profile`).
-- Local Compose stack rebuilt and checked at `/api/v1/health/live`, `/ready` and
-  `/metrics/prometheus`, plus web headers and `/profile`.
+  `npm run test:e2e` (ISMS, invitation OIDC and release smoke including axe checks on `/reports`,
+  `/my-work`, `/controls`, `/assets`, `/vendors`, `/notifications`, `/ai` and `/profile`).
+- Local backup/restore drills: fresh PostgreSQL dump drill passed with revision
+  `0023_upload_quarantine`, 44 forced-RLS tables and 53 public tables matched; an encrypted
+  `.dump.gpg` backup was created and restored through `DRILL_BACKUP_FILE`; object-storage path
+  backup/restore matched 2 synthetic files and the Compose-volume smoke extracted its local
+  volume. Temporary keys, passphrases and archives were deleted after the drills.
+- Monitoring examples: `deploy/monitoring/` Prometheus, Alertmanager, Promtail and alerts YAML
+  files parsed successfully; no live monitoring backend or alert delivery was available to test.
+- Local Compose images rebuilt and checked through the web proxy at `/api/v1/health/ready`,
+  `/api/v1/health/metrics/prometheus` and web CSP headers, plus direct API `/api/v1/health/live`
+  (host port 8000 was occupied by an unrelated process, so the smoke used `API_PORT=18000`).
 
 ## 0.7.0-rc.1 — Phase 7 release candidate
 
@@ -53,7 +100,7 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
   accessibility review.
 - Version `0.7.0-rc.1` in `VERSION`, the API runtime metadata, OpenAPI metadata and web packages.
   No new database migration was added in Phase 7; at the Phase 7 release tag the Alembic head was
-  `0017_reporting` (later unreleased work extends it through `0022_vendors_ai`).
+  `0017_reporting` (later unreleased work extends it through `0023_upload_quarantine`).
 
 ### Security and dependency updates
 
@@ -88,7 +135,7 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
 
 - Run `uv run alembic upgrade head` with the owner/admin database URL before deploying the new API
   image. At the 0.7.0-rc.1 tag no schema change was expected on a database already at
-  `0017_reporting`; the current working tree requires migrations through `0022_vendors_ai`.
+  `0017_reporting`; the current working tree requires migrations through `0023_upload_quarantine`.
 - Provision the limited application database role through `python -m app.db_bootstrap` using the
   owner URL; never give the owner/admin URL to the runtime API service.
 - Update the base images and rebuild. Review the CI container scan and SBOM artifacts for the

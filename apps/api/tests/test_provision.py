@@ -5,12 +5,24 @@ from pydantic import ValidationError
 
 from app import provision
 from app.core.config import AppEnvironment, AuthMode, Settings
+from app.modules.identity.service import DEFAULT_ROLE_DEFINITIONS
 from app.provision import (
+    _ADDITIONAL_ROLE_PERMISSIONS,
     ProvisioningError,
     ProvisioningResult,
     build_provisioning_spec,
     main,
     provision_with_settings,
+)
+from app.seed import (
+    PHASE2_ROLE_PERMISSION_GRANTS,
+    PHASE3_ROLE_PERMISSION_GRANTS,
+    PHASE4_DOCUMENT_ROLE_PERMISSION_GRANTS,
+    PHASE4_ROLE_PERMISSION_GRANTS,
+    PHASE5_ROLE_PERMISSION_GRANTS,
+    PHASE6_ROLE_PERMISSION_GRANTS,
+    PHASE8_ROLE_PERMISSION_GRANTS,
+    PHASE9_ROLE_PERMISSION_GRANTS,
 )
 
 APP_URL = "postgresql+asyncpg://grc_nexus_app:app_pw@db.test:5432/grc_nexus"
@@ -129,7 +141,7 @@ def test_main_success_prints_result_without_secrets(
         membership_id=uuid.uuid4(),
         admin_role_id=uuid.uuid4(),
         roles_created=3,
-        permissions_granted=40,
+        permissions_granted=42,
     )
 
     async def fake_provision(settings: Settings, given_spec: object) -> ProvisioningResult:
@@ -244,3 +256,24 @@ def test_validation_error_is_handled_by_main(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "invalid configuration" in captured.err
+
+
+def test_provisioned_auditor_and_member_match_seeded_default_grants() -> None:
+    base = {name: {code.value for code in codes} for name, _, codes in DEFAULT_ROLE_DEFINITIONS}
+    seeded: dict[str, set[str]] = {name: set(codes) for name, codes in base.items()}
+    for grants in (
+        PHASE2_ROLE_PERMISSION_GRANTS,
+        PHASE3_ROLE_PERMISSION_GRANTS,
+        PHASE4_ROLE_PERMISSION_GRANTS,
+        PHASE4_DOCUMENT_ROLE_PERMISSION_GRANTS,
+        PHASE5_ROLE_PERMISSION_GRANTS,
+        PHASE6_ROLE_PERMISSION_GRANTS,
+        PHASE8_ROLE_PERMISSION_GRANTS,
+        PHASE9_ROLE_PERMISSION_GRANTS,
+    ):
+        for role_name, codes in grants.items():
+            seeded.setdefault(role_name, set()).update(codes)
+
+    for role_name in ("Auditor", "Member"):
+        provisioned_grants = base[role_name] | set(_ADDITIONAL_ROLE_PERMISSIONS[role_name])
+        assert provisioned_grants == seeded[role_name]

@@ -10,7 +10,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
-from app.core.malware import MalwareScanner, scan_uploaded_file
+from app.core.malware import MalwareScanner, inspect_upload
 from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
 from app.core.review_state import compute_review_state
@@ -27,6 +27,7 @@ from app.modules.evidence.schemas import (
 )
 from app.modules.identity.models import OrganizationMembership, User
 from app.modules.isms.models import Control, Requirement
+from app.modules.quarantine.service import quarantine_infected_upload
 
 
 def _version_read(version: EvidenceVersion) -> EvidenceVersionRead:
@@ -225,7 +226,21 @@ async def add_evidence_version(
         raise AppError(409, "conflict", "Archived evidence cannot receive new versions.")
     data = decode_upload_bytes(payload.content_base64, max_upload_bytes)
     validate_file_content(payload.content_type, data)
-    scan_status = await scan_uploaded_file(malware_scanner, data)
+    scan = await inspect_upload(malware_scanner, data)
+    if scan.status == "infected":
+        await quarantine_infected_upload(
+            session,
+            context,
+            source_type="evidence",
+            source_id=item.id,
+            filename=payload.filename,
+            content_type=payload.content_type,
+            data=data,
+            signature=scan.signature,
+            storage=storage,
+        )
+        raise AppError(422, "malware_detected", "The uploaded file failed malware scanning.")
+    scan_status = scan.status
     latest = await session.scalar(
         select(func.coalesce(func.max(EvidenceVersion.version_number), 0)).where(
             EvidenceVersion.evidence_id == item.id
