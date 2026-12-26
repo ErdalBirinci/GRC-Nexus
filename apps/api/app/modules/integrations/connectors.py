@@ -1,8 +1,9 @@
 """Execution runtimes for Integration Hub connectors.
 
 The generic REST connector performs live read-only GET requests only to allowlisted https
-hosts whose DNS answers are public addresses. It supports OAuth2 client-credentials tokens,
-bounded pagination, request rate limiting/429 retry and shared record normalization.
+hosts whose DNS answers are public addresses. It supports OAuth2 client-credentials and
+authorization-code tokens, bounded pagination, request rate limiting/429 retry and shared record
+normalization.
 Simulated connectors perform no network calls.
 """
 
@@ -769,7 +770,8 @@ async def run_rest_sync(
             if response.status_code != 429 or attempt == 1:
                 break
             await active_limiter.pause(_retry_after_delay(response.retry_after, settings))
-        assert response is not None
+        if response is None:
+            return failed("The integration request could not be completed.")
         if not 200 <= response.status_code < 300:
             return failed(f"The integration returned HTTP {response.status_code}.")
         pages_fetched += 1

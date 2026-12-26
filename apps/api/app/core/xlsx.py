@@ -10,7 +10,7 @@ import re
 import zipfile
 from collections.abc import Sequence
 from datetime import date, datetime
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape  # nosec B406 - text escaping only, no XML parsing
 
 _INVALID_SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
 _INVALID_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")

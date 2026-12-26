@@ -172,7 +172,8 @@ async def _overdue_candidates(
         )
     ).all()
     for dpia_id, dpia_title, dpia_due, dpia_owner_id in dpias:
-        assert dpia_due is not None
+        if dpia_due is None:
+            continue
         days = max((today - dpia_due).days, 0)
         candidates.append(
             OverdueCandidate(
@@ -203,7 +204,8 @@ async def _overdue_candidates(
         )
     ).all()
     for activity_id, activity_code, activity_name, activity_due, activity_owner_id in activities:
-        assert activity_due is not None
+        if activity_due is None:
+            continue
         days = max((today - activity_due).days, 0)
         candidates.append(
             OverdueCandidate(
@@ -235,7 +237,8 @@ async def _overdue_candidates(
         )
     ).all()
     for vendor_id, vendor_code, vendor_name, vendor_due, vendor_owner_id, criticality in vendors:
-        assert vendor_due is not None
+        if vendor_due is None:
+            continue
         candidates.append(
             OverdueCandidate(
                 source_type=EscalationSourceType.VENDOR_REVIEW,

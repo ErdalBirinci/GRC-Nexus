@@ -134,8 +134,8 @@ def _rest_credentials() -> tuple[ConnectorField, ...]:
 
 
 # Internal credential keys written only by the OAuth authorization-code flow.
-OAUTH_ACCESS_TOKEN_KEY = "oauth_access_token"  # noqa: S105 - credential field name, not a secret
-OAUTH_REFRESH_TOKEN_KEY = "oauth_refresh_token"  # noqa: S105 - credential field name
+OAUTH_ACCESS_TOKEN_KEY = "oauth_access_token"  # noqa: S105  # nosec B105 - field name
+OAUTH_REFRESH_TOKEN_KEY = "oauth_refresh_token"  # noqa: S105  # nosec B105 - field name
 OAUTH_EXPIRES_AT_KEY = "oauth_expires_at"
 OAUTH_TOKEN_CREDENTIAL_KEYS = frozenset(
     {OAUTH_ACCESS_TOKEN_KEY, OAUTH_REFRESH_TOKEN_KEY, OAUTH_EXPIRES_AT_KEY}
