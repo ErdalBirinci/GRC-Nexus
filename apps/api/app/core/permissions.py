@@ -39,3 +39,5 @@ class PermissionCode(StrEnum):
     VENDOR_READ = "vendor.read"
     VENDOR_MANAGE = "vendor.manage"
     AI_USE = "ai.use"
+    QUARANTINE_READ = "quarantine.read"
+    QUARANTINE_MANAGE = "quarantine.manage"

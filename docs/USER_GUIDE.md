@@ -87,8 +87,9 @@ Requires `report.read`; CSV exports also require `report.export`.
 
 - Create evidence records and upload private file versions. Each version stores a SHA-256
   checksum; every new upload creates a new version. With the local/test `noop` scanner files are
-  marked `not_scanned`; with ClamAV configured, clean files are marked `clean` and infected or
-  unscannable files are rejected before storage.
+  marked `not_scanned`; with ClamAV configured, clean files are marked `clean`, infected files
+  are rejected and isolated in the quarantine register (never added as a version), and
+  unscannable files are rejected without storage.
 - Download versions you are authorised to read. Reviews and review-due indicators are tracked on
   the evidence detail.
 - Other modules can reference evidence only within the same organization.

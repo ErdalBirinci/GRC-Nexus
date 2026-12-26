@@ -135,6 +135,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "description": "Controlled document register, versions, approvals and downloads.",
             },
             {
+                "name": "quarantine",
+                "description": "Tenant-scoped register of uploads isolated by malware scanning.",
+            },
+            {
                 "name": "audits",
                 "description": "Audit plans, control tests, findings and corrective actions.",
             },

@@ -124,9 +124,14 @@ external store before production use (see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIO
   changes source records.
 - **Tenant provisioning:** operators run `python -m app.provision` with the organization and first
   admin details, using the admin database URL. See [DEPLOYMENT.md](DEPLOYMENT.md) Section 4.2.
-- **Security gates:** authentication entry points use PostgreSQL rate limiting; uploads are
-  scanned before storage (ClamAV required outside local/test, fail-closed); optional audit log
-  shipping emits safe fields on logger `grc_nexus.audit.ship`.
+- **Security gates:** authentication entry points (login, invitation login, callback, session and
+  logout) use PostgreSQL rate limiting; uploads are scanned before storage (ClamAV required
+  outside local/test, fail-closed). Infected uploads are rejected, isolated under the quarantine
+  prefix and listed at `/api/v1/organizations/{org}/quarantine` (`quarantine.read` for
+  Administrator/Auditor). Administrators with `quarantine.manage` can purge an item (blob
+  deleted, register row kept as `purged`); no download is offered. Optional audit log shipping
+  emits safe fields on logger `grc_nexus.audit.ship`; the durable independent-store design is in
+  [ADR-009](decisions/ADR-009-independent-audit-log-store.md) and is not implemented yet.
 
 ### Database migrations
 
@@ -135,15 +140,16 @@ external store before production use (see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIO
 - Deployed environments: run `alembic upgrade head` as a one-shot job with the owner/admin URL;
   never place `DATABASE_ADMIN_URL` in the runtime API environment. Provision the runtime role with
   `python -m app.db_bootstrap` using the admin URL if the role does not exist. The current head is
-  `0022_vendors_ai`.
+  `0023_upload_quarantine`.
 - Never edit migration history of a database that contains data you need. Take and verify a backup
   before an upgrade.
 
 ### Backup, restore and drills
 
 Read [BACKUP_RESTORE.md](BACKUP_RESTORE.md). A custom-format `pg_dump` covers PostgreSQL tables and
-data, including tenant data, audit events and schema revision. It does **not** include evidence or
-document file bytes in S3 or the local filesystem volume; back those up separately. Run the
+data, including tenant data, audit events, quarantine metadata and schema revision. It does
+**not** include evidence, document or quarantined file bytes in S3 or the local filesystem
+volume; back those up separately. Run the
 disposable restore drill from the repository root after stopping application writers:
 
 ```bash
@@ -155,10 +161,26 @@ docker compose start api web
 
 The backup script writes a SHA-256 sidecar and prunes backups older than
 `BACKUP_RETENTION_DAYS` (default 14). Use direct mode with `BACKUP_DATABASE_URL` for external
-PostgreSQL. Validate a staging deployment with `scripts/validate-staging.sh`.
+PostgreSQL. For encrypted and off-host backups, set `BACKUP_ENCRYPTION=gpg` with
+`BACKUP_GPG_RECIPIENT` or `BACKUP_GPG_PASSPHRASE_FILE`, and optionally
+`BACKUP_OFFSITE_REMOTE` (rclone, encrypted backups only). Back up object storage separately with
+`scripts/backup-object-storage.sh` (`path`, `compose-volume` or `rclone` source mode) and verify
+archives with `scripts/restore-object-storage-drill.sh`. To rehearse restoring an existing
+backup file, set `DRILL_BACKUP_FILE` on `scripts/backup-restore-drill.sh`; `.dump`, `.sql.gz` and
+`.gpg` inputs are supported. The scripts write Prometheus textfile metrics on success
+(`BACKUP_METRICS_FILE`); see [BACKUP_RESTORE.md](BACKUP_RESTORE.md) for exact commands, RPO/RTO
+worksheet and recorded drills.
 
-CI runs the same drill in the Compose smoke job. Production backup schedule, encryption, storage
-and RPO/RTO must be agreed by the deploying organization.
+Validate a staging deployment with `scripts/validate-staging.sh`: set
+`STAGING_API_URL` and `STAGING_WEB_URL` (or `APP_PUBLIC_URL`) and run it in the staging operator
+context; it checks configuration guards, API/web security headers, disabled API docs, metrics,
+the unauthenticated auth gate and the OIDC login redirect without printing secrets. It does not
+replace a real OIDC sign-in, SMTP delivery, S3 upload or backup/restore rehearsal in staging.
+
+CI runs encrypted database/object backup and restore drills in the Compose smoke job. Monitoring
+examples live in `deploy/monitoring/`. Production backup schedule, encryption key custody,
+off-host storage, monitoring/paging and RPO/RTO must be agreed and validated by the deploying
+organization.
 
 ### Scans and release gates
 

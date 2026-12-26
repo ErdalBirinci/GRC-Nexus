@@ -179,8 +179,10 @@ Phase 4 backend and frontend deliver:
 - `/evidence` and `/documents` pages with organization selector, permission-aware actions,
   create forms, upload, download, review/approval controls and review-due indicators.
 
-Malware scanning and quarantine, multiple control/requirement links and separate evidence-to-audit
-link records are deferred; audit tests and actions reference existing evidence records directly.
+Multiple control/requirement links and separate evidence-to-audit link records are deferred;
+audit tests and actions reference existing evidence records directly. Infected uploads are
+isolated in the quarantine prefix and register (ADR-008); automatic quarantine expiration is
+not implemented.
 The local filesystem adapter and the local S3-compatible Compose service are for
 development and tests only; do not use real company evidence or documents.
 
@@ -255,7 +257,8 @@ Phase 7 hardening delivers the `0.7.0-rc.1` release candidate for internal revie
 data only. It adds a release-candidate browser smoke test, a PostgreSQL security regression suite,
 Trivy container scanning with CycloneDX SBOM artifacts in CI, a backup/restore runbook and
 disposable restore drill, staging and gated production deployment profile templates, an operational
-monitoring baseline, user and administrator guides, a known limitations triage register and an
+monitoring baseline with example Prometheus, Alertmanager and Promtail configuration in
+`deploy/monitoring/`, user and administrator guides, a known limitations triage register and an
 automated accessibility baseline. No production deployment is approved.
 
 The frontend includes Phase 1 administration screens at `/administration/memberships`,
@@ -415,8 +418,9 @@ service, including the migration downgrade/upgrade cycle, synthetic seed idempot
 integration and security regression tests, the invitation OIDC, ISMS controls and release-candidate
 browser smoke tests, and the Compose smoke test. It builds and scans the API and web images with
 pinned Trivy 0.77.0 for fixed high/critical vulnerabilities, uploads CycloneDX SBOM artifacts,
-checks tenant separation with the dev header and runs the backup/restore drill. Gitleaks scans Git
-history for secrets. Dependabot checks GitHub Actions, npm, uv and Docker updates weekly.
+checks tenant separation with the dev header and runs the database and object-storage backup and
+restore drills, including encrypted backup files. Gitleaks scans Git history for secrets.
+Dependabot checks GitHub Actions, npm, uv and Docker updates weekly.
 
 ### Local OIDC invitation browser smoke test
 
@@ -478,7 +482,7 @@ npm run smoke:release
 Run the whole browser E2E suite (ISMS controls, invitation OIDC and release candidate) with
 `npm run test:e2e`. Set `SMOKE_HEADED=1` to watch the browser.
 
-### Local backup and restore drill
+### Local backup and restore drills
 
 With the Compose stack running and application writers stopped, verify PostgreSQL backup and
 restore into a disposable database:
@@ -490,8 +494,17 @@ docker compose start api web
 ```
 
 The script compares schema revision, forced RLS coverage and every public table row count, then
-drops the disposable database. See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) for the
-recorded drill and manual restore steps. CI runs the same drill in the Compose smoke job.
+drops the disposable database. Repository backup scripts support encrypted database backups
+(GPG recipient or passphrase file), optional encrypted-only rclone off-host copies, SHA-256
+sidecars, retention and Prometheus textfile metrics; `scripts/backup-object-storage.sh` backs up
+local paths, the Compose evidence volume or an rclone source into an archive, and
+`scripts/restore-object-storage-drill.sh` verifies and compares archive contents. Rehearse an
+existing encrypted backup with `DRILL_BACKUP_FILE=./backups/<file>.dump.gpg` on the database drill.
+See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) for the RPO/RTO worksheet, commands, recorded
+drills and production limits. Monitoring and alert-routing examples are in
+[deploy/monitoring/README.md](deploy/monitoring/README.md). CI runs encrypted database and object
+backup/restore drills in the Compose smoke job. Real schedules, keys, off-host targets, monitoring
+backends, paging and isolated production-like restore rehearsals require the target environment.
 
 ## Project structure
 
@@ -500,6 +513,7 @@ recorded drill and manual restore steps. CI runs the same drill in the Compose s
 ├── apps/
 │   ├── api/                 FastAPI app, Alembic migrations and backend tests
 │   └── web/                 React app, design system and frontend tests
+├── deploy/monitoring/       Example Prometheus, Alertmanager and Promtail configs
 ├── docs/
 │   ├── decisions/           Architecture decision records
 │   └── ...                  Product, architecture, security and operations guides
@@ -617,11 +631,12 @@ customer, supplier or infrastructure data.
   not been validated outside local tests.
 - The asset register and risk acceptance workflow are implemented; asset-to-control links and
   automated asset discovery are not. There is no self-service tenant provisioning workflow.
-- ClamAV-compatible scanning is fail-closed outside local/test; separate quarantine storage and
-  retention deletion are deferred. Multiple control/requirement links for evidence and separate
-  evidence-to-audit link records are deferred. Audit tests and actions can reference existing
-  evidence records. Audit and finding approval workflows beyond the documented permissions are
-  not implemented.
+- ClamAV-compatible scanning is fail-closed outside local/test; infected uploads are stored in
+  the isolated quarantine prefix with tenant-scoped metadata and an admin-only list/purge API.
+  Automatic quarantine retention deletion is deferred. Multiple control/requirement links for
+  evidence and separate evidence-to-audit link records are deferred. Audit tests and actions can
+  reference existing evidence records. Audit and finding approval workflows beyond the documented
+  permissions are not implemented.
 - Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
   official `minio/minio` images are no longer published. No Redis or separate worker deployment
   yet. Invitation email uses an in-process worker and a PostgreSQL outbox. Export jobs and other
@@ -629,7 +644,9 @@ customer, supplier or infrastructure data.
 - CI builds the container images, scans fixed high/critical vulnerabilities with pinned Trivy
   0.77.0 and uploads CycloneDX SBOMs. The `0.7.0-rc.1` images passed the local Trivy scan.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production
-  configuration. Malware scanning and quarantine for uploads are not implemented.
+  configuration. Malware scanning and manual quarantine handling are implemented; automatic
+  quarantine retention and the independent audit-log shipping design (ADR-009) are not yet
+  implemented.
 - A disposable PostgreSQL restore drill passed locally and runs in CI. Production backup policy,
   RPO/RTO, object-storage backup, tenant provisioning and production monitoring remain open gates.
   Use synthetic demo data only; production rollout is not approved.

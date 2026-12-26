@@ -1,0 +1,63 @@
+# GRC Nexus — Prometheus scrape configuration example.
+# Placeholders use .example.invalid hostnames. Replace them in the approved
+# monitoring environment. This file is an example, not a provisioned stack.
+
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+
+rule_files:
+  - alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager.example.invalid:9093
+
+scrape_configs:
+  # The API exposes aggregate, non-personal Prometheus text metrics through the
+  # web reverse proxy at /api/v1/health/metrics/prometheus. Restrict access at
+  # the edge or network layer; do not expose it to the public internet.
+  - job_name: grc-nexus-api
+    scheme: https
+    metrics_path: /api/v1/health/metrics/prometheus
+    static_configs:
+      - targets:
+          - grc-nexus.example.invalid:443
+        labels:
+          environment: production-placeholder
+          service: grc-nexus
+
+  # Host metrics and backup textfile metrics. Run node_exporter on the backup
+  # host with --collector.textfile.directory pointing to the directory where
+  # both backup scripts write their .prom files (for example
+  # /var/lib/node_exporter/textfile_collector/grc_nexus_database_backup.prom and
+  # /var/lib/node_exporter/textfile_collector/grc_nexus_object_backup.prom).
+  # Set BACKUP_METRICS_FILE on each backup job to those distinct paths.
+  - job_name: grc-nexus-host
+    static_configs:
+      - targets:
+          - node-exporter.example.invalid:9100
+        labels:
+          environment: production-placeholder
+          service: grc-nexus
+
+  # Optional TLS expiry probe. Enable after deploying blackbox_exporter and
+  # replacing the target. Also uncomment the matching rule in alerts.yml.
+  # - job_name: grc-nexus-tls
+  #   metrics_path: /probe
+  #   params:
+  #     module: [https_2xx]
+  #   static_configs:
+  #     - targets: [grc-nexus.example.invalid]
+  #       labels:
+  #         service: grc-nexus
+  #   relabel_configs:
+  #     - source_labels: [__address__]
+  #       target_label: __param_target
+  #     - source_labels: [__param_target]
+  #       target_label: instance
+  #     - target_label: __address__
+  #       replacement: blackbox-exporter.example.invalid:9115

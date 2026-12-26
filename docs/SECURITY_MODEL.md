@@ -144,7 +144,7 @@ download, SHA-256 version metadata, and audited upload/download/review/approval 
 pass the configured malware scanner before storage. The local/test `noop` scanner records
 `scan_status=not_scanned`; ClamAV uses clamd INSTREAM, records `clean` on success and fails
 closed on infected files (422) or scanner errors (503) without storing anything. Separate
-quarantine storage and retention deletion remain later work.
+Infected uploads are moved to isolated storage key `quarantine/{tenant_id}/{id}` and recorded in `quarantined_uploads` (RLS forced, permission-gated list/purge, audited `upload.quarantined` and `quarantine.purged`); see [ADR-008](decisions/ADR-008-upload-quarantine-flow.md). Quarantine retention deletion and lifecycle automation remain later work; storage backups and access controls must include the quarantine prefix.
 
 - Allowlist permitted file types and enforce size limits.
 - Validate extension, declared MIME type and file signature where practical.
@@ -190,7 +190,7 @@ Log at least:
 
 Each event should include actor, tenant, timestamp, action, entity reference, request/correlation ID and allowlisted metadata.
 
-Audit events must be append-only from the application perspective. Restrict update/delete privileges and consider independent log forwarding for production. Do not claim cryptographic immutability unless implemented and verified.
+Audit events must be append-only from the application perspective. Restrict update/delete privileges and consider independent log forwarding for production. [ADR-009](decisions/ADR-009-independent-audit-log-store.md) defines the planned transactional outbox, dedicated delivery worker and append-only HTTPS collector with idempotent delivery; it is a design only and no external log store is implemented or selected yet. Do not claim cryptographic immutability unless implemented and verified.
 
 ## 10. AI security requirements (future phase)
 

@@ -1,0 +1,113 @@
+# GRC Nexus — Prometheus alert rules example.
+# Thresholds are starting points tied to the baseline in docs/OPERATIONS.md.
+# The deploying organization must set them from approved RPO/RTO and service
+# objectives, then route notifications through an approved receiver.
+
+groups:
+  - name: grc-nexus-availability
+    rules:
+      - alert: GrcNexusApiDown
+        expr: up{job="grc-nexus-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus API metrics endpoint is unreachable"
+          description: "Prometheus has failed to scrape the GRC Nexus API for 2 minutes. Check the web proxy, API instances, readiness and recent deployment."
+          runbook: "docs/OPERATIONS.md"
+
+      - alert: GrcNexusDatabaseNotReady
+        expr: grc_nexus_database_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus reports PostgreSQL is not ready"
+          description: "The API requested readiness check has reported database_ready=0 for 1 minute. Check PostgreSQL availability, credentials, connections and network."
+          runbook: "docs/OPERATIONS.md"
+
+      - alert: GrcNexusOperationalAlert
+        expr: grc_nexus_operational_alert == 1
+        for: 5m
+        labels:
+          severity: warning
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus operational alert {{ $labels.alert }} is active"
+          description: "An application operational alert (for example high_bounce_rate or repeated_delivery_failures) has been active for 5 minutes. Check /api/v1/health/metrics and email worker logs."
+          runbook: "docs/OPERATIONS.md"
+
+  - name: grc-nexus-backup
+    rules:
+      # Daily backup baseline: stale after 26 hours. Change the expression to
+      # match the approved schedule and RPO.
+      - alert: GrcNexusDatabaseBackupStale
+        expr: time() - grc_nexus_database_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus database backup is older than 26 hours"
+          description: "No successful encrypted database backup has been recorded within the daily RPO baseline. Check the backup job, key access, checksum sidecar and off-host copy."
+          runbook: "docs/BACKUP_RESTORE.md"
+
+      - alert: GrcNexusDatabaseBackupMetricsMissing
+        expr: absent(grc_nexus_database_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: warning
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus database backup metrics are missing"
+          description: "No database backup success metric is visible for 1 hour. Check the backup job and node_exporter textfile collector."
+          runbook: "docs/BACKUP_RESTORE.md"
+
+      # Object-storage backup baseline: stale after 26 hours. Change the
+      # expression to match the approved schedule and RPO.
+      - alert: GrcNexusObjectBackupStale
+        expr: time() - grc_nexus_object_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus object-storage backup is older than 26 hours"
+          description: "No successful encrypted object-storage backup has been recorded within the daily RPO baseline. Check the backup job, storage access, checksum sidecar and off-host copy."
+          runbook: "docs/BACKUP_RESTORE.md"
+
+      - alert: GrcNexusObjectBackupMetricsMissing
+        expr: absent(grc_nexus_object_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: warning
+          service: grc-nexus
+        annotations:
+          summary: "GRC Nexus object-storage backup metrics are missing"
+          description: "No object-storage backup success metric is visible for 1 hour. Check the backup job and node_exporter textfile collector."
+          runbook: "docs/BACKUP_RESTORE.md"
+
+  # Optional TLS expiry rules for the blackbox_exporter job in
+  # prometheus.yml.example. Uncomment after configuring the probe.
+  # - name: grc-nexus-tls
+  #   rules:
+  #     - alert: GrcNexusTlsCertificateExpiryWarning
+  #       expr: probe_ssl_earliest_cert_expiry{job="grc-nexus-tls"} - time() < 30 * 86400
+  #       for: 1h
+  #       labels:
+  #         severity: warning
+  #         service: grc-nexus
+  #       annotations:
+  #         summary: "GRC Nexus TLS certificate expires within 30 days"
+  #         description: "Renew the certificate and verify the chain, HSTS and staging/production endpoints."
+  #     - alert: GrcNexusTlsCertificateExpiryCritical
+  #       expr: probe_ssl_earliest_cert_expiry{job="grc-nexus-tls"} - time() < 7 * 86400
+  #       for: 15m
+  #       labels:
+  #         severity: critical
+  #         service: grc-nexus
+  #       annotations:
+  #         summary: "GRC Nexus TLS certificate expires within 7 days"
+  #         description: "Renew and deploy the certificate immediately; verify HTTPS and HSTS after the change."

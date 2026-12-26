@@ -69,6 +69,7 @@ async def test_unauthenticated_and_cross_tenant_access_is_denied(
         f"{base}/risks",
         f"{base}/evidence",
         f"{base}/documents",
+        f"{base}/quarantine",
         f"{base}/audits",
         f"{base}/actions",
         f"{base}/reports/dashboard",

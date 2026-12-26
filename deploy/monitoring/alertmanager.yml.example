@@ -1,0 +1,75 @@
+# GRC Nexus — Alertmanager routing example.
+# Replace placeholder receivers and URLs with the approved paging and ticket
+# integrations. Keep credentials in the secret manager or receiver environment,
+# never in this repository. This file is an example, not a provisioned route.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: grc-nexus-default
+  group_by:
+    - alertname
+    - service
+    - severity
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: grc-nexus-pager
+      continue: false
+      repeat_interval: 1h
+    - matchers:
+        - severity="warning"
+      receiver: grc-nexus-ticket
+      continue: false
+      repeat_interval: 4h
+
+receivers:
+  - name: grc-nexus-default
+    # Replace with the approved fallback receiver (webhook, email or chat).
+    webhook_configs:
+      - url: "https://alerts.example.invalid/grc-nexus/default"
+        send_resolved: true
+
+  - name: grc-nexus-pager
+    # Replace with the approved paging provider integration. A webhook is shown
+    # only as a structural example.
+    webhook_configs:
+      - url: "https://pager.example.invalid/grc-nexus/critical"
+        send_resolved: true
+        max_alerts: 0
+
+  - name: grc-nexus-ticket
+    # Replace with the approved ticket or chat integration.
+    webhook_configs:
+      - url: "https://tickets.example.invalid/grc-nexus/warning"
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="GrcNexusApiDown"
+    target_matchers:
+      - severity="warning"
+    equal:
+      - service
+  - source_matchers:
+      - alertname="GrcNexusDatabaseNotReady"
+    target_matchers:
+      - severity="warning"
+    equal:
+      - service
+  - source_matchers:
+      - alertname="GrcNexusDatabaseBackupStale"
+    target_matchers:
+      - alertname="GrcNexusDatabaseBackupMetricsMissing"
+    equal:
+      - service
+  - source_matchers:
+      - alertname="GrcNexusObjectBackupStale"
+    target_matchers:
+      - alertname="GrcNexusObjectBackupMetricsMissing"
+    equal:
+      - service

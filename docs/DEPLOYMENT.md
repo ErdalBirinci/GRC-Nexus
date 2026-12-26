@@ -110,7 +110,10 @@ to use the named `evidence_data` volume at `EVIDENCE_STORAGE_PATH` instead. Host
 defaults to the local filesystem adapter (`EVIDENCE_STORAGE_BACKEND=local`). Both profiles are for
 development and tests only; do not use real company evidence or documents. Local Compose uses
 `MALWARE_SCANNER_BACKEND=noop`, which records `scan_status=not_scanned`; set `clamav` and a
-reachable `CLAMAV_HOST` to scan uploads fail-closed. `EVIDENCE_MAX_UPLOAD_BYTES` defaults to 5 MiB.
+reachable `CLAMAV_HOST` to scan uploads fail-closed. Infected uploads are stored under the
+`quarantine/{tenant_id}/{id}` prefix in the same private storage backend and recorded in
+`quarantined_uploads`; include that prefix in storage access controls, backup and retention
+policy. `EVIDENCE_MAX_UPLOAD_BYTES` defaults to 5 MiB.
 
 The API docs are available on the API port. The web container's nginx configuration proxies only
 `/api/v1/*`, and its strict Content Security Policy applies to the web application. Direct API
@@ -239,9 +242,9 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `EVIDENCE_S3_ACCESS_KEY`, `EVIDENCE_S3_SECRET_KEY` | Local demo placeholders | S3 credentials; both required with `EVIDENCE_STORAGE_BACKEND=s3`; HTTPS endpoint required outside `local`/`test` |
 | `EVIDENCE_S3_REGION`, `EVIDENCE_S3_TIMEOUT_SECONDS` | `us-east-1`, `10` | SigV4 signing region and request timeout |
 | `EVIDENCE_MAX_UPLOAD_BYTES` | `5242880` | Maximum evidence and document version size (5 MiB) |
-| `MALWARE_SCANNER_BACKEND`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_SECONDS` | `noop`, `127.0.0.1`, `3310`, `10` | Malware scanning before evidence/document storage. `noop` records `not_scanned` and is rejected when `APP_ENV` is `staging` or `production`; ClamAV uses clamd INSTREAM and fails closed. |
+| `MALWARE_SCANNER_BACKEND`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_SECONDS` | `noop`, `127.0.0.1`, `3310`, `10` | Malware scanning before evidence/document storage. `noop` records `not_scanned` and is rejected when `APP_ENV` is `staging` or `production`; ClamAV uses clamd INSTREAM and fails closed. Infected files (422) go to the isolated quarantine prefix and register; scanner failures (503) store nothing. |
 | `AUTH_RATE_LIMIT_ENABLED`, `AUTH_RATE_LIMIT_MAX_REQUESTS`, `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `true`, `60`, `60` | PostgreSQL fixed-window limiter for OIDC login, invitation login, callback and session entry points. Must stay enabled outside `local`/`test`. |
-| `AUDIT_SHIPPING_ENABLED` | `false` | Emit safe audit event JSON fields on logger `grc_nexus.audit.ship` after the audit transaction commits. |
+| `AUDIT_SHIPPING_ENABLED` | `false` | Emit safe audit event JSON fields on logger `grc_nexus.audit.ship` after the audit transaction commits. Durable outbox/worker delivery to an independent append-only collector is designed in [ADR-009](decisions/ADR-009-independent-audit-log-store.md) and is not implemented; no shipper environment variables are active yet. |
 | `FORWARDED_ALLOW_IPS` | `*` in local Compose | Comma-separated reverse-proxy IPs trusted for `X-Forwarded-For` when uvicorn runs with proxy headers. Set to the edge proxy addresses outside local Compose so auth rate limiting uses the real client IP safely. |
 | `REPORT_EXPORT_DIR` | `./var/report-schedules` | Output directory for the scheduled report CLI; protect it as tenant data. |
 | `AI_ENABLED`, `AI_PROVIDER`, `AI_MODEL` | `false`, `disabled`, unset | Provider-neutral AI draft boundary. Keep disabled until a provider and governance approval exist. |
@@ -335,7 +338,9 @@ docker run -d --name grc-staging-web --network grc-staging \
 The synthetic seed refuses to run outside `local` and `test`. Provision each real staging
 organization with the operator CLI, using the admin database URL from the one-shot job environment
 (never from the runtime API service). It creates the organization, first administrator, default
-roles and an audit event in one transaction and refuses duplicate slugs or users:
+roles and an audit event in one transaction and refuses duplicate slugs or users. The first
+administrator receives the full migrated permission catalog; the Auditor and Member defaults match
+the seeded defaults (including `risk.accept` and `quarantine.read` for Auditor).
 
 ```bash
 uv run --no-sync python -m app.provision \
@@ -361,13 +366,22 @@ curl -fsS https://grc-staging.example.test/healthz
 curl -fsSI https://grc-staging.example.test/ | grep -i '^content-security-policy:'
 ```
 
-Set `STAGING_API_URL` (and optionally `EXPECTED_API_VERSION`) for `validate-staging.sh`; it checks
-required environment settings without printing secret values, confirms the new security settings
-(`MALWARE_SCANNER_BACKEND=clamav`, rate limiting enabled, audit shipping), and calls live/ready.
-Confirm liveness reports `0.7.0-rc.1`, readiness is `ready`, metrics include `alerts`, the
-Prometheus endpoint returns build/readiness/email counters, the web page loads over HTTPS, and an
-OIDC test user can sign in. Review `docs/OPERATIONS.md` for monitoring and rollback steps. Record
-the results and any exceptions in the change ticket.
+Set `STAGING_API_URL`, `STAGING_WEB_URL` (defaults to `APP_PUBLIC_URL`) and optionally
+`EXPECTED_API_VERSION` for `validate-staging.sh`; it checks required environment settings without
+printing secret values, confirms the new security settings (`MALWARE_SCANNER_BACKEND=clamav`,
+rate limiting enabled, audit shipping), and verifies live/ready, API security headers and HSTS,
+disabled `/api/docs` and OpenAPI schema, `/health/metrics`, Prometheus build/readiness, the
+unauthenticated session gate, the OIDC login redirect with a secure HttpOnly transaction cookie,
+web `/healthz`, and web CSP/baseline security headers. The login check sends no credentials but
+creates one short-lived login transaction and counts toward the login rate limit. Confirm
+liveness reports `0.7.0-rc.1`, readiness is `ready`, metrics include `alerts`, the Prometheus
+endpoint returns build/readiness/email counters, the web page loads over HTTPS, and an OIDC test
+user can sign in. Review `docs/OPERATIONS.md` for monitoring and rollback steps. Record the results
+and any exceptions in the change ticket. Before staging sign-off, also render the examples in
+`deploy/monitoring/` in the staging monitoring environment, test alert delivery, and rehearse the
+encrypted backup and restore drills against staging PostgreSQL/object storage using staging-owned
+keys and an isolated restore target. These checks require the real staging environment and
+provider configuration; the repository does not include a provisioned staging environment.
 
 ### 4.3 Production profile (gated)
 
@@ -380,16 +394,20 @@ accepted by the accountable security, privacy, operations and change owners. At 
 - ClamAV signature-update operations and an approved upload/quarantine review on top of the shipped fail-closed scanner gate (KL-02).
 - Production OIDC, SMTP/domain authentication, secret manager, private S3 bucket and key rotation
   (KL-03, KL-07, KL-09).
-- Production backup schedule, RPO/RTO, off-host encrypted backups and a rehearsed restore into an
-  isolated environment (KL-04).
-- TLS termination, HSTS, network restrictions and production monitoring/log forwarding (KL-06,
-  KL-08, KL-15).
+- Production backup schedule, approved RPO/RTO, secret-managed encryption keys, off-host encrypted
+  database and object-storage backups, monitoring of backup age and a rehearsed restore into an
+  isolated environment (KL-04, KL-09). Repository backup/drill scripts and examples exist but do
+  not provision the schedule, keys, destination or isolated target.
+- TLS termination, HSTS, network restrictions, production monitoring/log backend, backup-age
+  alert delivery, paging/ticket routing and independent log forwarding (KL-06, KL-08, KL-15).
+  `deploy/monitoring/` contains examples only; credentials, receivers and environment validation
+  remain deployment tasks.
 - Controlled access to the operator tenant provisioning CLI and admin database URL (KL-17).
 - Approval of the disabled-by-default AI boundary and any future provider, plus shipping audit events to an append-only external store (KL-18, KL-19).
 - Current clean dependency, secret, static-analysis and container scans with SBOMs for the release
   tag, plus human security review.
 - Rollback plan with the previous image tag and database rollback or restore plan rehearsed in
-  staging.
+  staging, including measured recovery time against the approved RTO.
 
 ## 5. Container notes
 
@@ -416,23 +434,27 @@ profile templates, monitoring baseline, user/admin documentation and an accessib
 
 Phase 8 added PostgreSQL-backed auth rate limiting, ClamAV-compatible fail-closed upload scanning,
 optional structured audit shipping, operator tenant provisioning, a Prometheus health endpoint,
-the asset register with risk acceptance, in-app notifications and approvals, PDF and scheduled
-exports, vendor risk, the disabled-by-default AI draft boundary, and accessible screens for the
-new modules.
+encrypted/off-host-capable database and object-storage backup scripts with restore drills and
+Prometheus backup metrics, monitoring configuration examples under `deploy/monitoring/`, the asset
+register with risk acceptance, in-app notifications and approvals, PDF and scheduled exports,
+vendor risk, the disabled-by-default AI draft boundary, and accessible screens for the new modules.
 
 Before any production decision, still complete at least:
 
 - Edge anomaly monitoring/WAF tuning and ClamAV signature operations on top of the shipped limiter and scanner gate.
-- Upload/quarantine review for real evidence and documents.
+- Upload/quarantine review for real evidence and documents, including retention/expiry for the
+  quarantine prefix and export of quarantine decisions to the independent audit store.
 - Production identity-provider, SMTP/sending-domain and bounce setup, secret management and key
   rotation; provider-specific tests in staging.
 - Private production object storage (pre-created private bucket, least-privilege IAM, TLS endpoint,
   encryption and backup) and an approved production database role provisioning procedure.
 - Tenant provisioning and administrator onboarding for real organizations.
-- Production backup schedule, RPO/RTO, off-host encrypted backups and a restore rehearsal in an
-  isolated production-like environment, including object storage.
-- TLS termination, HSTS, network restrictions, production monitoring, paging and independent log
-  forwarding.
+- Production backup schedule, approved RPO/RTO, key management, off-host encrypted backups and a
+  restore rehearsal in an isolated production-like environment, including object storage
+  (repository scripts and drills exist; real environment and credentials are required).
+- TLS termination, HSTS, network restrictions, production monitoring/log backend, paging and
+  independent log forwarding (repository examples exist; receivers, credentials and alert-delivery
+  testing are required in the target environment).
 - Manual accessibility testing with assistive technology and a formal review where required.
 - No untriaged critical or high findings in dependency, static-analysis, secret or container scans
   for the release tag; human security review and organizational approval for the target environment.

@@ -124,8 +124,9 @@ S3-compatible Compose profile (Silo, a MinIO-compatible community fork, because 
 history and approval workflow; computed review-due indicators (`not_set`, `scheduled`,
 `due_soon`, `overdue`, `not_applicable`); an honest `scan_status` of `not_scanned` on every
 version; permissions, RLS, audit events, seed grants; and `/evidence` and `/documents` pages.
-Malware scanning/quarantine, multiple control/requirement links and evidence-to-audit links are
-deferred (audit links need Phase 5 audit records).
+Multiple control/requirement links and evidence-to-audit links are deferred (audit links need
+Phase 5 audit records). Follow-up security work later added fail-closed scanning and the manual
+upload quarantine flow (ADR-008).
 
 **Goal:** Securely manage evidence and controlled document metadata.
 
@@ -254,10 +255,12 @@ Acceptance criteria:
 ## 9.1 Phase 8 extensions (implemented)
 
 After the 0.7.0-rc.1 candidate, the following post-Phase-6 next steps were implemented with
-migrations `0018`–`0022` and tests:
+migrations `0018`–`0023` and tests:
 
-1. Real-data security gates: PostgreSQL-backed auth rate limiting, ClamAV-compatible fail-closed
-   upload scanning, optional structured audit shipping.
+1. Real-data security gates: PostgreSQL-backed auth rate limiting (including logout), ClamAV-
+   compatible fail-closed upload scanning, manual quarantine register/purge flow (ADR-008), and
+   optional structured audit shipping. Independent append-only audit-log shipping is designed in
+   ADR-009 and remains to be implemented.
 2. Operator tenant provisioning CLI (`python -m app.provision`) and staging validation script.
 3. Backup script with checksum/retention and a Prometheus health metrics endpoint.
 4. Asset register linked to risks, plus risk-acceptance approval workflow.
@@ -267,6 +270,22 @@ migrations `0018`–`0022` and tests:
 8. Vendor risk register with assessments.
 9. Provider-neutral AI draft boundary, disabled by default, with permission-aware retrieval,
    citations, draft-only storage and no autonomous changes.
+
+For item 2, operator tenant provisioning and the staging preflight script are implemented; the
+provisioned default role grants match seeded defaults and RLS coverage verifies the runtime role.
+The live staging run with real OIDC, SMTP, S3, secret management and TLS remains a deployment task
+because no target staging environment or provider credentials exist in this repository.
+
+For item 3, database and object-storage backup scripts now cover GPG encryption, SHA-256
+verification, local retention, rclone off-host copies (encrypted only), Prometheus textfile
+metrics and disposable restore drills for fresh dumps and existing encrypted/plain files. Example
+Prometheus scrape/alert rules, Alertmanager routing and Promtail log shipping are in
+`deploy/monitoring/`, and the RPO/RTO worksheet and rollback runbook are in
+[BACKUP_RESTORE.md](BACKUP_RESTORE.md) and [OPERATIONS.md](OPERATIONS.md). The scripts, drills,
+metrics and examples are tested locally, but the approved RPO/RTO, production schedules, key
+custody/rotation, real off-host or S3 destinations, monitoring/log backends, receiver credentials
+and paging, isolated production-like restore rehearsal and real rollback rehearsal require the
+target environment.
 
 Remaining production gates are tracked in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 

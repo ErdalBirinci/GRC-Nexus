@@ -304,14 +304,25 @@ Phase 4 implements `evidence_items`, `evidence_versions`, `documents` and `docum
 (migrations `0014_evidence_management` and `0015_documents`). Phase 5 adds `audits`,
 `audit_controls`, `audit_tests`, `findings`, `actions`, `action_comments` and
 `action_evidence_links` (migration `0016_audits_actions`). Multiple control/requirement links,
-separate evidence-to-audit link tables and separate quarantine storage are deferred;
+separate evidence-to-audit link tables are deferred;
 `scan_status` records `not_scanned` with the local/test `noop` scanner and `clean` after a
-successful ClamAV scan. Audit tests and actions reference `evidence_items` directly through
+successful ClamAV scan. Infected uploads never enter the version tables: migration
+`0023_upload_quarantine` adds the tenant-scoped, forced-RLS `quarantined_uploads` register with
+an isolated storage key (`quarantine/{tenant_id}/{id}`), status (`quarantined`/`purged`) and
+audited list/purge endpoints. Audit tests and actions reference `evidence_items` directly through
 tenant-scoped composite foreign keys. Phase 6 adds no tables: migration `0017_reporting` adds the
 `report.read` and `report.export` permission catalog entries and grants them to the seeded
 Organization Administrator and Auditor roles (not the default Member role). Dashboard KPIs,
 drill-downs, CSV/PDF exports and report schedules read the existing tables under tenant context
-and PostgreSQL RLS; later migrations extend the schema through `0022_vendors_ai`.
+and PostgreSQL RLS; later migrations extend the schema through `0023_upload_quarantine`.
+
+**quarantined_uploads** (implemented, migration `0023_upload_quarantine`)
+- id (UUID, PK), tenant_id (FK organizations, RLS-scoped)
+- source_type (`evidence`, `document`), source_id (UUID of the rejected source record)
+- filename, content_type, size_bytes, sha256, nullable scanner signature
+- storage_key (unique `quarantine/{tenant_id}/{id}`), status (`quarantined`, `purged`)
+- uploaded_by_membership_id; created_at, updated_at; purged_at, purged_by_membership_id
+- application role has SELECT/INSERT/UPDATE only; purge deletes the blob and keeps the row.
 
 **evidence_items** (implemented)
 - id (UUID, PK), tenant_id (FK organizations, RLS-scoped)
