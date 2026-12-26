@@ -12,6 +12,18 @@ export const evidenceStatuses = [
 ] as const;
 export type EvidenceStatus = (typeof evidenceStatuses)[number];
 
+export const scanStatuses = ["not_scanned", "clean", "infected", "scan_failed"] as const;
+export type ScanStatus = (typeof scanStatuses)[number];
+
+export const reviewStates = [
+  "not_set",
+  "scheduled",
+  "due_soon",
+  "overdue",
+  "not_applicable",
+] as const;
+export type ReviewState = (typeof reviewStates)[number];
+
 export interface EvidenceVersion {
   id: string;
   version_number: number;
@@ -19,6 +31,7 @@ export interface EvidenceVersion {
   content_type: string;
   size_bytes: number;
   sha256: string;
+  scan_status: ScanStatus;
   uploaded_by_membership_id: string;
   uploaded_at: string;
 }
@@ -30,6 +43,7 @@ export interface EvidenceItem {
   source: string | null;
   collected_on: string | null;
   review_due_on: string | null;
+  review_state: ReviewState;
   status: EvidenceStatus;
   owner_membership_id: string;
   owner_display_name: string;
@@ -91,6 +105,7 @@ function parseVersion(value: unknown): EvidenceVersion {
     content_type: parser.string(record, "content_type"),
     size_bytes: parser.number(record, "size_bytes"),
     sha256: parser.string(record, "sha256"),
+    scan_status: oneOf(record.scan_status, scanStatuses),
     uploaded_by_membership_id: parser.string(record, "uploaded_by_membership_id"),
     uploaded_at: parser.string(record, "uploaded_at"),
   };
@@ -108,6 +123,7 @@ function parseEvidence(value: unknown): EvidenceItem {
     source: parser.nullableString(record, "source"),
     collected_on: parser.nullableString(record, "collected_on"),
     review_due_on: parser.nullableString(record, "review_due_on"),
+    review_state: oneOf(record.review_state, reviewStates),
     status: oneOf(record.status, evidenceStatuses),
     owner_membership_id: parser.string(record, "owner_membership_id"),
     owner_display_name: parser.string(record, "owner_display_name"),

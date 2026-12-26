@@ -1,19 +1,48 @@
-"""Private object storage abstraction for evidence files."""
+"""Private object storage adapters for evidence and document files."""
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import os
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+from app.core.config import Settings, StorageBackend
 
 
 class EvidenceStorage(Protocol):
+    """Private object store used for evidence and controlled document files."""
+
     async def put(self, key: str, data: bytes) -> None: ...
 
     async def get(self, key: str) -> bytes: ...
 
     async def delete(self, key: str) -> None: ...
+
+    async def aclose(self) -> None: ...
+
+
+class StorageError(RuntimeError):
+    """Raised when an object store request fails or returns an unexpected status."""
+
+
+def validate_storage_key(key: str) -> None:
+    """Reject empty, absolute, traversing or control-character storage keys."""
+
+    if (
+        not key
+        or key.startswith("/")
+        or "\\" in key
+        or any(ord(character) < 32 or ord(character) == 127 for character in key)
+        or any(segment in {"", ".", ".."} for segment in key.split("/"))
+    ):
+        raise ValueError("Storage key is not valid.")
 
 
 class LocalEvidenceStorage:
@@ -27,6 +56,7 @@ class LocalEvidenceStorage:
         self._root = Path(root).expanduser().resolve()
 
     def _resolve(self, key: str) -> Path:
+        validate_storage_key(key)
         candidate = (self._root / key).resolve()
         try:
             candidate.relative_to(self._root)
@@ -72,3 +102,153 @@ class LocalEvidenceStorage:
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._delete_sync, key)
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _hmac_sha256(key: bytes, message: str) -> bytes:
+    return hmac.new(key, message.encode("utf-8"), hashlib.sha256).digest()
+
+
+class S3EvidenceStorage:
+    """Private S3-compatible object storage using path-style requests and SigV4.
+
+    The bucket must stay private. The adapter never generates public URLs; the API
+    authorizes the download and streams the object through the backend.
+    """
+
+    def __init__(
+        self,
+        *,
+        endpoint_url: str,
+        bucket: str,
+        access_key: str,
+        secret_key: str,
+        region: str = "us-east-1",
+        timeout_seconds: float = 10.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        parsed = urlsplit(endpoint_url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError(
+                "The S3 endpoint must be an http(s) URL without path, query, "
+                "credentials or fragment."
+            )
+        self._endpoint = endpoint_url.rstrip("/")
+        self._host = parsed.netloc
+        self._bucket = bucket
+        self._access_key = access_key
+        self._secret_key = secret_key
+        self._region = region
+        self._client = httpx.AsyncClient(
+            timeout=timeout_seconds,
+            follow_redirects=False,
+            transport=transport,
+        )
+
+    def _canonical_uri(self, key: str) -> str:
+        validate_storage_key(key)
+        return f"/{quote(self._bucket, safe='')}/{quote(key, safe='/')}"
+
+    def _sign_headers(self, method: str, canonical_uri: str, payload: bytes) -> dict[str, str]:
+        now = datetime.now(UTC)
+        amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+        date_stamp = now.strftime("%Y%m%d")
+        payload_hash = hashlib.sha256(payload).hexdigest()
+        canonical_headers = (
+            f"host:{self._host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+        )
+        signed_headers = "host;x-amz-content-sha256;x-amz-date"
+        canonical_request = "\n".join(
+            [method, canonical_uri, "", canonical_headers, signed_headers, payload_hash]
+        )
+        scope = f"{date_stamp}/{self._region}/s3/aws4_request"
+        string_to_sign = "\n".join(
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                scope,
+                hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+            ]
+        )
+        date_key = _hmac_sha256(("AWS4" + self._secret_key).encode("utf-8"), date_stamp)
+        region_key = _hmac_sha256(date_key, self._region)
+        service_key = _hmac_sha256(region_key, "s3")
+        signing_key = _hmac_sha256(service_key, "aws4_request")
+        signature = hmac.new(
+            signing_key, string_to_sign.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        authorization = (
+            f"AWS4-HMAC-SHA256 Credential={self._access_key}/{scope}, "
+            f"SignedHeaders={signed_headers}, Signature={signature}"
+        )
+        return {
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": authorization,
+        }
+
+    async def _request(self, method: str, key: str, payload: bytes = b"") -> httpx.Response:
+        canonical_uri = self._canonical_uri(key)
+        headers = self._sign_headers(method, canonical_uri, payload)
+        try:
+            return await self._client.request(
+                method,
+                f"{self._endpoint}{canonical_uri}",
+                headers=headers,
+                content=payload if method == "PUT" else None,
+            )
+        except httpx.HTTPError as exc:
+            raise StorageError("The object storage request failed.") from exc
+
+    async def put(self, key: str, data: bytes) -> None:
+        response = await self._request("PUT", key, data)
+        if response.status_code not in {200, 201, 204}:
+            raise StorageError(f"Object storage upload failed with HTTP {response.status_code}.")
+
+    async def get(self, key: str) -> bytes:
+        response = await self._request("GET", key)
+        if response.status_code == 404:
+            raise FileNotFoundError(key)
+        if response.status_code != 200:
+            raise StorageError(f"Object storage download failed with HTTP {response.status_code}.")
+        return response.content
+
+    async def delete(self, key: str) -> None:
+        response = await self._request("DELETE", key)
+        if response.status_code not in {200, 202, 204, 404}:
+            raise StorageError(f"Object storage delete failed with HTTP {response.status_code}.")
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+def create_storage(settings: Settings) -> EvidenceStorage:
+    """Build the configured private storage adapter."""
+
+    if settings.evidence_storage_backend is StorageBackend.S3:
+        if (
+            settings.evidence_s3_endpoint_url is None
+            or settings.evidence_s3_bucket is None
+            or settings.evidence_s3_access_key is None
+            or settings.evidence_s3_secret_key is None
+        ):
+            raise ValueError("S3 storage settings are incomplete.")
+        return S3EvidenceStorage(
+            endpoint_url=settings.evidence_s3_endpoint_url,
+            bucket=settings.evidence_s3_bucket,
+            access_key=settings.evidence_s3_access_key,
+            secret_key=settings.evidence_s3_secret_key.get_secret_value(),
+            region=settings.evidence_s3_region,
+            timeout_seconds=settings.evidence_s3_timeout_seconds,
+        )
+    return LocalEvidenceStorage(settings.evidence_storage_path)

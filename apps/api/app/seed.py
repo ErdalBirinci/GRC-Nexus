@@ -21,6 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import AppEnvironment, Settings, get_settings
 from app.core.database import create_engine, create_session_factory
+from app.modules.audits.models import (
+    Action,
+    ActionComment,
+    Audit,
+    AuditControl,
+    AuditTest,
+    Finding,
+)
 from app.modules.identity.models import (
     MembershipRole,
     OrganizationMembership,
@@ -391,6 +399,139 @@ PHASE4_ROLE_PERMISSION_GRANTS = {
     "Member": (),
 }
 
+PHASE4_DOCUMENT_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": ("document.read", "document.manage", "document.approve"),
+    "Auditor": ("document.read", "document.approve"),
+    "Member": ("document.read",),
+}
+
+PHASE5_ROLE_PERMISSION_GRANTS = {
+    "Organization Administrator": (
+        "audit_program.read",
+        "audit_program.manage",
+        "finding.close",
+        "action.read",
+        "action.manage",
+    ),
+    "Auditor": (
+        "audit_program.read",
+        "audit_program.manage",
+        "finding.close",
+        "action.read",
+    ),
+    "Member": ("action.read", "action.manage"),
+}
+
+AUDIT_SPECS = (
+    (
+        "acme",
+        "ACME-AUD-001",
+        "Synthetic access and backup audit",
+        "internal",
+        "Synthetic scope: access review and backup monitoring controls.",
+        "Synthetic criteria: internal control baseline 2026.1.",
+        "dev-acme-auditor",
+        date(2027, 2, 1),
+        date(2027, 2, 15),
+        "in_progress",
+    ),
+    (
+        "globex",
+        "GLX-AUD-001",
+        "Synthetic incident response audit",
+        "internal",
+        "Synthetic scope: incident response exercise control.",
+        "Synthetic criteria: internal control baseline 2026.1.",
+        "dev-globex-admin",
+        date(2027, 3, 1),
+        date(2027, 3, 10),
+        "planned",
+    ),
+)
+
+AUDIT_CONTROL_SPECS = (
+    (
+        "acme",
+        "ACME-AUD-001",
+        "ACME-CTL-001",
+        "passed",
+        "Synthetic access review record sample reviewed.",
+    ),
+    (
+        "acme",
+        "ACME-AUD-001",
+        "ACME-CTL-002",
+        "failed",
+        "Synthetic backup monitoring test failed.",
+    ),
+    ("globex", "GLX-AUD-001", "GLX-CTL-001", "not_tested", None),
+)
+
+AUDIT_TEST_SPECS = (
+    (
+        "acme",
+        "ACME-AUD-001",
+        "ACME-CTL-001",
+        "Confirm quarterly access reviews are complete",
+        "Inspect the synthetic access review record for the last quarter.",
+        "pass",
+        "dev-acme-auditor",
+        datetime(2027, 2, 5, 10, 0, tzinfo=UTC),
+        "Synthetic access review sample is complete.",
+    ),
+    (
+        "acme",
+        "ACME-AUD-001",
+        "ACME-CTL-002",
+        "Confirm backup monitoring covers failed jobs",
+        "Inspect the synthetic backup monitoring configuration.",
+        "fail",
+        "dev-acme-auditor",
+        datetime(2027, 2, 6, 11, 0, tzinfo=UTC),
+        "No synthetic alert is configured for failed jobs.",
+    ),
+)
+
+FINDING_SPECS = (
+    (
+        "acme",
+        "ACME-FND-001",
+        "ACME-AUD-001",
+        "ACME-CTL-002",
+        "Backup failure alerts are missing",
+        "Synthetic finding: failed backup jobs do not raise an alert.",
+        "high",
+        "Monitoring configuration does not include failed job alerts.",
+        "dev-acme-member",
+        date(2027, 3, 31),
+        "open",
+    ),
+)
+
+ACTION_SPECS = (
+    (
+        "acme",
+        "ACT-0001",
+        "Configure synthetic backup failure alert",
+        "Add a synthetic alert for failed backup jobs and document the test.",
+        "ACME-FND-001",
+        "dev-acme-member",
+        "high",
+        "open",
+        25,
+        date(2027, 3, 15),
+    ),
+)
+
+ACTION_COMMENT_SPECS = (
+    (
+        "acme",
+        "ACT-0001",
+        "dev-acme-member",
+        "Drafted the synthetic alert rule and scheduled a test window.",
+    ),
+)
+
 
 def _phase1_records() -> tuple[dict[str, object], ...]:
     records: list[dict[str, object]] = []
@@ -629,6 +770,151 @@ def _phase4_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase4_document_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE4_DOCUMENT_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    return tuple(records)
+
+
+def _phase5_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for role_name, codes in PHASE5_ROLE_PERMISSION_GRANTS.items():
+        for code in codes:
+            records.append({"kind": "role_permission_grant", "role": role_name, "permission": code})
+    for (
+        org_key,
+        audit_code,
+        title,
+        audit_type,
+        scope,
+        criteria,
+        lead_subject,
+        planned_start,
+        planned_end,
+        status,
+    ) in AUDIT_SPECS:
+        records.append(
+            {
+                "kind": "audit",
+                "organization": org_key,
+                "audit_code": audit_code,
+                "title": title,
+                "audit_type": audit_type,
+                "scope": scope,
+                "criteria": criteria,
+                "lead_auditor": lead_subject,
+                "planned_start": planned_start.isoformat(),
+                "planned_end": planned_end.isoformat(),
+                "status": status,
+            }
+        )
+    for org_key, audit_code, control_code, test_status, notes in AUDIT_CONTROL_SPECS:
+        records.append(
+            {
+                "kind": "audit_control",
+                "organization": org_key,
+                "audit_code": audit_code,
+                "control_code": control_code,
+                "test_status": test_status,
+                "notes": notes,
+            }
+        )
+    for (
+        org_key,
+        audit_code,
+        control_code,
+        objective,
+        procedure,
+        result,
+        tester_subject,
+        tested_at,
+        notes,
+    ) in AUDIT_TEST_SPECS:
+        records.append(
+            {
+                "kind": "audit_test",
+                "organization": org_key,
+                "audit_code": audit_code,
+                "control_code": control_code,
+                "objective": objective,
+                "procedure": procedure,
+                "result": result,
+                "tester": tester_subject,
+                "tested_at": tested_at.isoformat(),
+                "notes": notes,
+            }
+        )
+    for (
+        org_key,
+        finding_code,
+        audit_code,
+        control_code,
+        title,
+        description,
+        severity,
+        root_cause,
+        owner_subject,
+        due_date,
+        status,
+    ) in FINDING_SPECS:
+        records.append(
+            {
+                "kind": "finding",
+                "organization": org_key,
+                "finding_code": finding_code,
+                "audit_code": audit_code,
+                "control_code": control_code,
+                "title": title,
+                "description": description,
+                "severity": severity,
+                "root_cause": root_cause,
+                "owner": owner_subject,
+                "due_date": due_date.isoformat(),
+                "status": status,
+            }
+        )
+    for (
+        org_key,
+        action_code,
+        title,
+        description,
+        finding_code,
+        owner_subject,
+        priority,
+        status,
+        progress_percent,
+        due_date,
+    ) in ACTION_SPECS:
+        records.append(
+            {
+                "kind": "action",
+                "organization": org_key,
+                "action_code": action_code,
+                "title": title,
+                "description": description,
+                "finding_code": finding_code,
+                "owner": owner_subject,
+                "priority": priority,
+                "status": status,
+                "progress_percent": progress_percent,
+                "due_date": due_date.isoformat(),
+            }
+        )
+    for org_key, action_code, author_subject, comment in ACTION_COMMENT_SPECS:
+        records.append(
+            {
+                "kind": "action_comment",
+                "organization": org_key,
+                "action_code": action_code,
+                "author": author_subject,
+                "comment": comment,
+            }
+        )
+    return tuple(records)
+
+
 @dataclass(frozen=True)
 class SeedManifest:
     name: str
@@ -680,12 +966,26 @@ PHASE4_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase4_records(),
 )
+PHASE4_DOCUMENT_ACCESS_SEED = SeedManifest(
+    name="phase4-document-access",
+    version="phase4.2",
+    synthetic_only=True,
+    records=_phase4_document_records(),
+)
+PHASE5_DEMO_SEED = SeedManifest(
+    name="phase5-audits-actions-demo",
+    version="phase5.1",
+    synthetic_only=True,
+    records=_phase5_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
     PHASE2_DEMO_SEED,
     PHASE3_DEMO_SEED,
     PHASE4_DEMO_SEED,
+    PHASE4_DOCUMENT_ACCESS_SEED,
+    PHASE5_DEMO_SEED,
 )
 
 
@@ -1156,6 +1456,243 @@ async def _apply_phase4_demo(session: AsyncSession) -> int:
     return created
 
 
+async def _apply_phase4_document_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = list(await session.scalars(select(Organization.id)))
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_id in organization_ids:
+        for role_name, codes in PHASE4_DOCUMENT_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(
+                    f"Default role {role_name!r} is missing for organization {org_id}."
+                )
+            for code in codes:
+                if code not in permission_ids:
+                    raise RuntimeError(f"Permission {code!r} is missing. Run migrations first.")
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
+async def _apply_phase5_demo(session: AsyncSession) -> int:
+    created = 0
+    organization_ids = {
+        key: _seed_uuid(f"organization:{slug}") for key, _, slug in ORGANIZATION_SPECS
+    }
+
+    audits: dict[tuple[str, str], Audit] = {}
+    for (
+        org_key,
+        audit_code,
+        title,
+        audit_type,
+        scope,
+        criteria,
+        lead_subject,
+        planned_start,
+        planned_end,
+        status,
+    ) in AUDIT_SPECS:
+        audit = Audit(
+            id=_seed_uuid(f"phase5:audit:{org_key}:{audit_code}"),
+            tenant_id=organization_ids[org_key],
+            audit_code=audit_code,
+            title=title,
+            audit_type=audit_type,
+            scope=scope,
+            criteria=criteria,
+            lead_auditor_membership_id=_seed_uuid(f"membership:{org_key}:{lead_subject}"),
+            planned_start=planned_start,
+            planned_end=planned_end,
+            status=status,
+        )
+        session.add(audit)
+        audits[(org_key, audit_code)] = audit
+        created += 1
+    await session.flush()
+
+    for org_key, audit_code, control_code, test_status, notes in AUDIT_CONTROL_SPECS:
+        session.add(
+            AuditControl(
+                id=_seed_uuid(f"phase5:audit_control:{org_key}:{audit_code}:{control_code}"),
+                tenant_id=organization_ids[org_key],
+                audit_id=audits[(org_key, audit_code)].id,
+                control_id=_seed_uuid(f"phase2:control:{org_key}:{control_code}"),
+                test_status=test_status,
+                notes=notes,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    for (
+        org_key,
+        audit_code,
+        control_code,
+        objective,
+        procedure,
+        result,
+        tester_subject,
+        tested_at,
+        notes,
+    ) in AUDIT_TEST_SPECS:
+        tested = result != "not_tested"
+        session.add(
+            AuditTest(
+                id=_seed_uuid(f"phase5:audit_test:{org_key}:{audit_code}:{control_code}"),
+                tenant_id=organization_ids[org_key],
+                audit_id=audits[(org_key, audit_code)].id,
+                control_id=_seed_uuid(f"phase2:control:{org_key}:{control_code}"),
+                test_objective=objective,
+                test_procedure=procedure,
+                result=result,
+                tested_by_membership_id=(
+                    _seed_uuid(f"membership:{org_key}:{tester_subject}") if tested else None
+                ),
+                tested_at=tested_at if tested else None,
+                notes=notes,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    findings: dict[tuple[str, str], Finding] = {}
+    for (
+        org_key,
+        finding_code,
+        audit_code,
+        control_code,
+        title,
+        description,
+        severity,
+        root_cause,
+        owner_subject,
+        due_date,
+        status,
+    ) in FINDING_SPECS:
+        finding = Finding(
+            id=_seed_uuid(f"phase5:finding:{org_key}:{finding_code}"),
+            tenant_id=organization_ids[org_key],
+            finding_code=finding_code,
+            audit_id=audits[(org_key, audit_code)].id,
+            control_id=_seed_uuid(f"phase2:control:{org_key}:{control_code}"),
+            title=title,
+            description=description,
+            severity=severity,
+            root_cause=root_cause,
+            owner_membership_id=_seed_uuid(f"membership:{org_key}:{owner_subject}"),
+            due_date=due_date,
+            status=status,
+        )
+        session.add(finding)
+        findings[(org_key, finding_code)] = finding
+        created += 1
+    await session.flush()
+
+    actions: dict[tuple[str, str], Action] = {}
+    for (
+        org_key,
+        action_code,
+        title,
+        description,
+        finding_code,
+        owner_subject,
+        priority,
+        status,
+        progress_percent,
+        due_date,
+    ) in ACTION_SPECS:
+        action = Action(
+            id=_seed_uuid(f"phase5:action:{org_key}:{action_code}"),
+            tenant_id=organization_ids[org_key],
+            action_code=action_code,
+            title=title,
+            description=description,
+            source_type="finding",
+            finding_id=findings[(org_key, finding_code)].id,
+            owner_membership_id=_seed_uuid(f"membership:{org_key}:{owner_subject}"),
+            priority=priority,
+            status=status,
+            progress_percent=progress_percent,
+            due_date=due_date,
+        )
+        session.add(action)
+        actions[(org_key, action_code)] = action
+        created += 1
+    await session.flush()
+
+    for org_key, action_code, author_subject, comment in ACTION_COMMENT_SPECS:
+        session.add(
+            ActionComment(
+                id=_seed_uuid(f"phase5:action_comment:{org_key}:{action_code}:1"),
+                tenant_id=organization_ids[org_key],
+                action_id=actions[(org_key, action_code)].id,
+                author_membership_id=_seed_uuid(f"membership:{org_key}:{author_subject}"),
+                comment=comment,
+            )
+        )
+        created += 1
+    await session.flush()
+
+    permission_ids = {
+        code: permission_id
+        for permission_id, code in (
+            await session.execute(select(Permission.id, Permission.code))
+        ).all()
+    }
+    for org_key, org_id in organization_ids.items():
+        for role_name, codes in PHASE5_ROLE_PERMISSION_GRANTS.items():
+            role = await session.scalar(
+                select(Role).where(Role.tenant_id == org_id, Role.name == role_name)
+            )
+            if role is None:
+                raise RuntimeError(f"Default role {role_name!r} is missing for {org_key}.")
+            for code in codes:
+                if code not in permission_ids:
+                    raise RuntimeError(f"Permission {code!r} is missing. Run migrations first.")
+                existing = await session.scalar(
+                    select(RolePermission.role_id).where(
+                        RolePermission.role_id == role.id,
+                        RolePermission.permission_id == permission_ids[code],
+                    )
+                )
+                if existing is not None:
+                    continue
+                session.add(
+                    RolePermission(
+                        tenant_id=org_id,
+                        role_id=role.id,
+                        permission_id=permission_ids[code],
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
 SeedApplier = Callable[[AsyncSession], Awaitable[int]]
 _SEED_APPLIERS: dict[str, SeedApplier] = {
     FOUNDATION_SEED.name: _apply_foundation,
@@ -1163,6 +1700,8 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE2_DEMO_SEED.name: _apply_phase2_demo,
     PHASE3_DEMO_SEED.name: _apply_phase3_demo,
     PHASE4_DEMO_SEED.name: _apply_phase4_demo,
+    PHASE4_DOCUMENT_ACCESS_SEED.name: _apply_phase4_document_demo,
+    PHASE5_DEMO_SEED.name: _apply_phase5_demo,
 }
 
 

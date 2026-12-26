@@ -20,7 +20,7 @@ from app.core.email import SmtpEmailSender
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
-from app.core.storage import LocalEvidenceStorage
+from app.core.storage import create_storage
 from app.modules.identity.bounce_inbox import ImapBounceInbox
 from app.modules.identity.bounce_ingestion import BounceIngestionWorker
 from app.modules.identity.invitation_email_worker import InvitationEmailWorker
@@ -37,7 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     session_factory = create_session_factory(engine)
     email_sender = SmtpEmailSender(app_settings)
     invitation_email_worker = InvitationEmailWorker(session_factory, email_sender, app_settings)
-    evidence_storage = LocalEvidenceStorage(app_settings.evidence_storage_path)
+    evidence_storage = create_storage(app_settings)
     bounce_inbox = ImapBounceInbox(app_settings) if app_settings.bounce_inbox_host else None
     bounce_ingestion_worker = (
         BounceIngestionWorker(session_factory, bounce_inbox, app_settings)
@@ -77,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await bounce_task
             if bounce_inbox is not None:
                 await bounce_inbox.aclose()
+            await evidence_storage.aclose()
             await email_sender.aclose()
             if oidc_client is not None:
                 await oidc_client.aclose()
@@ -87,9 +88,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title=app_settings.app_name,
         version=app_settings.app_version,
         description=(
-            "GRC Nexus API. Phase 1 tenant foundation and Phase 2 ISMS catalog, "
-            "controls, assessments and Statement of Applicability with PostgreSQL "
-            "row-level security."
+            "GRC Nexus API. Phase 1 tenant foundation, Phase 2 ISMS catalog, controls and "
+            "Statement of Applicability, Phase 3 risk management, Phase 4 evidence and "
+            "controlled documents, and Phase 5 audits, findings and corrective actions with "
+            "PostgreSQL row-level security."
         ),
         docs_url="/api/docs" if docs_enabled else None,
         redoc_url="/api/redoc" if docs_enabled else None,
@@ -123,6 +125,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             {
                 "name": "evidence",
                 "description": "Private evidence metadata, versions, downloads and reviews.",
+            },
+            {
+                "name": "documents",
+                "description": "Controlled document register, versions, approvals and downloads.",
+            },
+            {
+                "name": "audits",
+                "description": "Audit plans, control tests, findings and corrective actions.",
             },
         ],
     )

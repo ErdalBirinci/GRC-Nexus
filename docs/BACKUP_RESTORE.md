@@ -86,7 +86,7 @@ Before real data is stored, the deploying organization must define:
 - Separate storage for backups, with restricted access.
 - Secret management for encryption keys and database credentials.
 - Point-in-time recovery where required.
-- Object-storage backup or versioning for evidence files.
+- Object-storage backup or versioning for evidence and document files.
 - Restore tests on a schedule.
 - Incident handling and deletion procedures that meet legal and contractual duties.
 

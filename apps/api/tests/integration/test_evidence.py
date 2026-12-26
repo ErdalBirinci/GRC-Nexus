@@ -95,6 +95,7 @@ async def test_evidence_upload_download_review_permissions_and_audit(
     item = created.json()
     evidence_id = item["id"]
     assert item["status"] == "draft"
+    assert item["review_state"] == "scheduled"
     assert item["versions"] == []
     assert item["owner_display_name"] == "Acme Synthetic Administrator"
     assert item["control_code"] == "ACME-CTL-001"
@@ -163,6 +164,7 @@ async def test_evidence_upload_download_review_permissions_and_audit(
     assert version["version_number"] == 1
     assert version["size_bytes"] == len(PDF_BYTES)
     assert version["sha256"] == hashlib.sha256(PDF_BYTES).hexdigest()
+    assert version["scan_status"] == "not_scanned"
     assert first["control_id"] == str(control_id)
 
     download = await client.get(

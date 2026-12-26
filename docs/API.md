@@ -374,20 +374,29 @@ Permission catalog:
 - `framework.read`, `control.read`, `control.manage`, `assessment.manage`, `soa.export`
 - `risk.read`, `risk.manage`
 - `evidence.read`, `evidence.manage`, `evidence.review`
+- `document.read`, `document.manage`, `document.approve`
+- `audit_program.read`, `audit_program.manage`, `finding.close`
+- `action.read`, `action.manage`
 
-Default seeded roles after Phase 4:
+Default seeded roles after Phase 5:
 
-- `Organization Administrator`: all seventeen permissions.
+- `Organization Administrator`: all twenty-five permissions.
 - `Auditor`: `organization.read`, `user.read`, `role.read`, `audit.read`, `framework.read`,
-  `control.read`, `soa.export`, `risk.read`, `evidence.read`, `evidence.review`.
+  `control.read`, `soa.export`, `risk.read`, `evidence.read`, `evidence.review`,
+  `document.read`, `document.approve`, `audit_program.read`, `audit_program.manage`,
+  `finding.close`, `action.read`.
 - `Member`: `organization.read`, `user.read`, `role.read`, `framework.read`, `control.read`,
-  `risk.read`.
+  `risk.read`, `document.read`, `action.read`, `action.manage`.
 
 The Phase 1 seed manifest records the original seven-permission role definitions. Migration
 `0006` and the Phase 2 seed manifest add the Phase 2 permission grants. Migration `0007` and the
 Phase 3 seed manifest add the Phase 3 risk permission grants. Migration `0014` and the Phase 4
-seed manifest (`phase4-evidence-access`, version `phase4.1`) add the evidence grants to existing
-and fresh default roles. `GET /api/v1/organizations/{organization_id}/permissions/me` returns the
+seed manifest (`phase4-evidence-access`, version `phase4.1`) add the evidence grants. Migration
+`0015` and the Phase 4 seed manifest (`phase4-document-access`, version `phase4.2`) add the
+document grants to existing and fresh default roles. Migration `0016` and the Phase 5 seed
+manifest (`phase5-audits-actions-demo`, version `phase5.1`) add the audit and action grants and
+synthetic demo records.
+`GET /api/v1/organizations/{organization_id}/permissions/me` returns the
 caller's sorted permission codes for UI action visibility; API authorization still applies on
 every request.
 
@@ -477,8 +486,11 @@ later Phase 3 slices.
 ### Evidence
 
 All evidence routes require an active organization membership, tenant context and a permission
-from `evidence.*`. File versions are stored through a private storage adapter. This build uses
-the local filesystem adapter; S3/MinIO object storage and malware scanning are not yet included.
+from `evidence.*`. File versions are stored through a private storage adapter selected by
+`EVIDENCE_STORAGE_BACKEND`: `local` (private filesystem) or `s3` (private S3-compatible bucket,
+path-style requests, SigV4). Malware scanning is not configured, so every version records and
+shows `scan_status: "not_scanned"`. Evidence responses include a computed `review_state`
+(`not_set`, `scheduled`, `due_soon`, `overdue`, `not_applicable`) from `review_due_on` and status.
 
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
@@ -503,6 +515,97 @@ download route. Each version stores SHA-256, size, type and uploader. Evidence r
 owner, reviewer, control and requirement references only for same-tenant records or global
 requirements. Cross-tenant IDs return HTTP 404. Audit metadata excludes file contents,
 filenames, storage keys and base64 data.
+
+### Controlled documents
+
+All document routes require an active organization membership, tenant context and a permission
+from `document.*`. Document file versions use the same private storage adapter and validation as
+evidence, with storage keys generated as `documents/{tenant_id}/{document_id}/{version_id}`. Every
+version records `scan_status: "not_scanned"` because no malware scanner is configured. Responses
+include a computed `review_state` from `review_due_on` and status; retired documents report
+`not_applicable`.
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/documents` | `document.read` | List controlled documents with owner, status, review indicator and versions |
+| `POST /api/v1/organizations/{organization_id}/documents` | `document.manage` | Register a document in `draft` status; records `document.created` |
+| `GET /api/v1/organizations/{organization_id}/documents/{document_id}` | `document.read` | Read document metadata and version history |
+| `POST /api/v1/organizations/{organization_id}/documents/{document_id}/versions` | `document.manage` | Upload a new version as JSON `{ "version_label", "filename", "content_type", "content_base64", "change_summary" }`; records `document.version_uploaded` |
+| `GET /api/v1/organizations/{organization_id}/documents/{document_id}/versions/{version_id}/download` | `document.read` | Download a version with `attachment`, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; records `document.downloaded` |
+| `POST /api/v1/organizations/{organization_id}/documents/{document_id}/versions/{version_id}/decision` | `document.approve` | Set decision `approved` or `rejected` with optional note (note required for rejection); records `document.version_approved` or `document.version_rejected` |
+
+Document codes are unique per organization, normalized to uppercase and return HTTP 409 on
+duplicates. Document statuses are `draft`, `in_review`, `approved`, `rejected` and `retired`.
+Registering a document starts in `draft`; uploading a version sets `in_review` and leaves prior
+approval records unchanged. Version labels are unique per document and return HTTP 409 on
+duplicates. Only the latest version can be approved or rejected, and only while it is `pending`;
+other decisions return HTTP 409. Rejecting a version requires a note. Retired documents reject
+new versions with HTTP 409. Audit metadata excludes file contents, filenames, storage keys,
+change summaries and base64 data.
+
+### Audits, findings and corrective actions
+
+Audit routes require an active organization membership and tenant context. Audit access needs
+`audit_program.read`; planning, scope changes, tests and finding content changes need
+`audit_program.manage`. Closing or reopening a finding additionally needs `finding.close`. All
+records are tenant-scoped by RLS and composite foreign keys; IDs from another tenant return
+HTTP 404 or HTTP 422 for references. Audit-plan status transitions are `planned -> in_progress`
+(or `cancelled`) and `in_progress -> completed` (or `cancelled`); other transitions return
+HTTP 409. Audit tests can be recorded only while the audit is `in_progress` and only for a
+control already added to the audit scope. A test may reference same-tenant evidence; evidence
+linked to a different control returns HTTP 422. The audit-control `test_status` is derived from
+the test result (`pass -> passed`, `fail -> failed`, `partial -> in_progress`).
+
+Finding status transitions are `open -> in_progress | ready_for_closure`,
+`in_progress -> ready_for_closure`, `ready_for_closure -> in_progress | closed` and
+`closed -> open`. Closing requires `finding.close`, a non-blank closure note, and no corrective
+actions that are not `completed` or `cancelled`; blocked closures return HTTP 409. Closure
+fields are cleared on reopen. Action status transitions are `open -> in_progress | blocked |
+completed | cancelled`, `in_progress -> blocked | completed | cancelled` and
+`blocked -> in_progress | cancelled`; completed or cancelled actions are terminal. Completing an
+action requires `progress_percent: 100`; progress 100 without completion returns HTTP 422.
+Action owners can update status and progress, add comments and link or unlink evidence for
+themselves; audit managers (`audit_program.manage`) can also change action details and edit
+other owners' actions. Computed `due_state` uses `not_set`, `scheduled`, `due_soon`, `overdue`
+and `not_applicable` (completed or cancelled actions).
+
+| Method and path | Permission | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/organizations/{organization_id}/audits` | `audit_program.read` | List audits with scope control, test and finding counts |
+| `POST /api/v1/organizations/{organization_id}/audits` | `audit_program.manage` | Create a `planned` audit with code, type, scope, criteria, lead auditor and planned dates; records `audit.created` |
+| `GET /api/v1/organizations/{organization_id}/audits/{audit_id}` | `audit_program.read` | Read an audit with scope controls, tests and findings |
+| `PATCH /api/v1/organizations/{organization_id}/audits/{audit_id}` | `audit_program.manage` | Update audit details or apply a guarded status transition; records `audit.updated` |
+| `PUT /api/v1/organizations/{organization_id}/audits/{audit_id}/controls/{control_id}` | `audit_program.manage` | Add or update a control in the audit scope (planned or in-progress audits); records `audit.control_linked` |
+| `DELETE /api/v1/organizations/{organization_id}/audits/{audit_id}/controls/{control_id}` | `audit_program.manage` | Remove an untested control from a planned audit; records `audit.control_unlinked` |
+| `POST /api/v1/organizations/{organization_id}/audits/{audit_id}/tests` | `audit_program.manage` | Record a test with objective, procedure, result, notes and optional `evidence_id` (`evidence.read` or owned evidence); records `audit.test_recorded` |
+| `PATCH /api/v1/organizations/{organization_id}/audits/{audit_id}/tests/{test_id}` | `audit_program.manage` | Update a test objective, procedure, result, notes or evidence; records `audit.test_updated` |
+| `POST /api/v1/organizations/{organization_id}/audits/{audit_id}/findings` | `audit_program.manage` | Create a finding in `open` status for a scope control; records `finding.created` |
+| `PATCH /api/v1/organizations/{organization_id}/findings/{finding_id}` | `audit_program.manage` (`finding.close` to close or reopen) | Update finding details or apply a guarded status transition; closing requires `closure_notes`; records `finding.updated`, `finding.closed` or `finding.reopened` |
+| `POST /api/v1/organizations/{organization_id}/findings/{finding_id}/actions` | `action.manage` and `audit_program.manage` | Create a corrective action linked to an open finding; records `action.created` |
+| `GET /api/v1/organizations/{organization_id}/action-evidence-options` | `action.read` or `audit_program.read` | List minimal evidence references (id, title, status) for evidence selectors. Callers with `evidence.read` see all tenant evidence; other callers see only evidence they own. |
+| `GET /api/v1/organizations/{organization_id}/actions` | `action.read` | List corrective actions with owner, finding, comments, evidence links and computed `due_state` |
+| `POST /api/v1/organizations/{organization_id}/actions` | `action.manage` | Create a manual action; callers without `audit_program.manage` can assign only themselves; records `action.created` |
+| `PATCH /api/v1/organizations/{organization_id}/actions/{action_id}` | `action.manage` | Update progress/status (owner or manager) or action details (manager only); records `action.updated` |
+| `POST /api/v1/organizations/{organization_id}/actions/{action_id}/comments` | `action.manage` | Add a progress comment as owner or manager; records `action.comment_added` |
+| `POST /api/v1/organizations/{organization_id}/actions/{action_id}/evidence` | `action.manage` | Link same-tenant evidence to an action as owner or manager (`evidence.read` or owned evidence); records `action.evidence_linked` |
+| `DELETE /api/v1/organizations/{organization_id}/actions/{action_id}/evidence/{evidence_id}` | `action.manage` | Unlink evidence from an action as owner or manager; records `action.evidence_unlinked` |
+
+The evidence options endpoint returns only minimal evidence references (id, title, status)
+and never file contents or storage keys. Callers without `evidence.read` (for example the
+default Member role) receive only evidence items where they are the owner; callers with
+`evidence.read` receive all evidence in their organization. Action evidence linking and
+audit-test evidence references apply the same rule: the evidence must exist in the same
+organization and the caller must have `evidence.read` or own the evidence.
+
+Audit-control `test_status` is derived in one place from the latest recorded test with a
+result (`pass`, `fail` or `partial`). Tests in `not_tested` state do not change the derived
+status. Finding closure and finding-linked action creation lock the finding row so a
+concurrent request cannot close a finding while an open action is added.
+
+Audit codes, finding codes and explicit action codes are unique per organization, normalized to
+uppercase and return HTTP 409 on duplicates. Audit metadata contains codes, statuses, IDs,
+counts and due dates only; it excludes finding descriptions, root causes, closure notes, action
+comments, objectives, procedures and test notes.
 
 ### Audit events
 

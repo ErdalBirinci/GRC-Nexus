@@ -6,17 +6,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-EvidenceStatus = Literal["draft", "submitted", "reviewed", "rejected", "expired", "archived"]
-ALLOWED_EVIDENCE_CONTENT_TYPES = frozenset(
-    {
-        "application/pdf",
-        "image/png",
-        "image/jpeg",
-        "text/plain",
-        "text/csv",
-        "application/json",
-    }
+from app.core.review_state import ReviewState
+from app.core.uploads import (
+    ALLOWED_UPLOAD_CONTENT_TYPES,
+    normalize_upload_content_type,
+    normalize_upload_filename,
 )
+
+EvidenceStatus = Literal["draft", "submitted", "reviewed", "rejected", "expired", "archived"]
+ScanStatus = Literal["not_scanned", "clean", "infected", "scan_failed"]
+ALLOWED_EVIDENCE_CONTENT_TYPES = ALLOWED_UPLOAD_CONTENT_TYPES
 
 
 class EvidenceVersionRead(BaseModel):
@@ -26,6 +25,7 @@ class EvidenceVersionRead(BaseModel):
     content_type: str
     size_bytes: int
     sha256: str
+    scan_status: ScanStatus
     uploaded_by_membership_id: uuid.UUID
     uploaded_at: datetime
 
@@ -37,6 +37,7 @@ class EvidenceRead(BaseModel):
     source: str | None
     collected_on: date | None
     review_due_on: date | None
+    review_state: ReviewState
     status: EvidenceStatus
     owner_membership_id: uuid.UUID
     owner_display_name: str
@@ -102,24 +103,12 @@ class EvidenceVersionCreate(BaseModel):
     @field_validator("filename")
     @classmethod
     def validate_filename(cls, value: str) -> str:
-        normalized = value.strip()
-        if (
-            not normalized
-            or normalized in {".", ".."}
-            or "/" in normalized
-            or "\\" in normalized
-            or any(ord(character) < 32 or ord(character) == 127 for character in normalized)
-        ):
-            raise ValueError("Filename must be a single safe file name.")
-        return normalized
+        return normalize_upload_filename(value)
 
     @field_validator("content_type")
     @classmethod
     def validate_content_type(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized not in ALLOWED_EVIDENCE_CONTENT_TYPES:
-            raise ValueError("This file type is not allowed for evidence.")
-        return normalized
+        return normalize_upload_content_type(value)
 
 
 class EvidenceReviewCreate(BaseModel):
