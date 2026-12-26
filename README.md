@@ -6,7 +6,8 @@ requirements, controls, risks, evidence, audits and corrective actions in one sy
 This repository contains the **Phase 0 platform foundation**, the **Phase 1 backend tenant
 foundation**, **Phase 2 ISMS and control management**, the first **Phase 3 risk management**
 slice, the **Phase 4 evidence and document management** slice, **Phase 5 audit and action
-management** and **Phase 6 executive dashboard and reporting**. Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
+management**, **Phase 6 executive dashboard and reporting** and **Phase 7 product hardening and
+release candidate** (`0.7.0-rc.1`). Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
 PostgreSQL row-level security (RLS), audit events, OIDC login with PKCE, and server-managed
 sessions with CSRF protection. Phase 2 adds a synthetic framework and requirement catalog, a
 control register with ownership and requirement mappings, assessment workflow and status history,
@@ -163,8 +164,9 @@ Phase 4 backend and frontend deliver:
   Compose runs a local S3-compatible service (Silo, a MinIO-compatible community fork) with a
   private bucket created by `minio-init`; the official `minio/minio` images are no longer
   published.
-- Honest scan state: every version stores `scan_status` and is shown as **Not scanned** because
-  no malware scanner is configured. Computed `review_state` values (`not_set`, `scheduled`,
+- Honest scan state: every version stores `scan_status`. The default local/test `noop` scanner
+  records `not_scanned`; ClamAV records `clean` only after a successful scan and rejects infected
+  or unscannable uploads before storage. Computed `review_state` values (`not_set`, `scheduled`,
   `due_soon`, `overdue`, `not_applicable`) mark review due dates and overdue items.
 - New permissions: `evidence.read`, `evidence.manage`, `evidence.review`, `document.read`,
   `document.manage` and `document.approve`. Organization Administrator receives all six; Auditor
@@ -245,8 +247,16 @@ Phase 6 backend and frontend deliver:
   seed manifest (`phase6-reporting-access`, version `phase6.1`) records the grants and synthetic
   demo records (the dashboard reads the existing Phase 2–5 demo records; no duplicate data).
 - `/reports` and `/my-work` pages with organization and identity selectors, window filter,
-  metric definition display, drill-down records, CSV download links and a recent activity feed.
-  PDF reports are deferred; only CSV exports are implemented.
+  metric definition display, drill-down records, CSV/PDF downloads, scheduled export definitions
+  and a recent activity feed. Scheduled runs use the operator CLI `python -m app.report_scheduler`
+  with the creator's current roles and active membership.
+
+Phase 7 hardening delivers the `0.7.0-rc.1` release candidate for internal review with synthetic
+data only. It adds a release-candidate browser smoke test, a PostgreSQL security regression suite,
+Trivy container scanning with CycloneDX SBOM artifacts in CI, a backup/restore runbook and
+disposable restore drill, staging and gated production deployment profile templates, an operational
+monitoring baseline, user and administrator guides, a known limitations triage register and an
+automated accessibility baseline. No production deployment is approved.
 
 The frontend includes Phase 1 administration screens at `/administration/memberships`,
 `/administration/invitations`, `/administration/failed-addresses`, `/administration/roles` and
@@ -266,8 +276,10 @@ screens to send `X-Dev-User`. The selector stores only the synthetic subject in
 `sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
 flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
 sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
-local dev identity selector cannot accept invitations. The remaining Phase 3 slices and
-Phase 7 are planned. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+local dev identity selector cannot accept invitations. The remaining Phase 3 slices (asset
+register and risk acceptance approval workflow) and future roadmap items remain planned. See
+[docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) and the
+[release notes](docs/RELEASE_NOTES.md).
 
 ## Quick start with Docker Compose
 
@@ -395,13 +407,16 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
-npm audit --omit=dev --audit-level=high
+npm audit --audit-level=high
 ```
 
 The CI workflow at `.github/workflows/ci.yml` runs these checks with a dedicated PostgreSQL
-service. It runs the invitation OIDC and ISMS controls browser smoke tests, builds and smoke-tests
-the Compose stack, checks tenant separation with the dev header, and scans Git history with
-Gitleaks.
+service, including the migration downgrade/upgrade cycle, synthetic seed idempotency, PostgreSQL
+integration and security regression tests, the invitation OIDC, ISMS controls and release-candidate
+browser smoke tests, and the Compose smoke test. It builds and scans the API and web images with
+pinned Trivy 0.77.0 for fixed high/critical vulnerabilities, uploads CycloneDX SBOM artifacts,
+checks tenant separation with the dev header and runs the backup/restore drill. Gitleaks scans Git
+history for secrets. Dependabot checks GitHub Actions, npm, uv and Docker updates weekly.
 
 ### Local OIDC invitation browser smoke test
 
@@ -442,6 +457,41 @@ npm run smoke:isms
 
 Set `SMOKE_HEADED=1` to watch the browser. Each run creates a unique synthetic control and updates
 the synthetic `INC-01` SoA entry in the local database.
+
+### Local release-candidate browser smoke test
+
+The release-candidate smoke test starts a temporary dev API and Vite on free local ports. It checks
+web-proxy authorization boundaries, the `/reports` dashboard, a KPI drill-down and CSV download for
+`dev-acme-admin`, the read-only permission message for `dev-acme-member`, core register routes,
+My Work quick-link gating and assigned actions, 390 px mobile layout with the navigation drawer and
+focus return, the skip link, horizontal overflow and axe accessibility scans on `/reports` and
+`/my-work`.
+
+Use the local PostgreSQL database from `.env` (`DATABASE_URL` and `DATABASE_ADMIN_URL`):
+
+```bash
+cd apps/web
+npx playwright install chromium
+npm run smoke:release
+```
+
+Run the whole browser E2E suite (ISMS controls, invitation OIDC and release candidate) with
+`npm run test:e2e`. Set `SMOKE_HEADED=1` to watch the browser.
+
+### Local backup and restore drill
+
+With the Compose stack running and application writers stopped, verify PostgreSQL backup and
+restore into a disposable database:
+
+```bash
+docker compose stop api web
+bash scripts/backup-restore-drill.sh
+docker compose start api web
+```
+
+The script compares schema revision, forced RLS coverage and every public table row count, then
+drops the disposable database. See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md) for the
+recorded drill and manual restore steps. CI runs the same drill in the Compose smoke job.
 
 ## Project structure
 
@@ -558,25 +608,33 @@ customer, supplier or infrastructure data.
   private versions, review/approval workflows and review-due indicators. The audit program at
   `/audits` and the action center at `/actions` cover audit plans, control tests, findings,
   closure review and corrective actions with comments, evidence links and due-date views. The
-  executive dashboard at `/reports` and My Work at `/my-work` cover Phase 6 KPIs, drill-downs,
-  metric definitions and CSV exports; PDF reports and scheduled or asynchronous exports are
-  deferred.
-- Authentication endpoints do not yet have distributed rate limiting or real identity-provider
-  configuration examples for each deployment profile.
-- The Phase 3 slice does not yet include an asset register, risk acceptance approval workflow or
-  dashboard widgets; these remain later Phase 3 work.
-- Malware scanning and quarantine, multiple control/requirement links for evidence and
-  separate evidence-to-audit link records are deferred. Audit tests and actions can reference
-  existing evidence records. Audit and finding approval workflows beyond the documented
-  permissions are not implemented.
+  executive dashboard at `/reports` and My Work at `/my-work` cover KPIs, drill-downs, metric
+  definitions, CSV/PDF exports and report schedules. Scheduled runs are an operator CLI job, not
+  a queue worker.
+- Authentication endpoints have PostgreSQL-backed fixed-window rate limiting. Edge anomaly
+  detection and WAF credential-stuffing rules are not provisioned. Staging and production
+  environment templates exist, but provider-specific identity, SMTP and object-storage setup has
+  not been validated outside local tests.
+- The asset register and risk acceptance workflow are implemented; asset-to-control links and
+  automated asset discovery are not. There is no self-service tenant provisioning workflow.
+- ClamAV-compatible scanning is fail-closed outside local/test; separate quarantine storage and
+  retention deletion are deferred. Multiple control/requirement links for evidence and separate
+  evidence-to-audit link records are deferred. Audit tests and actions can reference existing
+  evidence records. Audit and finding approval workflows beyond the documented permissions are
+  not implemented.
 - Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
   official `minio/minio` images are no longer published. No Redis or separate worker deployment
   yet. Invitation email uses an in-process worker and a PostgreSQL outbox. Export jobs and other
   background work remain future additions.
-- Container image scanning is part of the Phase 7 release hardening job, not Phase 1 CI.
+- CI builds the container images, scans fixed high/critical vulnerabilities with pinned Trivy
+  0.77.0 and uploads CycloneDX SBOMs. The `0.7.0-rc.1` images passed the local Trivy scan.
 - The local profile has no TLS terminator. HSTS is enabled only for staging and production
-  configuration.
-- A restore drill has not been performed. See [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md).
+  configuration. Malware scanning and quarantine for uploads are not implemented.
+- A disposable PostgreSQL restore drill passed locally and runs in CI. Production backup policy,
+  RPO/RTO, object-storage backup, tenant provisioning and production monitoring remain open gates.
+  Use synthetic demo data only; production rollout is not approved.
+
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for the item-by-item triage register.
 
 ## Documentation
 
@@ -587,7 +645,13 @@ customer, supplier or infrastructure data.
 - [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
 - [Threat Model](docs/THREAT_MODEL.md)
 - [Deployment Guide](docs/DEPLOYMENT.md)
+- [Operations and Monitoring Baseline](docs/OPERATIONS.md)
 - [Backup and Restore](docs/BACKUP_RESTORE.md)
+- [User Guide](docs/USER_GUIDE.md)
+- [Administrator Guide](docs/ADMIN_GUIDE.md)
+- [Known Limitations and Triage Register](docs/KNOWN_LIMITATIONS.md)
+- [Accessibility Review](docs/ACCESSIBILITY.md)
+- [Release Notes](docs/RELEASE_NOTES.md)
 - [API Guide](docs/API.md)
 
 Architecture decisions:

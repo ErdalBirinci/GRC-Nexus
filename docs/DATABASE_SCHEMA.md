@@ -304,13 +304,14 @@ Phase 4 implements `evidence_items`, `evidence_versions`, `documents` and `docum
 (migrations `0014_evidence_management` and `0015_documents`). Phase 5 adds `audits`,
 `audit_controls`, `audit_tests`, `findings`, `actions`, `action_comments` and
 `action_evidence_links` (migration `0016_audits_actions`). Multiple control/requirement links,
-separate evidence-to-audit link tables and a real malware scanner integration are deferred;
-`scan_status` records `not_scanned` when no scanner is configured. Audit tests and actions
-reference `evidence_items` directly through tenant-scoped composite foreign keys. Phase 6 adds
-no tables: migration `0017_reporting` adds the `report.read` and `report.export` permission
-catalog entries and grants them to the seeded Organization Administrator and Auditor roles
-(not the default Member role). Dashboard KPIs, drill-downs and CSV exports read the existing
-tables above under tenant context and PostgreSQL RLS.
+separate evidence-to-audit link tables and separate quarantine storage are deferred;
+`scan_status` records `not_scanned` with the local/test `noop` scanner and `clean` after a
+successful ClamAV scan. Audit tests and actions reference `evidence_items` directly through
+tenant-scoped composite foreign keys. Phase 6 adds no tables: migration `0017_reporting` adds the
+`report.read` and `report.export` permission catalog entries and grants them to the seeded
+Organization Administrator and Auditor roles (not the default Member role). Dashboard KPIs,
+drill-downs, CSV/PDF exports and report schedules read the existing tables under tenant context
+and PostgreSQL RLS; later migrations extend the schema through `0022_vendors_ai`.
 
 **evidence_items** (implemented)
 - id (UUID, PK), tenant_id (FK organizations, RLS-scoped)

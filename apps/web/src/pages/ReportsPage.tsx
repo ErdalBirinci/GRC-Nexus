@@ -1,20 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { fetchMyPermissions } from "../api/administration";
 import { devIdentityOptions, getDevIdentity, setDevIdentity } from "../api/devIdentity";
 import { fetchOrganizations } from "../api/organizations";
 import {
+  createReportSchedule,
+  deleteReportSchedule,
+  exportDashboardPdf,
   exportReportCsv,
   fetchDashboard,
   fetchDrilldown,
   fetchMetricDefinitions,
+  fetchReportSchedules,
   reportExportOptions,
+  reportScheduleCadences,
+  reportScheduleFormats,
+  reportScheduleReportTypes,
   type DashboardData,
   type ReportCategory,
   type ReportExportName,
   type ReportItem,
+  type ReportScheduleCadence,
+  type ReportScheduleFormat,
+  type ReportScheduleReportType,
   type RecentActivityItem,
 } from "../api/reports";
 import { useAuthSession } from "../app/useAuthSession";
@@ -706,11 +716,18 @@ function DashboardContent({
 
 export function ReportsPage() {
   const queryClient = useQueryClient();
+  const scheduleFieldId = useId();
   const [identity, setIdentityState] = useState(() => getDevIdentity() ?? "");
   const [selectedOrganizationId, setSelectedOrganizationId] = useState("");
   const [windowDays, setWindowDays] = useState(30);
   const [domainFilter, setDomainFilter] = useState<DomainFilter>("all");
   const [drilldownTarget, setDrilldownTarget] = useState<DrilldownTarget | null>(null);
+  const [scheduleName, setScheduleName] = useState("");
+  const [scheduleReportType, setScheduleReportType] =
+    useState<ReportScheduleReportType>("dashboard");
+  const [scheduleFormat, setScheduleFormat] = useState<ReportScheduleFormat>("pdf");
+  const [scheduleCadence, setScheduleCadence] = useState<ReportScheduleCadence>("weekly");
+  const [scheduleHourUtc, setScheduleHourUtc] = useState(6);
 
   const sessionQuery = useAuthSession();
   const organizationsQuery = useQuery({
@@ -735,6 +752,7 @@ export function ReportsPage() {
   const permissions = permissionsQuery.data ?? [];
   const canRead = permissions.includes("report.read");
   const canExport = permissions.includes("report.export");
+  const canSchedule = permissions.includes("report.schedule");
 
   const dashboardQuery = useQuery({
     queryKey: ["reports", "dashboard", organizationId, windowDays, identity],
@@ -771,6 +789,13 @@ export function ReportsPage() {
     retry: false,
   });
 
+  const schedulesQuery = useQuery({
+    queryKey: ["reports", "schedules", organizationId, identity],
+    queryFn: () => fetchReportSchedules(organizationId),
+    enabled: Boolean(organizationId && canSchedule),
+    retry: false,
+  });
+
   const exportMutation = useMutation({
     mutationFn: (reportName: ReportExportName) => exportReportCsv(organizationId, reportName),
     onSuccess: (blob, reportName) => {
@@ -778,12 +803,59 @@ export function ReportsPage() {
     },
   });
 
+  const pdfMutation = useMutation({
+    mutationFn: () => exportDashboardPdf(organizationId, windowDays),
+    onSuccess: (blob) => {
+      downloadBlob(blob, "grc-nexus-dashboard-synthetic-demo.pdf");
+    },
+  });
+
+  const createScheduleMutation = useMutation({
+    mutationFn: () =>
+      createReportSchedule(
+        organizationId,
+        {
+          name: scheduleName.trim(),
+          report_type: scheduleReportType,
+          format: scheduleFormat,
+          cadence: scheduleCadence,
+          hour_utc: scheduleHourUtc,
+          enabled: true,
+        },
+        session?.csrf_token ?? null,
+      ),
+    onSuccess: async () => {
+      setScheduleName("");
+      await queryClient.invalidateQueries({ queryKey: ["reports", "schedules"] });
+    },
+  });
+
+  const deleteScheduleMutation = useMutation({
+    mutationFn: (scheduleId: string) =>
+      deleteReportSchedule(organizationId, scheduleId, session?.csrf_token ?? null),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["reports", "schedules"] });
+    },
+  });
+
+  const handleScheduleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!scheduleName.trim()) {
+      return;
+    }
+    createScheduleMutation.mutate();
+  };
+  const schedules = schedulesQuery.data ?? [];
+
   const handleIdentityChange = (value: string) => {
     setIdentityState(value);
     setDevIdentity(value || null);
     setSelectedOrganizationId("");
     setDrilldownTarget(null);
     exportMutation.reset();
+    pdfMutation.reset();
+    createScheduleMutation.reset();
+    deleteScheduleMutation.reset();
     void queryClient.invalidateQueries({ queryKey: ["reports"] });
   };
 
@@ -791,6 +863,9 @@ export function ReportsPage() {
     setSelectedOrganizationId(value);
     setDrilldownTarget(null);
     exportMutation.reset();
+    pdfMutation.reset();
+    createScheduleMutation.reset();
+    deleteScheduleMutation.reset();
   };
 
   const dashboard = dashboardQuery.data;
@@ -1079,11 +1154,26 @@ export function ReportsPage() {
                               </Button>
                             ))}
                           </div>
+                          <div className="report-export-row">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={pdfMutation.isPending}
+                              onClick={() => pdfMutation.mutate()}
+                            >
+                              {pdfMutation.isPending
+                                ? "Preparing PDF..."
+                                : "Download dashboard PDF"}
+                            </Button>
+                          </div>
                           {exportMutation.isError ? (
                             <ApiErrorAlert
                               title="Report export failed"
                               error={exportMutation.error}
                             />
+                          ) : null}
+                          {pdfMutation.isError ? (
+                            <ApiErrorAlert title="PDF export failed" error={pdfMutation.error} />
                           ) : null}
                         </div>
                       </Card>
@@ -1091,6 +1181,196 @@ export function ReportsPage() {
                       <Alert tone="info" title="Read-only reporting access">
                         CSV exports need the report.export permission. Ask an organization
                         administrator for access.
+                      </Alert>
+                    )}
+                  </section>
+
+                  <section className="admin-section" aria-labelledby="schedules-heading">
+                    <div className="admin-section-header">
+                      <div>
+                        <h2 id="schedules-heading">Scheduled reports</h2>
+                        <p>
+                          Store export schedules for this organization. The scheduler command
+                          generates due files on the server side.
+                        </p>
+                      </div>
+                    </div>
+                    {canSchedule ? (
+                      <Card>
+                        <div className="card-body">
+                          <form
+                            className="form-grid"
+                            aria-label="New report schedule"
+                            onSubmit={handleScheduleSubmit}
+                          >
+                            <div className="form-row">
+                              <div className="field">
+                                <label htmlFor={`${scheduleFieldId}-name`}>Schedule name</label>
+                                <input
+                                  id={`${scheduleFieldId}-name`}
+                                  className="input"
+                                  required
+                                  maxLength={120}
+                                  value={scheduleName}
+                                  onChange={(event) => setScheduleName(event.target.value)}
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`${scheduleFieldId}-report`}>Report</label>
+                                <select
+                                  id={`${scheduleFieldId}-report`}
+                                  className="select"
+                                  value={scheduleReportType}
+                                  onChange={(event) => {
+                                    const nextType = event.target.value as ReportScheduleReportType;
+                                    setScheduleReportType(nextType);
+                                    if (nextType !== "dashboard") {
+                                      setScheduleFormat("csv");
+                                    }
+                                  }}
+                                >
+                                  {reportScheduleReportTypes.map((value) => (
+                                    <option key={value} value={value}>
+                                      {formatStatus(value)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`${scheduleFieldId}-format`}>Format</label>
+                                <select
+                                  id={`${scheduleFieldId}-format`}
+                                  className="select"
+                                  value={scheduleFormat}
+                                  onChange={(event) =>
+                                    setScheduleFormat(event.target.value as ReportScheduleFormat)
+                                  }
+                                >
+                                  {reportScheduleFormats.map((value) => (
+                                    <option
+                                      key={value}
+                                      value={value}
+                                      disabled={
+                                        value === "pdf" && scheduleReportType !== "dashboard"
+                                      }
+                                    >
+                                      {value.toUpperCase()}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`${scheduleFieldId}-cadence`}>Cadence</label>
+                                <select
+                                  id={`${scheduleFieldId}-cadence`}
+                                  className="select"
+                                  value={scheduleCadence}
+                                  onChange={(event) =>
+                                    setScheduleCadence(event.target.value as ReportScheduleCadence)
+                                  }
+                                >
+                                  {reportScheduleCadences.map((value) => (
+                                    <option key={value} value={value}>
+                                      {formatStatus(value)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`${scheduleFieldId}-hour`}>Hour (UTC)</label>
+                                <input
+                                  id={`${scheduleFieldId}-hour`}
+                                  className="input"
+                                  type="number"
+                                  min={0}
+                                  max={23}
+                                  value={scheduleHourUtc}
+                                  onChange={(event) =>
+                                    setScheduleHourUtc(
+                                      Math.min(23, Math.max(0, Number(event.target.value) || 0)),
+                                    )
+                                  }
+                                />
+                              </div>
+                            </div>
+                            {createScheduleMutation.isError ? (
+                              <ApiErrorAlert
+                                title="Schedule could not be created"
+                                error={createScheduleMutation.error}
+                              />
+                            ) : null}
+                            {deleteScheduleMutation.isError ? (
+                              <ApiErrorAlert
+                                title="Schedule could not be deleted"
+                                error={deleteScheduleMutation.error}
+                              />
+                            ) : null}
+                            <div className="form-actions">
+                              <Button
+                                type="submit"
+                                size="sm"
+                                disabled={createScheduleMutation.isPending || !session?.csrf_token}
+                              >
+                                {createScheduleMutation.isPending
+                                  ? "Creating..."
+                                  : "Create schedule"}
+                              </Button>
+                            </div>
+                          </form>
+
+                          {schedulesQuery.isPending ? (
+                            <p className="loading-note" role="status">
+                              Loading report schedules...
+                            </p>
+                          ) : null}
+                          {schedulesQuery.isError ? (
+                            <ApiErrorAlert
+                              title="Report schedules could not be loaded"
+                              error={schedulesQuery.error}
+                            />
+                          ) : null}
+                          {schedulesQuery.isSuccess && schedules.length === 0 ? (
+                            <p className="empty-state">No scheduled reports yet.</p>
+                          ) : null}
+                          {schedules.length > 0 ? (
+                            <ul className="report-item-list">
+                              {schedules.map((schedule) => (
+                                <li key={schedule.id} className="report-item-row">
+                                  <div>
+                                    <p className="cell-primary">{schedule.name}</p>
+                                    <p className="cell-subtle">
+                                      {formatStatus(schedule.report_type)} ·{" "}
+                                      {schedule.format.toUpperCase()} · {schedule.cadence} at{" "}
+                                      {String(schedule.hour_utc).padStart(2, "0")}:00 UTC · next run{" "}
+                                      {formatTimestamp(schedule.next_run_at)}
+                                    </p>
+                                  </div>
+                                  <div className="report-item-meta">
+                                    <StatusBadge tone={schedule.enabled ? "success" : "neutral"}>
+                                      {schedule.enabled ? "Enabled" : "Disabled"}
+                                    </StatusBadge>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      aria-label={`Delete schedule ${schedule.name}`}
+                                      disabled={
+                                        deleteScheduleMutation.isPending || !session?.csrf_token
+                                      }
+                                      onClick={() => deleteScheduleMutation.mutate(schedule.id)}
+                                    >
+                                      Delete
+                                    </Button>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      </Card>
+                    ) : (
+                      <Alert tone="info" title="Schedule permission required">
+                        Managing scheduled reports needs the report.schedule permission. Ask an
+                        organization administrator for access.
                       </Alert>
                     )}
                   </section>

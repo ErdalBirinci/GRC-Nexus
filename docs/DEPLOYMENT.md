@@ -1,13 +1,13 @@
 # GRC Nexus — Deployment Guide
 
-**Current scope:** local development and demonstration  
-**Status:** Phase 0 foundation plus Phase 1 backend tenant foundation, including OIDC login,
-server-managed sessions and user invitations with SMTP email delivery. This is not a production
-deployment guide.
+**Version:** 0.7.0-rc.1 (release candidate)  
+**Current scope:** local development, staging/release-candidate profile example and gated production checklist  
+**Status:** Phase 0–7 release candidate for internal review with synthetic data. This is not a production deployment approval.
 
-GRC Nexus is not production-ready. Production use still requires production hardening of the
-minimal frontend screens, production SMTP provider and domain setup, private object storage,
-production role provisioning, provider-specific setup and security review.
+GRC Nexus is not production-ready. Production use still requires approved edge rate limiting/WAF
+tuning, production ClamAV signature operations and upload-control review, production
+identity/SMTP/object-storage configuration, secret management, TLS,
+monitoring, backup targets, tenant provisioning, an accessibility audit and human security review.
 
 ## 1. Local Docker Compose profile
 
@@ -108,9 +108,9 @@ points the API at the local S3-compatible `minio` service (`http://minio:9000`) 
 `grc-nexus-evidence` bucket created by `minio-init`. Set `COMPOSE_EVIDENCE_STORAGE_BACKEND=local`
 to use the named `evidence_data` volume at `EVIDENCE_STORAGE_PATH` instead. Host-based development
 defaults to the local filesystem adapter (`EVIDENCE_STORAGE_BACKEND=local`). Both profiles are for
-development and tests only; do not use real company evidence or documents. Malware scanning is not
-implemented; every version records and shows `scan_status=not_scanned`. `EVIDENCE_MAX_UPLOAD_BYTES`
-defaults to 5 MiB.
+development and tests only; do not use real company evidence or documents. Local Compose uses
+`MALWARE_SCANNER_BACKEND=noop`, which records `scan_status=not_scanned`; set `clamav` and a
+reachable `CLAMAV_HOST` to scan uploads fail-closed. `EVIDENCE_MAX_UPLOAD_BYTES` defaults to 5 MiB.
 
 The API docs are available on the API port. The web container's nginx configuration proxies only
 `/api/v1/*`, and its strict Content Security Policy applies to the web application. Direct API
@@ -239,6 +239,12 @@ and is safe to copy. Never commit `.env` or real credentials.
 | `EVIDENCE_S3_ACCESS_KEY`, `EVIDENCE_S3_SECRET_KEY` | Local demo placeholders | S3 credentials; both required with `EVIDENCE_STORAGE_BACKEND=s3`; HTTPS endpoint required outside `local`/`test` |
 | `EVIDENCE_S3_REGION`, `EVIDENCE_S3_TIMEOUT_SECONDS` | `us-east-1`, `10` | SigV4 signing region and request timeout |
 | `EVIDENCE_MAX_UPLOAD_BYTES` | `5242880` | Maximum evidence and document version size (5 MiB) |
+| `MALWARE_SCANNER_BACKEND`, `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_SECONDS` | `noop`, `127.0.0.1`, `3310`, `10` | Malware scanning before evidence/document storage. `noop` records `not_scanned` and is rejected when `APP_ENV` is `staging` or `production`; ClamAV uses clamd INSTREAM and fails closed. |
+| `AUTH_RATE_LIMIT_ENABLED`, `AUTH_RATE_LIMIT_MAX_REQUESTS`, `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `true`, `60`, `60` | PostgreSQL fixed-window limiter for OIDC login, invitation login, callback and session entry points. Must stay enabled outside `local`/`test`. |
+| `AUDIT_SHIPPING_ENABLED` | `false` | Emit safe audit event JSON fields on logger `grc_nexus.audit.ship` after the audit transaction commits. |
+| `FORWARDED_ALLOW_IPS` | `*` in local Compose | Comma-separated reverse-proxy IPs trusted for `X-Forwarded-For` when uvicorn runs with proxy headers. Set to the edge proxy addresses outside local Compose so auth rate limiting uses the real client IP safely. |
+| `REPORT_EXPORT_DIR` | `./var/report-schedules` | Output directory for the scheduled report CLI; protect it as tenant data. |
+| `AI_ENABLED`, `AI_PROVIDER`, `AI_MODEL` | `false`, `disabled`, unset | Provider-neutral AI draft boundary. Keep disabled until a provider and governance approval exist. |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_PORT` | `8000`, `8080`, `5432` | Compose host ports, bound to `127.0.0.1` |
 | `MAILPIT_SMTP_PORT`, `MAILPIT_UI_PORT` | `1025`, `8025` | Compose Mailpit host ports, bound to `127.0.0.1` |
 | `MINIO_API_PORT`, `MINIO_CONSOLE_PORT` | `9000`, `9001` | Compose local S3-compatible store host ports, bound to `127.0.0.1` |
@@ -268,13 +274,132 @@ Safety checks enforced by backend configuration:
 
 These checks are tested, but they do not make this build production-ready.
 
-## 4. Container notes
+## 4. Deployment profiles
 
-- `apps/api/Dockerfile` uses Python 3.12 and uv, installs locked runtime dependencies and runs as
-  the non-root `app` user.
-- `apps/web/Dockerfile` builds with Node 24 and serves static files with nginx. No Node runtime is
-  shipped in the final image.
-- Both images are rebuilt by `docker compose up --build`.
+| Profile | `APP_ENV` | Authentication | Data | Status |
+| --- | --- | --- | --- | --- |
+| Local Compose | `local` | `dev` synthetic header or local OIDC test | Synthetic seed only | Tested in CI and locally. |
+| Staging / release candidate | `staging` | `oidc` | Synthetic or approved test data; never real company data without approval | Template and configuration guards exist; target-environment validation is required. |
+| Production | `production` | `oidc` | Real data only after all gates are closed | **Blocked pending organizational approval.** Do not deploy this candidate. |
+
+The local profile is defined by `compose.yaml` and `.env.example`. Staging and production are the
+same application images configured from environment variables described in `.env.staging.example`
+and `.env.production.example`. Those files contain structural placeholders, not secrets. Render the
+real environment from an approved secret manager; never commit it.
+
+### 4.1 Local Compose profile
+
+Use Section 1. Services bind only to `127.0.0.1`. `migrate` runs migrations, role bootstrap and the
+synthetic seed before the API starts.
+
+### 4.2 Staging / release-candidate profile
+
+Prerequisites: external PostgreSQL 17, an OIDC provider with a confidential client, an SMTP relay
+using STARTTLS or SSL, a private S3-compatible bucket over HTTPS, an approved TLS terminator and
+secret manager, and a DBA-provided limited runtime database role. Copy `.env.staging.example` as a
+field checklist. The validation guards refuse local demo database URLs, `AUTH_MODE=dev`, HTTP
+public URLs, `SMTP_SECURITY=none` and insecure cookies when `APP_ENV=staging`.
+
+Build versioned images from the release commit:
+
+```bash
+export GRC_VERSION=0.7.0-rc.1
+docker build -t "grc-nexus-api:${GRC_VERSION}" apps/api
+docker build -t "grc-nexus-web:${GRC_VERSION}" apps/web
+```
+
+Run migrations and role provisioning once with the owner/admin URL, using a secret-rendered
+environment file that only the migration job receives. The runtime API environment must not
+contain `DATABASE_ADMIN_URL`.
+
+```bash
+# Render /run/secrets/grc-migrate.env from the approved secret manager first.
+docker run --rm --env-file /run/secrets/grc-migrate.env --entrypoint sh \
+  "grc-nexus-api:${GRC_VERSION}" \
+  -c "uv run --no-sync alembic upgrade head && uv run --no-sync python -m app.db_bootstrap"
+```
+
+Run the API and web containers on an internal network. The web image's nginx configuration proxies
+`/api/v1/` to the hostname `api:8000`, so give the API container the network alias `api`. Terminate
+TLS at the approved reverse proxy and forward only to the web container; do not expose the API
+port directly.
+
+```bash
+docker network create grc-staging
+docker run -d --name grc-staging-api --network grc-staging --network-alias api \
+  --env-file /run/secrets/grc-staging-api.env "grc-nexus-api:${GRC_VERSION}"
+docker run -d --name grc-staging-web --network grc-staging \
+  -p 127.0.0.1:8080:80 "grc-nexus-web:${GRC_VERSION}"
+```
+
+The synthetic seed refuses to run outside `local` and `test`. Provision each real staging
+organization with the operator CLI, using the admin database URL from the one-shot job environment
+(never from the runtime API service). It creates the organization, first administrator, default
+roles and an audit event in one transaction and refuses duplicate slugs or users:
+
+```bash
+uv run --no-sync python -m app.provision \
+  --organization-name "Example Organization" \
+  --organization-slug example-org \
+  --admin-email admin@example.test \
+  --admin-subject "oidc|example-admin" \
+  --admin-display-name "Example Admin"
+```
+
+Record each provisioning in the change ticket. Self-service or API-driven onboarding remains
+deferred.
+
+Staging verification checklist:
+
+```bash
+bash scripts/validate-staging.sh
+curl -fsS https://grc-staging.example.test/api/v1/health/live
+curl -fsS https://grc-staging.example.test/api/v1/health/ready
+curl -fsS https://grc-staging.example.test/api/v1/health/metrics
+curl -fsS https://grc-staging.example.test/api/v1/health/metrics/prometheus
+curl -fsS https://grc-staging.example.test/healthz
+curl -fsSI https://grc-staging.example.test/ | grep -i '^content-security-policy:'
+```
+
+Set `STAGING_API_URL` (and optionally `EXPECTED_API_VERSION`) for `validate-staging.sh`; it checks
+required environment settings without printing secret values, confirms the new security settings
+(`MALWARE_SCANNER_BACKEND=clamav`, rate limiting enabled, audit shipping), and calls live/ready.
+Confirm liveness reports `0.7.0-rc.1`, readiness is `ready`, metrics include `alerts`, the
+Prometheus endpoint returns build/readiness/email counters, the web page loads over HTTPS, and an
+OIDC test user can sign in. Review `docs/OPERATIONS.md` for monitoring and rollback steps. Record
+the results and any exceptions in the change ticket.
+
+### 4.3 Production profile (gated)
+
+Use `.env.production.example` only as a checklist template. Production rollout is blocked until
+the gates in Section 6 and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) are closed or formally
+accepted by the accountable security, privacy, operations and change owners. At minimum require:
+
+- Written approval with named security, data, operations and change owners.
+- Edge anomaly monitoring/WAF tuning in addition to the shipped in-app rate limiter (KL-01).
+- ClamAV signature-update operations and an approved upload/quarantine review on top of the shipped fail-closed scanner gate (KL-02).
+- Production OIDC, SMTP/domain authentication, secret manager, private S3 bucket and key rotation
+  (KL-03, KL-07, KL-09).
+- Production backup schedule, RPO/RTO, off-host encrypted backups and a rehearsed restore into an
+  isolated environment (KL-04).
+- TLS termination, HSTS, network restrictions and production monitoring/log forwarding (KL-06,
+  KL-08, KL-15).
+- Controlled access to the operator tenant provisioning CLI and admin database URL (KL-17).
+- Approval of the disabled-by-default AI boundary and any future provider, plus shipping audit events to an append-only external store (KL-18, KL-19).
+- Current clean dependency, secret, static-analysis and container scans with SBOMs for the release
+  tag, plus human security review.
+- Rollback plan with the previous image tag and database rollback or restore plan rehearsed in
+  staging.
+
+## 5. Container notes
+
+- `apps/api/Dockerfile` uses Python 3.12, installs pinned `uv==0.14.0`, installs locked runtime
+  dependencies and runs as the non-root `app` user.
+- `apps/web/Dockerfile` builds with Node 24 and serves static files with nginx 1.31 on Alpine. The
+  final stage runs `apk upgrade --no-cache`; no Node runtime is shipped in the final image.
+- Both images are rebuilt by `docker compose up --build`. CI builds the same Dockerfiles, scans them
+  with pinned Trivy 0.77.0 (checksum verified) for fixed HIGH/CRITICAL vulnerabilities and uploads
+  CycloneDX SBOM artifacts. The 0.7.0-rc.1 images passed the local Trivy scan clean.
 - The local profile has no TLS terminator. It includes a local S3-compatible store (Silo, a
   MinIO-compatible community fork) with a private bucket; this is a development profile, not a
   production object-store configuration. Invitation email uses a PostgreSQL outbox processed by a
@@ -282,21 +407,35 @@ These checks are tested, but they do not make this build production-ready.
   option. Mailpit receives local invitation email over plain SMTP on `127.0.0.1:1025` and is not
   a production mail relay.
 
-## 5. Production readiness gates
+## 6. Production readiness gates
 
-Do not deploy this build to production. Before any production decision, complete at least:
+Do not deploy this build to production. Phase 7 completed the following hardening for internal
+review: local backup/restore drill, security regression and tenant-isolation tests, dependency and
+secret scans, Trivy container scans with SBOMs, staging/production configuration guards, environment
+profile templates, monitoring baseline, user/admin documentation and an accessibility baseline.
 
-- Production hardening of the minimal frontend login/logout, invitation and administration
-  screens, production SMTP provider and sending-domain setup, email deliverability and bounce
-  handling, and provider-specific identity setup.
-- Rate limiting and monitoring for authentication endpoints in the target deployment.
-- Production provisioning for the limited database role and production review of the minimal
-  tenant administration screens.
-- Production secrets management, TLS, network restrictions, logging destination and monitoring.
-- Private production object storage (pre-created private bucket, least-privilege IAM, TLS
-  endpoint, encryption and backup), malware scanning and quarantine, and upload controls.
-- Backup and restore drills with agreed recovery targets.
-- Dependency, secret, static analysis and container image scanning.
-- Human security review and approval for the target environment.
+Phase 8 added PostgreSQL-backed auth rate limiting, ClamAV-compatible fail-closed upload scanning,
+optional structured audit shipping, operator tenant provisioning, a Prometheus health endpoint,
+the asset register with risk acceptance, in-app notifications and approvals, PDF and scheduled
+exports, vendor risk, the disabled-by-default AI draft boundary, and accessible screens for the
+new modules.
 
-The Security Model defines the full acceptance criteria.
+Before any production decision, still complete at least:
+
+- Edge anomaly monitoring/WAF tuning and ClamAV signature operations on top of the shipped limiter and scanner gate.
+- Upload/quarantine review for real evidence and documents.
+- Production identity-provider, SMTP/sending-domain and bounce setup, secret management and key
+  rotation; provider-specific tests in staging.
+- Private production object storage (pre-created private bucket, least-privilege IAM, TLS endpoint,
+  encryption and backup) and an approved production database role provisioning procedure.
+- Tenant provisioning and administrator onboarding for real organizations.
+- Production backup schedule, RPO/RTO, off-host encrypted backups and a restore rehearsal in an
+  isolated production-like environment, including object storage.
+- TLS termination, HSTS, network restrictions, production monitoring, paging and independent log
+  forwarding.
+- Manual accessibility testing with assistive technology and a formal review where required.
+- No untriaged critical or high findings in dependency, static-analysis, secret or container scans
+  for the release tag; human security review and organizational approval for the target environment.
+
+See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for the item-by-item triage register. The Security
+Model defines the full acceptance criteria.

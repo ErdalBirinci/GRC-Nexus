@@ -1,5 +1,6 @@
 """Append-only tenant audit events."""
 
+import logging
 import re
 import uuid
 from collections.abc import Mapping
@@ -17,14 +18,17 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.base import Base
 from app.core.tenant_context import TenantContext
 
 _METADATA_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+logger = logging.getLogger("grc_nexus.audit.ship")
+_audit_shipping_enabled = False
 
 
 class AuditAction(StrEnum):
@@ -82,6 +86,11 @@ class AuditAction(StrEnum):
     ACTION_EVIDENCE_LINKED = "action.evidence_linked"
     ACTION_EVIDENCE_UNLINKED = "action.evidence_unlinked"
     REPORT_EXPORTED = "report.exported"
+    REPORT_SCHEDULE_CREATED = "report.schedule_created"
+    REPORT_SCHEDULE_UPDATED = "report.schedule_updated"
+    REPORT_SCHEDULE_DELETED = "report.schedule_deleted"
+    REPORT_SCHEDULE_RUN_SUCCEEDED = "report.schedule_run_succeeded"
+    REPORT_SCHEDULE_RUN_FAILED = "report.schedule_run_failed"
     AUTH_LOGIN_SUCCEEDED = "auth.login_succeeded"
     AUTH_LOGIN_FAILED = "auth.login_failed"
     AUTH_LOGOUT = "auth.logout"
@@ -149,6 +158,76 @@ class AuditEvent(Base):
     integrity_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
+def configure_audit_shipping(enabled: bool) -> None:
+    """Enable or disable structured stdout shipping of recorded audit events."""
+
+    global _audit_shipping_enabled
+    _audit_shipping_enabled = enabled
+
+
+def is_audit_shipping_enabled() -> bool:
+    return _audit_shipping_enabled
+
+
+def _audit_outcome(action: str) -> str:
+    return "failure" if action.endswith("_failed") else "success"
+
+
+def emit_audit_event_for_shipping(event: AuditEvent) -> None:
+    """Emit safe, non-secret audit fields to the dedicated shipper logger."""
+
+    if not _audit_shipping_enabled:
+        return
+    logger.info(
+        "Audit event recorded",
+        extra={
+            "event": "audit.event",
+            "audit_event_id": str(event.id),
+            "audit_action": event.action,
+            "audit_organization_id": str(event.tenant_id) if event.tenant_id else None,
+            "audit_actor_user_id": str(event.actor_user_id) if event.actor_user_id else None,
+            "audit_actor_membership_id": (
+                str(event.actor_membership_id) if event.actor_membership_id else None
+            ),
+            "audit_target_type": event.entity_type,
+            "audit_target_id": str(event.entity_id) if event.entity_id else None,
+            "audit_outcome": _audit_outcome(event.action),
+            "audit_request_id": event.request_id,
+        },
+    )
+
+
+_PENDING_AUDIT_EVENTS_KEY = "_pending_audit_shipping_events"
+
+
+def queue_audit_event_for_shipping(session: Session, event: AuditEvent) -> None:
+    """Queue an audit event to ship only after its transaction commits."""
+
+    if not _audit_shipping_enabled:
+        return
+    session.info.setdefault(_PENDING_AUDIT_EVENTS_KEY, []).append(event)
+
+
+def emit_committed_audit_events(session: Session) -> None:
+    events = session.info.pop(_PENDING_AUDIT_EVENTS_KEY, [])
+    for event in events:
+        emit_audit_event_for_shipping(event)
+
+
+def discard_pending_audit_events(session: Session) -> None:
+    session.info.pop(_PENDING_AUDIT_EVENTS_KEY, None)
+
+
+@sqlalchemy_event.listens_for(Session, "after_commit")
+def _emit_audit_events_after_commit(session: Session) -> None:
+    emit_committed_audit_events(session)
+
+
+@sqlalchemy_event.listens_for(Session, "after_rollback")
+def _discard_audit_events_after_rollback(session: Session) -> None:
+    discard_pending_audit_events(session)
+
+
 def validate_audit_metadata(metadata: Mapping[str, object] | None) -> dict[str, object]:
     if not metadata:
         return {}
@@ -191,7 +270,14 @@ async def record_audit_event(
     )
     session.add(event)
     await session.flush()
+    _queue_for_session(session, event)
     return event
+
+
+def _queue_for_session(session: AsyncSession, event: AuditEvent) -> None:
+    sync_session = getattr(session, "sync_session", None)
+    if sync_session is not None:
+        queue_audit_event_for_shipping(sync_session, event)
 
 
 async def record_platform_audit_event(
@@ -221,4 +307,5 @@ async def record_platform_audit_event(
     )
     session.add(event)
     await session.flush()
+    _queue_for_session(session, event)
     return event

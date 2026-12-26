@@ -1,6 +1,9 @@
 """Phase 3 risk management services with tenant and permission checks."""
 
 import uuid
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import cast
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -10,19 +13,27 @@ from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
 from app.core.permissions import PermissionCode
 from app.core.tenant_context import TenantContext
+from app.modules.assets.models import Asset
 from app.modules.identity.models import OrganizationMembership, User
 from app.modules.isms.models import Control
 from app.modules.risks.models import (
     Risk,
+    RiskAcceptance,
     RiskCategory,
     RiskControl,
     RiskStatusHistory,
     RiskTreatment,
 )
 from app.modules.risks.schemas import (
+    AssetSummary,
     CategorySummary,
     ControlRef,
     MembershipRef,
+    RiskAcceptanceCreate,
+    RiskAcceptanceDecision,
+    RiskAcceptanceDecisionRequest,
+    RiskAcceptanceRead,
+    RiskAcceptanceStatus,
     RiskCategoryRead,
     RiskControlLinkRead,
     RiskControlLinkUpsert,
@@ -40,6 +51,18 @@ from app.modules.risks.schemas import (
 )
 
 SCORING_MODEL_VERSION = "likelihood-impact-v1"
+
+
+class RiskAcceptanceAuditAction(StrEnum):
+    """Audit action names for risk acceptance requests and decisions."""
+
+    RISK_ACCEPTANCE_REQUESTED = "risk.acceptance_requested"
+    RISK_ACCEPTANCE_DECIDED = "risk.acceptance_decided"
+
+
+def _audit_action(value: RiskAcceptanceAuditAction) -> AuditAction:
+    return cast(AuditAction, value)
+
 
 _TREATMENT_TRANSITIONS: dict[str, frozenset[str]] = {
     "planned": frozenset({"in_progress", "completed", "cancelled"}),
@@ -101,6 +124,36 @@ async def _get_risk(session: AsyncSession, risk_id: uuid.UUID) -> Risk:
     if risk is None:
         raise AppError(404, "not_found", "The requested risk was not found.")
     return risk
+
+
+async def _require_asset(
+    session: AsyncSession, context: TenantContext, asset_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    if asset_id is None:
+        return None
+    asset = await session.scalar(
+        select(Asset.id).where(
+            Asset.id == asset_id,
+            Asset.tenant_id == context.organization_id,
+        )
+    )
+    if asset is None:
+        raise AppError(422, "validation_error", "The selected asset is not available.")
+    return asset
+
+
+async def _get_acceptance(
+    session: AsyncSession, risk_id: uuid.UUID, acceptance_id: uuid.UUID
+) -> RiskAcceptance:
+    acceptance = await session.scalar(
+        select(RiskAcceptance).where(
+            RiskAcceptance.id == acceptance_id,
+            RiskAcceptance.risk_id == risk_id,
+        )
+    )
+    if acceptance is None:
+        raise AppError(404, "not_found", "The requested risk acceptance was not found.")
+    return acceptance
 
 
 async def _get_category(session: AsyncSession, category_id: uuid.UUID) -> RiskCategory:
@@ -179,6 +232,14 @@ async def _risk_reads(session: AsyncSession, risks: list[Risk]) -> list[RiskRead
             )
         ).all()
     )
+    asset_ids = {risk.asset_id for risk in risks if risk.asset_id}
+    assets: dict[uuid.UUID, AssetSummary] = {}
+    if asset_ids:
+        asset_rows = (await session.scalars(select(Asset).where(Asset.id.in_(asset_ids)))).all()
+        assets = {
+            asset.id: AssetSummary(id=asset.id, asset_code=asset.asset_code, name=asset.name)
+            for asset in asset_rows
+        }
     return [
         RiskRead(
             id=risk.id,
@@ -193,6 +254,8 @@ async def _risk_reads(session: AsyncSession, risks: list[Risk]) -> list[RiskRead
                 name=categories[risk.category_id].name,
             ),
             owner=owner_refs.get(risk.owner_membership_id) if risk.owner_membership_id else None,
+            asset_id=risk.asset_id,
+            asset=assets.get(risk.asset_id) if risk.asset_id else None,
             treatment_option=(
                 TreatmentOption(risk.treatment_option) if risk.treatment_option else None
             ),
@@ -281,6 +344,44 @@ async def _history_reads(session: AsyncSession, risk_id: uuid.UUID) -> list[Risk
     ]
 
 
+async def _acceptance_reads(session: AsyncSession, risk_id: uuid.UUID) -> list[RiskAcceptanceRead]:
+    acceptances = (
+        await session.scalars(
+            select(RiskAcceptance)
+            .where(RiskAcceptance.risk_id == risk_id)
+            .order_by(RiskAcceptance.requested_at.desc(), RiskAcceptance.id.desc())
+        )
+    ).all()
+    membership_ids = {item.requested_by_membership_id for item in acceptances}
+    membership_ids.update(
+        item.decided_by_membership_id for item in acceptances if item.decided_by_membership_id
+    )
+    refs = await _membership_refs(session, membership_ids)
+    return [_acceptance_read(item, refs) for item in acceptances]
+
+
+def _acceptance_read(
+    acceptance: RiskAcceptance, refs: dict[uuid.UUID, MembershipRef]
+) -> RiskAcceptanceRead:
+    decided_by = (
+        refs.get(acceptance.decided_by_membership_id)
+        if acceptance.decided_by_membership_id
+        else None
+    )
+    return RiskAcceptanceRead(
+        id=acceptance.id,
+        risk_id=acceptance.risk_id,
+        requested_by=refs[acceptance.requested_by_membership_id],
+        justification=acceptance.justification,
+        expires_at=acceptance.expires_at,
+        status=RiskAcceptanceStatus(acceptance.status),
+        decided_by=decided_by,
+        decision_note=acceptance.decision_note,
+        requested_at=acceptance.requested_at,
+        decided_at=acceptance.decided_at,
+    )
+
+
 async def _risk_detail(session: AsyncSession, risk: Risk) -> RiskDetailRead:
     base = (await _risk_reads(session, [risk]))[0]
     return RiskDetailRead(
@@ -288,6 +389,7 @@ async def _risk_detail(session: AsyncSession, risk: Risk) -> RiskDetailRead:
         controls=await _control_link_reads(session, risk.id),
         treatments=await _treatment_reads(session, risk.id),
         status_history=await _history_reads(session, risk.id),
+        acceptances=await _acceptance_reads(session, risk.id),
     )
 
 
@@ -323,6 +425,7 @@ async def create_risk(
     context.require(PermissionCode.RISK_MANAGE)
     category = await _get_category(session, payload.category_id)
     owner_id = await _require_owner(session, context, payload.owner_membership_id)
+    asset_id = await _require_asset(session, context, payload.asset_id)
     residual_score = (
         _score(payload.residual_likelihood, payload.residual_impact)
         if payload.residual_likelihood is not None and payload.residual_impact is not None
@@ -338,6 +441,7 @@ async def create_risk(
         consequence=payload.consequence,
         category_id=category.id,
         owner_membership_id=owner_id,
+        asset_id=asset_id,
         treatment_option=(
             payload.treatment_option.value if payload.treatment_option is not None else None
         ),
@@ -369,18 +473,21 @@ async def create_risk(
         )
     )
     await session.flush()
+    metadata: dict[str, object] = {
+        "risk_code": risk.risk_code,
+        "initial_status": risk.status,
+        "inherent_score": risk.inherent_score,
+        "owner_membership_id": str(owner_id) if owner_id else None,
+    }
+    if asset_id is not None:
+        metadata["asset_id"] = str(asset_id)
     await record_audit_event(
         session,
         context=context,
         action=AuditAction.RISK_CREATED,
         entity_type="risk",
         entity_id=risk.id,
-        metadata={
-            "risk_code": risk.risk_code,
-            "initial_status": risk.status,
-            "inherent_score": risk.inherent_score,
-            "owner_membership_id": str(owner_id) if owner_id else None,
-        },
+        metadata=metadata,
     )
     await session.refresh(risk)
     result = await _risk_detail(session, risk)
@@ -429,6 +536,11 @@ async def update_risk(
         if risk.owner_membership_id != owner_id:
             risk.owner_membership_id = owner_id
             changed.append("owner_membership_id")
+    if "asset_id" in fields:
+        asset_id = await _require_asset(session, context, payload.asset_id)
+        if risk.asset_id != asset_id:
+            risk.asset_id = asset_id
+            changed.append("asset_id")
     if "treatment_option" in fields:
         value = payload.treatment_option.value if payload.treatment_option is not None else None
         if risk.treatment_option != value:
@@ -711,5 +823,134 @@ async def update_risk_treatment(
     await session.refresh(treatment)
     owner_refs = await _membership_refs(session, {treatment.owner_membership_id})
     result = _treatment_read(treatment, owner_refs[treatment.owner_membership_id])
+    await session.commit()
+    return result
+
+
+async def list_risk_acceptances(
+    session: AsyncSession, context: TenantContext, risk_id: uuid.UUID
+) -> list[RiskAcceptanceRead]:
+    context.require(PermissionCode.RISK_READ)
+    risk = await _get_risk(session, risk_id)
+    return await _acceptance_reads(session, risk.id)
+
+
+async def create_risk_acceptance(
+    session: AsyncSession,
+    context: TenantContext,
+    risk_id: uuid.UUID,
+    payload: RiskAcceptanceCreate,
+) -> RiskAcceptanceRead:
+    context.require(PermissionCode.RISK_MANAGE)
+    risk = await _get_risk(session, risk_id)
+    if payload.expires_at < datetime.now(UTC).date():
+        raise AppError(422, "validation_error", "Expiry date must be today or later.")
+    pending = await session.scalar(
+        select(RiskAcceptance.id).where(
+            RiskAcceptance.risk_id == risk.id,
+            RiskAcceptance.status == "pending",
+        )
+    )
+    if pending is not None:
+        raise AppError(
+            409,
+            "conflict",
+            "A pending risk acceptance already exists for this risk.",
+        )
+    acceptance = RiskAcceptance(
+        tenant_id=context.organization_id,
+        risk_id=risk.id,
+        requested_by_membership_id=context.membership_id,
+        justification=payload.justification,
+        expires_at=payload.expires_at,
+        status="pending",
+    )
+    session.add(acceptance)
+    await session.flush()
+    await session.refresh(acceptance)
+    await record_audit_event(
+        session,
+        context=context,
+        action=_audit_action(RiskAcceptanceAuditAction.RISK_ACCEPTANCE_REQUESTED),
+        entity_type="risk_acceptance",
+        entity_id=acceptance.id,
+        metadata={
+            "risk_id": str(risk.id),
+            "expires_at": acceptance.expires_at.isoformat(),
+            "status": acceptance.status,
+        },
+    )
+    refs = await _membership_refs(session, {acceptance.requested_by_membership_id})
+    result = _acceptance_read(acceptance, refs)
+    await session.commit()
+    return result
+
+
+async def decide_risk_acceptance(
+    session: AsyncSession,
+    context: TenantContext,
+    risk_id: uuid.UUID,
+    acceptance_id: uuid.UUID,
+    payload: RiskAcceptanceDecisionRequest,
+) -> RiskAcceptanceRead:
+    context.require(PermissionCode.RISK_ACCEPT)
+    risk = await _get_risk(session, risk_id)
+    acceptance = await _get_acceptance(session, risk.id, acceptance_id)
+    if acceptance.status != "pending":
+        raise AppError(409, "conflict", "Only pending risk acceptances can be decided.")
+    if acceptance.requested_by_membership_id == context.membership_id:
+        raise AppError(
+            403,
+            "self_approval_forbidden",
+            "Requesters cannot approve or reject their own risk acceptance.",
+        )
+    now = datetime.now(UTC)
+    acceptance.status = payload.decision.value
+    acceptance.decided_by_membership_id = context.membership_id
+    acceptance.decided_at = now
+    acceptance.decision_note = payload.decision_note
+
+    risk_status_changed = False
+    previous_status = risk.status
+    if payload.decision is RiskAcceptanceDecision.APPROVED and risk.status not in {
+        "accepted",
+        "closed",
+    }:
+        risk.status = "accepted"
+        risk_status_changed = True
+        session.add(
+            RiskStatusHistory(
+                tenant_id=context.organization_id,
+                risk_id=risk.id,
+                from_status=previous_status,
+                to_status=risk.status,
+                changed_by_membership_id=context.membership_id,
+                source="manual",
+                note="Risk acceptance approved",
+            )
+        )
+    await session.flush()
+    await session.refresh(acceptance)
+    metadata: dict[str, object] = {
+        "risk_id": str(risk.id),
+        "decision": acceptance.status,
+        "expires_at": acceptance.expires_at.isoformat(),
+    }
+    if risk_status_changed:
+        metadata["previous_risk_status"] = previous_status
+        metadata["risk_status"] = risk.status
+    await record_audit_event(
+        session,
+        context=context,
+        action=_audit_action(RiskAcceptanceAuditAction.RISK_ACCEPTANCE_DECIDED),
+        entity_type="risk_acceptance",
+        entity_id=acceptance.id,
+        metadata=metadata,
+    )
+    refs = await _membership_refs(
+        session,
+        {acceptance.requested_by_membership_id, context.membership_id},
+    )
+    result = _acceptance_read(acceptance, refs)
     await session.commit()
     return result

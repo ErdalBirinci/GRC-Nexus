@@ -72,6 +72,7 @@ async def test_hsts_header_is_added_in_production() -> None:
         cors_origins="https://grc.example.test",
         app_public_url="https://grc.example.test",
         smtp_security="starttls",
+        malware_scanner_backend="clamav",
         api_docs_enabled=False,
     )
     application = create_app(settings)

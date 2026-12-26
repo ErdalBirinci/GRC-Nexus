@@ -47,6 +47,11 @@ class StorageBackend(StrEnum):
     S3 = "s3"
 
 
+class MalwareScannerBackend(StrEnum):
+    NOOP = "noop"
+    CLAMAV = "clamav"
+
+
 def _validate_absolute_url(value: str, field: str, *, allow_query: bool = False) -> str:
     parsed = urlsplit(value)
     if (
@@ -145,6 +150,14 @@ class Settings(BaseSettings):
     evidence_s3_region: str = "us-east-1"
     evidence_s3_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     evidence_max_upload_bytes: int = Field(default=5_242_880, ge=1024, le=20_000_000)
+    malware_scanner_backend: MalwareScannerBackend = MalwareScannerBackend.NOOP
+    clamav_host: str = "127.0.0.1"
+    clamav_port: int = Field(default=3310, ge=1, le=65535)
+    clamav_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    auth_rate_limit_enabled: bool = True
+    auth_rate_limit_max_requests: int = Field(default=60, ge=1, le=10_000)
+    auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=86_400)
+    audit_shipping_enabled: bool = False
 
     session_cookie_name: str = "grc_session"
     session_transaction_cookie_name: str = "grc_oidc_tx"
@@ -438,6 +451,18 @@ class Settings(BaseSettings):
             raise ValueError("EVIDENCE_S3_REGION is not valid.")
         return normalized
 
+    @field_validator("clamav_host")
+    @classmethod
+    def validate_clamav_host(cls, value: str) -> str:
+        normalized = value.strip()
+        if (
+            not normalized
+            or len(normalized) > 253
+            or any(character.isspace() or ord(character) < 32 for character in normalized)
+        ):
+            raise ValueError("CLAMAV_HOST must be a non-empty hostname.")
+        return normalized
+
     @field_validator("bounce_inbox_mailbox")
     @classmethod
     def validate_bounce_inbox_mailbox(cls, value: str) -> str:
@@ -474,6 +499,14 @@ class Settings(BaseSettings):
                 raise ValueError("APP_PUBLIC_URL must use https outside local/test.")
             if self.smtp_security is SmtpSecurity.NONE:
                 raise ValueError("SMTP_SECURITY must use starttls or ssl outside local/test.")
+
+        if self.app_env in {AppEnvironment.STAGING, AppEnvironment.PRODUCTION}:
+            if not self.auth_rate_limit_enabled:
+                raise ValueError("AUTH_RATE_LIMIT_ENABLED must be true outside local/test.")
+            if self.malware_scanner_backend is MalwareScannerBackend.NOOP:
+                raise ValueError(
+                    "MALWARE_SCANNER_BACKEND=noop is allowed only in local or test environments."
+                )
 
         if self.email_worker_retry_max_seconds < self.email_worker_retry_base_seconds:
             raise ValueError(

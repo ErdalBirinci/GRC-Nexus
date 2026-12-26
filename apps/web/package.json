@@ -1,7 +1,7 @@
 {
   "name": "grc-nexus-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.7.0-rc.1",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -17,7 +17,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke:invitation-oidc": "node scripts/invitation-oidc-smoke.mjs",
-    "smoke:isms": "node scripts/isms-smoke.mjs"
+    "smoke:isms": "node scripts/isms-smoke.mjs",
+    "smoke:release": "node scripts/release-candidate-smoke.mjs",
+    "test:e2e": "npm run smoke:isms && npm run smoke:invitation-oidc && npm run smoke:release"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
@@ -28,6 +30,7 @@
     "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",

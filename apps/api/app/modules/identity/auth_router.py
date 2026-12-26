@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.database import get_session
 from app.core.errors import AppError, error_json_response
+from app.core.rate_limit import enforce_rate_limit
 from app.modules.identity.schemas import (
     InvitationLoginStart,
     InvitationLoginStartRead,
@@ -35,6 +36,7 @@ async def login(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     settings = cast(Settings, request.app.state.settings)
+    await enforce_rate_limit(request=request, settings=settings, scope="auth.login")
     oidc_client = get_oidc_client(request)
     authorization_url, transaction_token = await start_login(
         request, session, settings, oidc_client
@@ -61,6 +63,7 @@ async def invitation_login(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> InvitationLoginStartRead:
     settings = cast(Settings, request.app.state.settings)
+    await enforce_rate_limit(request=request, settings=settings, scope="auth.invitation_login")
     oidc_client = get_oidc_client(request)
     authorization_url, transaction_token = await start_login(
         request,
@@ -90,6 +93,7 @@ async def callback(
     state: Annotated[str | None, Query(max_length=512)] = None,
 ) -> Response:
     settings = cast(Settings, request.app.state.settings)
+    await enforce_rate_limit(request=request, settings=settings, scope="auth.callback")
     oidc_client = get_oidc_client(request)
     transaction_token = request.cookies.get(settings.session_transaction_cookie_name, "")
     try:
@@ -143,9 +147,12 @@ async def callback(
 
 @router.get("/session", response_model=SessionRead)
 async def read_session(
+    request: Request,
     response: Response,
     auth: Annotated[AuthenticatedSession, Depends(get_oidc_session)],
 ) -> SessionRead:
+    settings = cast(Settings, request.app.state.settings)
+    await enforce_rate_limit(request=request, settings=settings, scope="auth.session")
     response.headers["Cache-Control"] = "no-store"
     return SessionRead(
         user=SessionUserRead(

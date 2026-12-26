@@ -58,6 +58,16 @@ TABLE_GRANTS = {
     "actions": "SELECT, INSERT, UPDATE",
     "action_comments": "SELECT, INSERT",
     "action_evidence_links": "SELECT, INSERT, DELETE",
+    "api_rate_limits": "SELECT, INSERT, UPDATE, DELETE",
+    "assets": "SELECT, INSERT, UPDATE",
+    "risk_acceptances": "SELECT, INSERT, UPDATE",
+    "notifications": "SELECT, INSERT, UPDATE",
+    "approval_requests": "SELECT, INSERT, UPDATE",
+    "report_schedules": "SELECT, INSERT, UPDATE, DELETE",
+    "report_schedule_runs": "SELECT, INSERT, UPDATE",
+    "vendors": "SELECT, INSERT, UPDATE",
+    "vendor_assessments": "SELECT, INSERT, UPDATE",
+    "ai_drafts": "SELECT, INSERT",
 }
 
 

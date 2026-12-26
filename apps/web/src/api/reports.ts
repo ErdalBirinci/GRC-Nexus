@@ -482,3 +482,154 @@ export async function exportReportCsv(
   }
   return response.blob();
 }
+
+export async function exportDashboardPdf(organizationId: string, windowDays = 30): Promise<Blob> {
+  const headers = new Headers({ Accept: "application/pdf" });
+  const devIdentity = getDevIdentity();
+  if (devIdentity) {
+    headers.set("X-Dev-User", devIdentity);
+  }
+
+  const path = `${organizationPath(organizationId)}/reports/dashboard/export.pdf?window_days=${encodeURIComponent(String(windowDays))}`;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      headers,
+      credentials: "same-origin",
+    });
+  } catch (error) {
+    throw new ApiError("The API is not reachable. Check that the backend is running.", {
+      status: null,
+      code: "network_error",
+      requestId: null,
+      cause: error,
+    });
+  }
+
+  const requestId = response.headers.get("X-Request-ID");
+  let data: unknown = null;
+  if (response.headers.get("content-type")?.includes("application/json")) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw apiErrorFromEnvelope(data, response.status, requestId);
+  }
+  return response.blob();
+}
+
+export const reportScheduleFormats = ["pdf", "csv"] as const;
+export type ReportScheduleFormat = (typeof reportScheduleFormats)[number];
+
+export const reportScheduleCadences = ["daily", "weekly", "monthly"] as const;
+export type ReportScheduleCadence = (typeof reportScheduleCadences)[number];
+
+export const reportScheduleReportTypes = [
+  "dashboard",
+  "controls",
+  "risks",
+  "evidence",
+  "documents",
+  "audits",
+  "audit_controls",
+  "findings",
+  "actions",
+] as const;
+export type ReportScheduleReportType = (typeof reportScheduleReportTypes)[number];
+
+export interface ReportSchedule {
+  id: string;
+  name: string;
+  report_type: ReportScheduleReportType;
+  format: ReportScheduleFormat;
+  cadence: ReportScheduleCadence;
+  hour_utc: number;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  created_by_membership_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReportScheduleInput {
+  name: string;
+  report_type: ReportScheduleReportType;
+  format: ReportScheduleFormat;
+  cadence: ReportScheduleCadence;
+  hour_utc: number;
+  enabled: boolean;
+}
+
+export type ReportScheduleUpdateInput = Partial<ReportScheduleInput>;
+
+function parseReportSchedule(value: unknown): ReportSchedule {
+  const record = parser.record(value);
+  if (typeof record.enabled !== "boolean") {
+    throw parser.fail();
+  }
+  return {
+    id: parser.string(record, "id"),
+    name: parser.string(record, "name"),
+    report_type: oneOf(record.report_type, reportScheduleReportTypes),
+    format: oneOf(record.format, reportScheduleFormats),
+    cadence: oneOf(record.cadence, reportScheduleCadences),
+    hour_utc: parser.number(record, "hour_utc"),
+    enabled: record.enabled,
+    next_run_at: parser.string(record, "next_run_at"),
+    last_run_at: parser.nullableString(record, "last_run_at"),
+    created_by_membership_id: parser.string(record, "created_by_membership_id"),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
+  };
+}
+
+export async function fetchReportSchedules(organizationId: string): Promise<ReportSchedule[]> {
+  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/reports/schedules`);
+  return parser.items(raw).map(parseReportSchedule);
+}
+
+export async function createReportSchedule(
+  organizationId: string,
+  input: ReportScheduleInput,
+  csrfToken: string | null,
+): Promise<ReportSchedule> {
+  const raw = await apiRequest<unknown>(`${organizationPath(organizationId)}/reports/schedules`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    csrfToken,
+  });
+  return parseReportSchedule(raw);
+}
+
+export async function updateReportSchedule(
+  organizationId: string,
+  scheduleId: string,
+  input: ReportScheduleUpdateInput,
+  csrfToken: string | null,
+): Promise<ReportSchedule> {
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/reports/schedules/${encodeURIComponent(scheduleId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+      csrfToken,
+    },
+  );
+  return parseReportSchedule(raw);
+}
+
+export async function deleteReportSchedule(
+  organizationId: string,
+  scheduleId: string,
+  csrfToken: string | null,
+): Promise<void> {
+  await apiRequest<void>(
+    `${organizationPath(organizationId)}/reports/schedules/${encodeURIComponent(scheduleId)}`,
+    { method: "DELETE", csrfToken },
+  );
+}

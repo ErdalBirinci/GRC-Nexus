@@ -11,6 +11,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.audit import AuditAction, record_audit_event
 from app.core.errors import AppError
+from app.core.malware import MalwareScanner, scan_uploaded_file
 from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
 from app.core.review_state import compute_review_state
@@ -206,6 +207,7 @@ async def add_document_version(
     *,
     storage: EvidenceStorage,
     max_upload_bytes: int,
+    malware_scanner: MalwareScanner,
 ) -> DocumentRead:
     context.require(PermissionCode.DOCUMENT_MANAGE)
     document = await session.scalar(
@@ -225,6 +227,7 @@ async def add_document_version(
     )
     if duplicate is not None:
         raise AppError(409, "conflict", "This version label already exists for the document.")
+    scan_status = await scan_uploaded_file(malware_scanner, data)
     version_id = uuid.uuid4()
     storage_key = f"documents/{context.organization_id}/{document.id}/{version_id}"
     await storage.put(storage_key, data)
@@ -238,7 +241,7 @@ async def add_document_version(
             content_type=payload.content_type,
             size_bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
-            scan_status="not_scanned",
+            scan_status=scan_status,
             storage_key=storage_key,
             uploaded_by_membership_id=context.membership_id,
             approval_status="pending",
@@ -265,7 +268,7 @@ async def add_document_version(
             "approval_status": "pending",
             "content_type": payload.content_type,
             "size_bytes": len(data),
-            "scan_status": "not_scanned",
+            "scan_status": scan_status,
         },
     )
     try:

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.database import get_session
+from app.core.malware import MalwareScanner
 from app.core.storage import EvidenceStorage
 from app.core.tenant_context import TenantContext, get_tenant_context
 from app.modules.evidence import service
@@ -59,6 +60,7 @@ async def upload_evidence_version(
 ) -> EvidenceRead:
     settings = cast(Settings, request.app.state.settings)
     storage = cast(EvidenceStorage, request.app.state.evidence_storage)
+    malware_scanner = cast(MalwareScanner, request.app.state.malware_scanner)
     return await service.add_evidence_version(
         session,
         context,
@@ -66,6 +68,7 @@ async def upload_evidence_version(
         payload,
         storage=storage,
         max_upload_bytes=settings.evidence_max_upload_bytes,
+        malware_scanner=malware_scanner,
     )
 
 

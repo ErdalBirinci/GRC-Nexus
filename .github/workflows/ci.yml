@@ -26,7 +26,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v9.0.0
         with:
-          version: "0.11.21"
+          version: "0.14.0"
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
 
@@ -87,7 +87,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v9.0.0
         with:
-          version: "0.11.21"
+          version: "0.14.0"
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
 
@@ -108,7 +108,7 @@ jobs:
           uv run python -m app.seed
           uv run python -m app.seed
 
-      - name: PostgreSQL integration tests
+      - name: PostgreSQL integration and security regression tests
         run: uv run pytest -m integration
 
   frontend:
@@ -146,8 +146,8 @@ jobs:
       - name: Production build
         run: npm run build
 
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit Node dependencies
+        run: npm audit --audit-level=high
 
   oidc-invitation:
     name: Browser smoke tests
@@ -179,7 +179,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v9.0.0
         with:
-          version: "0.11.21"
+          version: "0.14.0"
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
 
@@ -212,6 +212,10 @@ jobs:
       - name: Run ISMS controls browser smoke test
         working-directory: apps/web
         run: npm run smoke:isms
+
+      - name: Run release candidate browser smoke test
+        working-directory: apps/web
+        run: npm run smoke:release
 
   compose:
     name: Compose smoke test
@@ -248,6 +252,15 @@ jobs:
           grep -qi '^x-request-id: ci-smoke-check-1' /tmp/grc-nexus-live-headers
           curl -fsSI http://127.0.0.1:8080/ -o /tmp/grc-nexus-web-headers
           grep -qi '^content-security-policy:' /tmp/grc-nexus-web-headers
+          curl -fsS http://127.0.0.1:8000/api/v1/health/metrics -o /tmp/grc-nexus-metrics.json
+          grep -q '"invitation_email"' /tmp/grc-nexus-metrics.json
+          grep -q '"alerts"' /tmp/grc-nexus-metrics.json
+
+      - name: Stop application writers before backup drill
+        run: docker compose stop api web
+
+      - name: Run backup and restore drill
+        run: bash scripts/backup-restore-drill.sh
 
       - name: Show service logs on failure
         if: failure()
@@ -256,6 +269,52 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down -v
+
+  container-security:
+    name: Container image security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Trivy 0.77.0
+        run: |
+          curl -fsSL -o /tmp/trivy_0.77.0_Linux-64bit.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"
+          curl -fsSL -o /tmp/trivy_0.77.0_checksums.txt "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt"
+          (cd /tmp && grep " trivy_0.77.0_Linux-64bit.tar.gz$" trivy_0.77.0_checksums.txt | sha256sum -c -)
+          tar -xzf /tmp/trivy_0.77.0_Linux-64bit.tar.gz -C /tmp trivy
+          sudo install -m 0755 /tmp/trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Build release candidate images
+        run: |
+          docker build -t "grc-nexus-api:${GITHUB_SHA}" apps/api
+          docker build -t "grc-nexus-web:${GITHUB_SHA}" apps/web
+
+      - name: Scan API image for fixed high and critical vulnerabilities
+        run: >-
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          --no-progress "grc-nexus-api:${GITHUB_SHA}"
+
+      - name: Scan web image for fixed high and critical vulnerabilities
+        run: >-
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          --no-progress "grc-nexus-web:${GITHUB_SHA}"
+
+      - name: Generate CycloneDX SBOMs
+        run: |
+          mkdir -p artifacts
+          trivy image --format cyclonedx --output artifacts/api-sbom.cdx.json --no-progress "grc-nexus-api:${GITHUB_SHA}"
+          trivy image --format cyclonedx --output artifacts/web-sbom.cdx.json --no-progress "grc-nexus-web:${GITHUB_SHA}"
+          sha256sum artifacts/*.cdx.json | tee artifacts/SHA256SUMS
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-sboms
+          path: artifacts/
+          if-no-files-found: error
 
   secrets:
     name: Secret scan

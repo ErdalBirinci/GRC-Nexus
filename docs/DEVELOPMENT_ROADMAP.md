@@ -216,6 +216,18 @@ Acceptance criteria:
 
 ## 9. Phase 7 — Product hardening and release candidate
 
+**Delivery note:** Phase 7 is implemented as release candidate `0.7.0-rc.1` for internal review with
+synthetic data only: a release-candidate Playwright smoke test (`npm run smoke:release`) covering
+reports, CSV export, permission boundaries, My Work, core routes, responsive layout, keyboard
+checks and axe scans; a PostgreSQL security regression suite; Trivy 0.77.0 image scanning with
+CycloneDX SBOM artifacts and Node/Python audits in CI; a backup/restore runbook with a passing
+disposable restore drill (also in CI); local, staging and gated production deployment profiles;
+an operations/monitoring baseline; user and admin guides; a known limitations triage register with no
+untriaged critical/high known security defects; release notes and `0.7.0-rc.1` versioning; and an
+automated accessibility baseline. Clean install and migration upgrade/downgrade/upgrade remain
+tested in CI; tenant-isolation and security integration tests pass. Production rollout remains
+blocked on organizational approval and the gates in `docs/KNOWN_LIMITATIONS.md`.
+
 **Goal:** Prepare an internally reviewable release candidate, not an unapproved production deployment.
 
 Deliverables:
@@ -238,6 +250,25 @@ Acceptance criteria:
 - Core user journeys pass E2E tests.
 - Deployment guide is reproducible.
 - Production rollout remains gated on organizational approval.
+
+## 9.1 Phase 8 extensions (implemented)
+
+After the 0.7.0-rc.1 candidate, the following post-Phase-6 next steps were implemented with
+migrations `0018`–`0022` and tests:
+
+1. Real-data security gates: PostgreSQL-backed auth rate limiting, ClamAV-compatible fail-closed
+   upload scanning, optional structured audit shipping.
+2. Operator tenant provisioning CLI (`python -m app.provision`) and staging validation script.
+3. Backup script with checksum/retention and a Prometheus health metrics endpoint.
+4. Asset register linked to risks, plus risk-acceptance approval workflow.
+5. In-app notifications and generic approval requests/decisions.
+6. Dashboard PDF export and scheduled report definitions with an operator CLI runner.
+7. Accessible frontend screens for the new modules and expanded automated axe coverage.
+8. Vendor risk register with assessments.
+9. Provider-neutral AI draft boundary, disabled by default, with permission-aware retrieval,
+   citations, draft-only storage and no autonomous changes.
+
+Remaining production gates are tracked in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
 ## 10. Future roadmap (not MVP commitments)
 

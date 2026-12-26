@@ -10,6 +10,9 @@ from app.core.database import get_session
 from app.core.tenant_context import TenantContext, get_tenant_context
 from app.modules.risks import service
 from app.modules.risks.schemas import (
+    RiskAcceptanceCreate,
+    RiskAcceptanceDecisionRequest,
+    RiskAcceptanceRead,
     RiskCategoryListResponse,
     RiskControlLinkRead,
     RiskControlLinkUpsert,
@@ -117,3 +120,36 @@ async def update_risk_treatment(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RiskTreatmentRead:
     return await service.update_risk_treatment(session, context, risk_id, treatment_id, payload)
+
+
+@router.get("/risks/{risk_id}/acceptances", response_model=list[RiskAcceptanceRead])
+async def list_risk_acceptances(
+    risk_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[RiskAcceptanceRead]:
+    return await service.list_risk_acceptances(session, context, risk_id)
+
+
+@router.post("/risks/{risk_id}/acceptances", response_model=RiskAcceptanceRead, status_code=201)
+async def create_risk_acceptance(
+    risk_id: uuid.UUID,
+    payload: RiskAcceptanceCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> RiskAcceptanceRead:
+    return await service.create_risk_acceptance(session, context, risk_id, payload)
+
+
+@router.post(
+    "/risks/{risk_id}/acceptances/{acceptance_id}/decision",
+    response_model=RiskAcceptanceRead,
+)
+async def decide_risk_acceptance(
+    risk_id: uuid.UUID,
+    acceptance_id: uuid.UUID,
+    payload: RiskAcceptanceDecisionRequest,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> RiskAcceptanceRead:
+    return await service.decide_risk_acceptance(session, context, risk_id, acceptance_id, payload)

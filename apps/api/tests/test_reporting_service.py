@@ -1,4 +1,5 @@
-from app.modules.reporting.service import _csv_cell, _percent
+from app.modules.reporting.exports import _csv_cell
+from app.modules.reporting.shared import _percent
 
 
 def test_reporting_percentage_handles_empty_denominator() -> None:

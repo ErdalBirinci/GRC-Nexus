@@ -3,9 +3,9 @@
 import uuid
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ReportItemKind = Literal[
     "action",
@@ -159,3 +159,98 @@ class MetricDefinition(BaseModel):
 
 class MetricDefinitionListResponse(BaseModel):
     items: list[MetricDefinition]
+
+
+class ReportScheduleFormat(StrEnum):
+    PDF = "pdf"
+    CSV = "csv"
+
+
+class ReportScheduleCadence(StrEnum):
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+class ReportScheduleReportType(StrEnum):
+    DASHBOARD = "dashboard"
+    CONTROLS = "controls"
+    RISKS = "risks"
+    EVIDENCE = "evidence"
+    DOCUMENTS = "documents"
+    AUDITS = "audits"
+    AUDIT_CONTROLS = "audit_controls"
+    FINDINGS = "findings"
+    ACTIONS = "actions"
+
+
+def validate_schedule_combination(
+    report_type: ReportScheduleReportType, output_format: ReportScheduleFormat
+) -> None:
+    if (
+        output_format is ReportScheduleFormat.PDF
+        and report_type is not ReportScheduleReportType.DASHBOARD
+    ):
+        raise ValueError("PDF schedules are only available for the dashboard report type.")
+
+
+class ReportScheduleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    report_type: ReportScheduleReportType = ReportScheduleReportType.DASHBOARD
+    format: ReportScheduleFormat = ReportScheduleFormat.PDF
+    cadence: ReportScheduleCadence = ReportScheduleCadence.WEEKLY
+    hour_utc: int = Field(default=6, ge=0, le=23)
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Schedule name must not be blank.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_combination(self) -> Self:
+        validate_schedule_combination(self.report_type, self.format)
+        return self
+
+
+class ReportScheduleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    report_type: ReportScheduleReportType | None = None
+    format: ReportScheduleFormat | None = None
+    cadence: ReportScheduleCadence | None = None
+    hour_utc: int | None = Field(default=None, ge=0, le=23)
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Schedule name must not be blank.")
+        return cleaned
+
+
+class ReportScheduleRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    report_type: ReportScheduleReportType
+    format: ReportScheduleFormat
+    cadence: ReportScheduleCadence
+    hour_utc: int
+    enabled: bool
+    next_run_at: datetime
+    last_run_at: datetime | None
+    created_by_membership_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportScheduleListResponse(BaseModel):
+    items: list[ReportScheduleRead]

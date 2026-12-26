@@ -18,7 +18,7 @@ async def test_liveness_returns_service_metadata(client: httpx.AsyncClient) -> N
     assert response.json() == {
         "status": "ok",
         "service": "GRC Nexus API",
-        "version": "0.1.0",
+        "version": "0.7.0-rc.1",
     }
     assert re.fullmatch(r"[a-f0-9]{32}", response.headers["X-Request-ID"])
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -113,7 +113,7 @@ async def test_openapi_schema_lists_health_endpoints(client: httpx.AsyncClient) 
     assert response.status_code == 200
     schema = response.json()
     assert schema["info"]["title"] == "GRC Nexus API"
-    assert schema["info"]["version"] == "0.1.0"
+    assert schema["info"]["version"] == "0.7.0-rc.1"
     assert "/api/v1/health/live" in schema["paths"]
     assert "/api/v1/health/ready" in schema["paths"]
     assert "/api/v1/health/metrics" in schema["paths"]

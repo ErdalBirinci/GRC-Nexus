@@ -19,6 +19,15 @@ _LOG_FIELDS = (
     "error_type",
     "error_code",
     "traceback",
+    "audit_event_id",
+    "audit_action",
+    "audit_organization_id",
+    "audit_actor_user_id",
+    "audit_actor_membership_id",
+    "audit_target_type",
+    "audit_target_id",
+    "audit_outcome",
+    "audit_request_id",
 )
 
 

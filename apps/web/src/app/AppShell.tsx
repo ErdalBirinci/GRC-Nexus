@@ -43,6 +43,21 @@ function pageLabelForPath(pathname: string): string {
   if (pathname.startsWith("/actions")) {
     return "Actions";
   }
+  if (pathname.startsWith("/assets")) {
+    return "Assets";
+  }
+  if (pathname.startsWith("/vendors")) {
+    return "Vendors";
+  }
+  if (pathname.startsWith("/notifications")) {
+    return "Notifications";
+  }
+  if (pathname.startsWith("/ai")) {
+    return "AI assistant";
+  }
+  if (pathname.startsWith("/profile")) {
+    return "Profile";
+  }
   if (pathname.startsWith("/administration/memberships")) {
     return "Memberships";
   }
@@ -403,6 +418,45 @@ const administrationIcons = {
   "/administration/audit-events": AuditIcon,
 } as const;
 
+function ModuleIcon({ kind }: { kind: "assets" | "vendors" | "notifications" | "ai" }) {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {kind === "assets" ? (
+        <>
+          <path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5v-9Z" />
+          <path d="M4 7.5 12 11l8-3.5M12 11v9" />
+        </>
+      ) : kind === "vendors" ? (
+        <>
+          <path d="M4 20V6l8-3 8 3v14H4Z" />
+          <path d="M9 20v-5h6v5M8 9h2M14 9h2M8 12.5h2M14 12.5h2" />
+        </>
+      ) : kind === "notifications" ? (
+        <>
+          <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5l1.5-2Z" />
+          <path d="M10 20.5h4" />
+        </>
+      ) : (
+        <>
+          <path d="M12 3.5 13.7 9l5.3 1.8-5.3 1.8L12 18l-1.7-5.4L5 10.8 10.3 9 12 3.5Z" />
+          <path d="M18.5 16.5v3M17 18h3" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function MenuIcon({ open }: { open: boolean }) {
   return (
     <svg
@@ -606,6 +660,54 @@ export function AppShell() {
                 <span>Actions</span>
               </NavLink>
             </li>
+            <li>
+              <NavLink
+                to="/assets"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="assets" />
+                </span>
+                <span>Assets</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/vendors"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="vendors" />
+                </span>
+                <span>Vendors</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/notifications"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="notifications" />
+                </span>
+                <span>Notifications</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/ai"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ModuleIcon kind="ai" />
+                </span>
+                <span>AI assistant</span>
+              </NavLink>
+            </li>
           </ul>
 
           <p className="nav-section-label nav-section-spaced">Administration</p>
@@ -673,9 +775,9 @@ export function AppShell() {
           <div className="topbar-actions">
             {!isLoginPage && session ? (
               <>
-                <span className="topbar-user" title={session.user.email}>
+                <Link className="topbar-user" to="/profile" title={session.user.email}>
                   {session.user.display_name}
-                </span>
+                </Link>
                 <Button
                   variant="secondary"
                   size="sm"

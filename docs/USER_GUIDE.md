@@ -1,0 +1,151 @@
+# GRC Nexus — User Guide
+
+**Applies to:** 0.7.0-rc.1 release candidate
+
+> **Use synthetic demo data only.** This build is for internal review. Do not enter real company,
+> personal, customer or confidential information.
+
+## 1. Signing in and choosing an organization
+
+- **OIDC sign-in:** open `/login` and use **Sign in** when the deployment has an approved identity
+  provider. The browser is redirected to the provider and returns with a server-managed session
+  cookie. Sign out from the top bar.
+- **Local demo identity:** in the local/test build only, select a seeded identity from
+  **Development identity** on a page. Seeded identities include `dev-acme-admin`,
+  `dev-acme-member`, `dev-acme-auditor`, `dev-globex-admin` and `dev-globex-member`.
+- The organization selector in register pages controls which tenant you are viewing. You can only
+  see organizations where you have an active membership.
+- If the session expires, sign in again. A disabled or suspended membership can no longer access
+  the organization.
+
+## 2. Roles at a glance
+
+| Capability | Organization Administrator | Auditor | Member |
+| --- | --- | --- | --- |
+| View organization, members and roles | Yes | Yes | Yes |
+| Manage organization profile, memberships, invitations, roles | Yes | No | No |
+| Read audit events | Yes | Yes | No |
+| Controls, frameworks and assessments | Manage controls and assessments | Read-only | Read-only |
+| Risk register and treatments | Manage | Read-only | Read-only |
+| Evidence and documents | Manage and review/approve as configured | Review/approve as configured | Documents read-only; evidence access is restricted to records allowed by their permissions/ownership |
+| Audits, findings and actions | Manage; close findings; manage actions | Manage audits and tests; close findings; read actions | Read and update their own assigned actions |
+| Executive dashboard and CSV exports | Yes | Yes | No (unless a custom role grants `report.read`/`report.export`) |
+
+Custom roles can grant a narrower or wider combination of permissions. If a page says a permission
+is required, ask an organization administrator for access.
+
+## 3. Workspace pages
+
+### Overview (`/`)
+
+Shows the workspace summary and links to the modules available to you.
+
+### My Work (`/my-work`)
+
+- Shows open corrective actions assigned to your membership, with overdue, due-soon and progress
+  indicators.
+- Quick links open the registers you are allowed to see. Links to reports, audits, evidence or
+  documents are hidden when you lack the relevant permission.
+- Open an action in the Action center to update its progress, add a comment or link evidence.
+
+### Executive dashboard (`/reports`)
+
+Requires `report.read`; CSV exports also require `report.export`.
+
+- Choose the organization and the reporting window (next 7, 30 or 90 days).
+- Review controls, risks, evidence, documents and audit/finding/action summaries. Every number is
+  calculated from persisted tenant records.
+- Use **Filters** to focus the summary on all domains or one domain.
+- Select **View records** on a KPI to open a drill-down table of the records behind it.
+- The **Metric definitions** section explains how each KPI is calculated. Unknown and Not Assessed
+  controls are never counted as compliant.
+- **CSV exports** download the full tenant register for the selected category. Files are named
+  `grc-nexus-<report>-synthetic-demo.csv` and contain synthetic demo data. Exports are audited
+  (`report.exported`). Recent activity is shown only when you also have `audit.read`.
+
+### ISMS and Controls (`/controls`)
+
+- Browse the framework and requirement catalog.
+- Create controls with a unique code, title, description, domain, type, owner, status and review
+  date.
+- Open a control to update its status with a note, map it to requirements, view status history and
+  record an implementation assessment.
+- Maintain Statement of Applicability (SoA) entries and export the SoA CSV.
+- Control lists support search, filters and pagination.
+
+### Risk Management (`/risks`)
+
+- Browse risk categories and the risk register.
+- Create risks with a unique code, title, category, owner, treatment option, review date and
+  inherent likelihood/impact scores.
+- Scores use the deterministic model `likelihood × impact` with values from 1 to 5. Residual
+  likelihood and impact are optional but must be set or cleared together.
+- Open a risk to update scores/status with a history note, link or unlink controls and manage
+  treatment plans.
+
+### Evidence (`/evidence`)
+
+- Create evidence records and upload private file versions. Each version stores a SHA-256
+  checksum; every new upload creates a new version. With the local/test `noop` scanner files are
+  marked `not_scanned`; with ClamAV configured, clean files are marked `clean` and infected or
+  unscannable files are rejected before storage.
+- Download versions you are authorised to read. Reviews and review-due indicators are tracked on
+  the evidence detail.
+- Other modules can reference evidence only within the same organization.
+
+### Documents (`/documents`)
+
+- Create controlled documents and upload private versions.
+- Review, approve or reject the latest pending version; approval requires the `document.approve`
+  permission and rejection requires a note.
+- Review-due and overdue dates are shown. Downloading a version is audited.
+
+### Audits (`/audits`)
+
+- Create audit plans with scope and criteria, select in-scope controls and record tests with
+  results and optional evidence references.
+- Create findings with severity and ownership. Closing or reopening a finding requires
+  `finding.close`, a closure note and no open corrective actions.
+- Corrective actions can be linked to findings.
+
+### Action center (`/actions`)
+
+- View corrective actions with status, priority, due date, progress, owner and due-state badges.
+- Action owners can update status/progress, add comments and link evidence. Creating and managing
+  actions for others requires the appropriate manage permission.
+
+### Administration (`/administration`)
+
+Available to users with the relevant administration permissions. Screens cover memberships,
+invitations, failed email addresses, roles and audit events. See the
+[Administrator Guide](ADMIN_GUIDE.md).
+
+## 4. Invitations
+
+1. An administrator invites your email address from the Invitations screen.
+2. Open the link in the email. The token is carried in the URL fragment and is not stored in
+   browser storage.
+3. Sign in through OIDC with the invited email address. Only a verified identity-provider email
+   that matches the pending invitation can accept it.
+4. After acceptance, the invitation is marked accepted and the organization appears in your
+   organization list.
+
+Invitations expire, can be revoked and can only be used once. If a message fails to send, ask an
+administrator to check the invitation status and resend after the cooldown.
+
+## 5. Common messages and next steps
+
+| Message | Meaning | Next step |
+| --- | --- | --- |
+| Reporting access required | Your role lacks `report.read`. | Ask an administrator for a role with report access or use My Work. |
+| Read-only reporting access | You can view reports but lack `report.export`. | Ask an administrator if you need CSV exports. |
+| Action or audit permission required | Your role lacks the required permission. | Ask an administrator to review your role. |
+| Session expired or signed out | The session reached its idle or absolute timeout, or was revoked. | Sign in again. |
+| Invitation expired, revoked or already accepted | The invitation can no longer be accepted. | Request a new invitation from an administrator. |
+| Export failed | The report could not be generated. | Retry; if it persists, give your administrator the request ID shown in the error. |
+
+## 6. Accessibility and devices
+
+The workspace supports desktop and narrow mobile layouts, keyboard navigation, a skip link and
+light/dark themes. The release candidate passes automated accessibility checks on `/reports` and
+`/my-work`; see [ACCESSIBILITY.md](ACCESSIBILITY.md) for the review status and known gaps.
