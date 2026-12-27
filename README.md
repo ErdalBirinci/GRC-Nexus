@@ -179,8 +179,9 @@ Phase 4 backend and frontend deliver:
 - `/evidence` and `/documents` pages with organization selector, permission-aware actions,
   create forms, upload, download, review/approval controls and review-due indicators.
 
-Multiple control/requirement links and separate evidence-to-audit link records are deferred;
-audit tests and actions reference existing evidence records directly. Infected uploads are
+Evidence records link to controls and shared framework requirements through `evidence_links`
+(extended in `0036`); separate evidence-to-audit link records are deferred and audit tests and
+actions reference existing evidence records directly. Infected uploads are
 isolated in the quarantine prefix and register (ADR-008); automatic quarantine expiration is
 not implemented.
 The local filesystem adapter and the local S3-compatible Compose service are for
@@ -279,8 +280,9 @@ screens to send `X-Dev-User`. The selector stores only the synthetic subject in
 `sessionStorage`; it is not a token. The frontend includes a minimal OIDC sign-in and sign-out
 flow at `/login` and an invitation acceptance page at `/invitations/accept`. Signed-in users can
 sign out from the top bar or the login page. Invitation acceptance requires OIDC sign-in; the
-local dev identity selector cannot accept invitations. The remaining Phase 3 slices (asset
-register and risk acceptance approval workflow) and future roadmap items remain planned. See
+local dev identity selector cannot accept invitations. All seven delivery phases (0–6) are
+implemented for the synthetic-data release candidate; known limits and remaining follow-up
+items are tracked in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md). See
 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md) and the
 [release notes](docs/RELEASE_NOTES.md).
 
@@ -298,7 +300,7 @@ summaries. Responses are normalized and summarized, not stored. All other connec
 clearly labeled simulation shells that never contact external services. This slice adds migration
 `0024_integration_hub`; seed manifest
 `phase10-integration-hub` adds synthetic demonstration connections. Follow-up migrations through
-`0035_oauth_authorization_code` add optional sync schedules executed by the durable worker,
+`0036_audit_approval_links` add optional sync schedules executed by the durable worker,
 keyring-based credential rotation and interactive OAuth authorization-code consent for
 `generic-rest` with PKCE S256, encrypted access/refresh tokens and refresh before test/sync (see
 "Follow-up slices" below). Only `generic-rest` is live; provider-specific live connectors, OAuth
@@ -329,14 +331,22 @@ migrations add durable jobs and scheduled workflow triggers run by the worker. S
 `phase12-automation-engine` adds synthetic demonstration workflows. Approval steps, arbitrary
 actions and an external event bus are not implemented yet.
 
-## Follow-up slices (working tree, head `0035_oauth_authorization_code`)
+## Follow-up slices (working tree, head `0036_audit_approval_links`)
 
 These slices extend the Phase 8–13 foundation. They are synthetic-data development work, not a
 production approval.
 
-- **Evidence graph links** (`0028_evidence_links`): link evidence records to risks, vendors,
-  processing activities and audits with `GET/POST/DELETE .../evidence/{id}/links`; links are
-  tenant-scoped and returned on evidence detail and the `/evidence` page.
+- **Evidence graph links** (`0028_evidence_links`, extended in `0036`): link evidence records to
+  risks, vendors, processing activities, audits, controls and framework requirements with
+  `GET/POST/DELETE .../evidence/{id}/links`; links are tenant-scoped and returned on evidence
+  detail and the `/evidence` page.
+- **Audit plan approval** (`0036_audit_approval_links`): new audits start with
+  `approval_status=pending` and cannot start until another user with `audit_program.manage`
+  approves the plan through `POST .../audits/{id}/approval` (`approved`/`rejected`, rejection
+  needs a note; the lead auditor cannot decide their own plan). Plan edits or a rejected-plan
+  `resubmit_plan` reset approval to pending; starting an unapproved audit returns 409
+  `audit_approval_required`. Audits expose `approval_status`, `approval_note`, `approved_by` and
+  `approved_at`; the `/audits` page shows the decision and approval controls.
 - **Privacy remainder** (`0027_privacy_extensions`): `/privacy/breaches`, `/privacy/transfers`
   and `/privacy/consents` registers with workflow statuses; DSR creation accepts `due_days`
   from 7 to 90 (default 30).
@@ -747,10 +757,10 @@ customer, supplier or infrastructure data.
   automated asset discovery are not. There is no self-service tenant provisioning workflow.
 - ClamAV-compatible scanning is fail-closed outside local/test; infected uploads are stored in
   the isolated quarantine prefix with tenant-scoped metadata and an admin-only list/purge API.
-  Automatic quarantine retention deletion is deferred. Multiple control/requirement links for
-  evidence and separate evidence-to-audit link records are deferred. Audit tests and actions can
-  reference existing evidence records. Audit and finding approval workflows beyond the documented
-  permissions are not implemented.
+  Automatic quarantine retention deletion is deferred. Separate evidence-to-audit link records
+  are deferred. Audit tests and actions can reference existing evidence records. Action closure
+  approval beyond completion and other approval workflows beyond the documented permissions are
+  not implemented.
 - Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
   official `minio/minio` images are no longer published. Scheduled Integration Hub syncs and
   automation workflows use PostgreSQL `job_queue` and the separate `worker` service/CLI; there

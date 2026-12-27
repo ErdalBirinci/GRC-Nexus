@@ -24,7 +24,14 @@ export const reviewStates = [
 ] as const;
 export type ReviewState = (typeof reviewStates)[number];
 
-export const evidenceEntityTypes = ["risk", "vendor", "processing_activity", "audit"] as const;
+export const evidenceEntityTypes = [
+  "risk",
+  "vendor",
+  "processing_activity",
+  "audit",
+  "control",
+  "requirement",
+] as const;
 export type EvidenceEntityType = (typeof evidenceEntityTypes)[number];
 
 export interface EvidenceLinkMembershipRef {

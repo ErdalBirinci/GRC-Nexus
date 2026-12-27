@@ -145,6 +145,10 @@ async def test_audit_to_finding_and_action_workflow(
     audit_id = audit["id"]
     assert audit["audit_code"] == "AUD-2027-01"
     assert audit["status"] == "planned"
+    assert audit["approval_status"] == "pending"
+    assert audit["approval_note"] is None
+    assert audit["approved_by"] is None
+    assert audit["approved_at"] is None
     assert audit["lead_auditor"]["email"] == "auditor@synthetic-acme.test"
     assert audit["controls"] == []
     assert audit["tests"] == []
@@ -202,6 +206,79 @@ async def test_audit_to_finding_and_action_workflow(
         },
     )
     assert early_test.status_code == 409
+
+    # A new audit plan must be approved before the audit can start.
+    early_start = await client.patch(
+        f"{base}/audits/{audit_id}",
+        headers=auditor,
+        json={"status": "in_progress"},
+    )
+    assert early_start.status_code == 409
+    assert early_start.json()["error"]["code"] == "audit_approval_required"
+
+    approval_path = f"{base}/audits/{audit_id}/approval"
+    member_approval = await client.post(
+        approval_path, headers=member, json={"decision": "approved"}
+    )
+    assert member_approval.status_code == 403
+    self_approval = await client.post(approval_path, headers=auditor, json={"decision": "approved"})
+    assert self_approval.status_code == 403
+    assert self_approval.json()["error"]["code"] == "self_approval_forbidden"
+    reject_without_note = await client.post(
+        approval_path, headers=admin, json={"decision": "rejected"}
+    )
+    assert reject_without_note.status_code == 422
+    rejected = await client.post(
+        approval_path,
+        headers=admin,
+        json={"decision": "rejected", "note": "Add the backup schedule to the scope."},
+    )
+    assert rejected.status_code == 200, rejected.text
+    rejected_body = rejected.json()
+    assert rejected_body["approval_status"] == "rejected"
+    assert rejected_body["approval_note"] == "Add the backup schedule to the scope."
+    assert rejected_body["approved_by"]["email"] == "admin@synthetic-acme.test"
+    assert rejected_body["approved_at"] is not None
+    repeat_decision = await client.post(approval_path, headers=admin, json={"decision": "approved"})
+    assert repeat_decision.status_code == 409
+    blocked_after_reject = await client.patch(
+        f"{base}/audits/{audit_id}", headers=auditor, json={"status": "in_progress"}
+    )
+    assert blocked_after_reject.status_code == 409
+    assert blocked_after_reject.json()["error"]["code"] == "audit_approval_required"
+
+    resubmitted = await client.patch(
+        f"{base}/audits/{audit_id}", headers=auditor, json={"resubmit_plan": True}
+    )
+    assert resubmitted.status_code == 200, resubmitted.text
+    assert resubmitted.json()["approval_status"] == "pending"
+    assert resubmitted.json()["approval_note"] is None
+    assert resubmitted.json()["approved_by"] is None
+    assert resubmitted.json()["approved_at"] is None
+    repeat_resubmit = await client.patch(
+        f"{base}/audits/{audit_id}", headers=auditor, json={"resubmit_plan": True}
+    )
+    assert repeat_resubmit.status_code == 409
+
+    approved = await client.post(approval_path, headers=admin, json={"decision": "approved"})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approval_status"] == "approved"
+    assert approved.json()["approval_note"] is None
+    assert approved.json()["approved_by"]["email"] == "admin@synthetic-acme.test"
+    # Editing the plan of an approved audit resets the decision.
+    edited = await client.patch(
+        f"{base}/audits/{audit_id}", headers=auditor, json={"scope": "Updated synthetic scope."}
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["approval_status"] == "pending"
+    assert edited.json()["approved_by"] is None
+    blocked_after_edit = await client.patch(
+        f"{base}/audits/{audit_id}", headers=admin, json={"status": "in_progress"}
+    )
+    assert blocked_after_edit.status_code == 409
+    reapproved = await client.post(approval_path, headers=admin, json={"decision": "approved"})
+    assert reapproved.status_code == 200, reapproved.text
+    assert reapproved.json()["approval_status"] == "approved"
 
     started = await client.patch(
         f"{base}/audits/{audit_id}",

@@ -71,8 +71,10 @@ certification or compliance claims. No existing module was removed or renamed.
   filters by those dimensions are not possible yet.
 - **Framework versioning:** requirements have source/version labels but no framework version,
   publication/effective dates, applicability conditions and cross-framework mapping review workflow.
-- **Evidence ledger:** evidence links to controls through audit tests/actions; links to risks,
-  vendors and processing activities are not first-class tables yet.
+- **Evidence ledger:** evidence links to controls through audit tests/actions and through
+  `evidence_links`; the shared link table also covers risks, vendors, processing activities,
+  audits and framework requirements. Links to multiple controls/requirements are stored as
+  separate link rows, while evidence items keep optional primary control/requirement pointers.
 - **Events/workflows:** there is no shared event bus, scheduler or workflow engine; background work
   includes the email outbox/worker, operator CLIs and (follow-up slices) a separate durable job
   worker for scheduled Integration Hub syncs and automation workflows.
@@ -89,7 +91,7 @@ certification or compliance claims. No existing module was removed or renamed.
 ## 5. Migration and backward-compatibility plan
 
 1. Additive Alembic migrations only (`0024_integration_hub` through
-   `0035_oauth_authorization_code`); existing tables, APIs and permissions are unchanged. New
+   `0036_audit_approval_links`); existing tables, APIs and permissions are unchanged. New
    permissions are additive with default grants for seeded and provisioned tenants. The OAuth
    transaction table is a non-RLS, hash-lookup platform table like `oidc_login_transactions`;
    all tenant data tables keep forced RLS.
@@ -103,7 +105,7 @@ certification or compliance claims. No existing module was removed or renamed.
 
 ## 6. Implementation roadmap (next slices)
 
-1. Shared framework/control mapping versioning and evidence link tables.
+1. Action closure approval beyond completion and extra dashboard widgets.
 2. Automation engine remainder (scheduled/event triggers, approval and human-task steps,
    branching/parallel steps, external actions, dedicated worker); foundation slice implemented.
 3. Policy operations extensions and Privacy remainder (consent, transfers, breach register).
@@ -122,7 +124,9 @@ certification or compliance claims. No existing module was removed or renamed.
 - 2026-12-26: Follow-up slices added (`0027_privacy_extensions`, `0028_evidence_links`,
   `0029_remediation_sla`, `0030_durable_jobs`, `0031_framework_versioning`,
   `0032_governance_registers`, `0033_audit_shipping`, `0034_key_rotation`,
-  `0035_oauth_authorization_code`): privacy registers and DSR due_days, evidence links,
+  `0035_oauth_authorization_code`, `0036_audit_approval_links`): privacy registers and
+  DSR due_days, evidence links (controls and framework requirements added in `0036`), audit plan
+  approval (two-person decision before start, `0036`),
   remediation SLA, scheduled jobs/worker, framework versioning and mapping approval, AI
   governance/regulatory registers, audit outbox shipper, key rotation, search/import/export,
   partial `en`/`tr` shell i18n and operation metrics. Generic REST connector framework added:

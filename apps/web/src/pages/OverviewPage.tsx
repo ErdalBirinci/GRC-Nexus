@@ -7,22 +7,51 @@ import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { StatusBadge } from "../components/StatusBadge";
 
-const phaseZeroScope = [
-  "FastAPI foundation with typed health endpoints",
-  "PostgreSQL connection and an Alembic migration baseline",
-  "Structured JSON logs with request IDs",
-  "React application shell with light and dark themes",
-  "Idempotent synthetic seed mechanism",
+const deliveredScope = [
+  "Multi-tenant organizations, roles, permissions and OIDC sign-in",
+  "Controls, assessments, SoA and framework mappings",
+  "Risks, treatments, controls and risk acceptance",
+  "Evidence, documents, review and approval workflows",
+  "Audit plan approval, tests, findings and corrective actions",
+  "Dashboards, reports, scheduled exports and audit events",
 ] as const;
 
 const deliveryPlan = [
-  { phase: "Phase 0", name: "Foundation", current: true },
-  { phase: "Phase 1", name: "Tenancy, identity and access", current: false },
-  { phase: "Phase 2", name: "Controls and assessments", current: false },
-  { phase: "Phase 3", name: "Risk management", current: false },
-  { phase: "Phase 4", name: "Evidence and documents", current: false },
-  { phase: "Phase 5", name: "Audits, findings and actions", current: false },
-  { phase: "Phase 6", name: "Dashboard and reports", current: false },
+  {
+    phase: "Phase 0",
+    name: "Foundation",
+    summary: "API, database, migrations, logging and the web shell.",
+  },
+  {
+    phase: "Phase 1",
+    name: "Tenancy, identity and access",
+    summary: "Organizations, memberships, roles, permissions and OIDC sessions.",
+  },
+  {
+    phase: "Phase 2",
+    name: "Controls and assessments",
+    summary: "Frameworks, requirements, controls, assessments, SoA and mappings.",
+  },
+  {
+    phase: "Phase 3",
+    name: "Risk management",
+    summary: "Risk register, treatments, control links and acceptances.",
+  },
+  {
+    phase: "Phase 4",
+    name: "Evidence and documents",
+    summary: "Evidence versions, links, documents and approval requests.",
+  },
+  {
+    phase: "Phase 5",
+    name: "Audits, findings and actions",
+    summary: "Audit plans with approval, tests, findings and corrective actions.",
+  },
+  {
+    phase: "Phase 6",
+    name: "Dashboard and reports",
+    summary: "KPI dashboards, reports, schedules and exports.",
+  },
 ] as const;
 
 function CheckIcon() {
@@ -86,19 +115,19 @@ export function OverviewPage() {
     <>
       <header className="page-header">
         <div>
-          <p className="eyebrow">Phase 0 · Foundation</p>
-          <h1>Platform foundation status</h1>
+          <p className="eyebrow">Release candidate · 0.7.0-rc.1</p>
+          <h1>Platform status</h1>
           <p className="page-lede">
-            This build checks the API, the database connection and the operational baseline. GRC
-            workflows arrive in later phases.
+            This build checks the API and the database connection and summarizes the delivered GRC
+            modules for synthetic demo data.
           </p>
         </div>
         <span className="meta-chip">Synthetic data only</span>
       </header>
 
-      <Alert tone="info" title="Development foundation" className="mt-6">
-        No business records exist yet. Later phases use synthetic demo data only. Do not use this
-        build for real company data.
+      <Alert tone="info" title="Synthetic data release candidate" className="mt-6">
+        All seven delivery phases are implemented with synthetic demo data. Do not use this build
+        for real company data.
       </Alert>
 
       <div className="overview-grid">
@@ -154,8 +183,8 @@ export function OverviewPage() {
                 </div>
                 <p className="health-note">
                   {databaseAvailable
-                    ? "Readiness checks pass. The foundation can serve API requests."
-                    : "Readiness checks fail until PostgreSQL recovers. No business data is affected in Phase 0."}
+                    ? "Readiness checks pass. The API can serve requests."
+                    : "Readiness checks fail until PostgreSQL recovers. Data remains stored in the database."}
                 </p>
 
                 <dl className="status-list">
@@ -200,13 +229,13 @@ export function OverviewPage() {
               <div>
                 <p className="card-kicker">Delivered now</p>
                 <h2 id="scope-heading" className="card-title">
-                  Phase 0 scope
+                  Delivered scope
                 </h2>
               </div>
             </div>
             <div className="card-body">
               <ul className="scope-list">
-                {phaseZeroScope.map((item) => (
+                {deliveredScope.map((item) => (
                   <li key={item}>
                     <CheckIcon />
                     <span>{item}</span>
@@ -223,6 +252,9 @@ export function OverviewPage() {
                 <h2 id="plan-heading" className="card-title">
                   Delivery plan
                 </h2>
+                <p className="card-description">
+                  Phases 0 to 6 are delivered for the release candidate.
+                </p>
               </div>
             </div>
             <div className="card-body">
@@ -232,10 +264,9 @@ export function OverviewPage() {
                     <div>
                       <p className="roadmap-name">{item.name}</p>
                       <p className="roadmap-phase">{item.phase}</p>
+                      <p className="roadmap-phase">{item.summary}</p>
                     </div>
-                    <StatusBadge tone={item.current ? "info" : "neutral"}>
-                      {item.current ? "Current" : "Planned"}
-                    </StatusBadge>
+                    <StatusBadge tone="success">Delivered</StatusBadge>
                   </li>
                 ))}
               </ol>

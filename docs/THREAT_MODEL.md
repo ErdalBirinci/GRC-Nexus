@@ -128,8 +128,9 @@ Model and must be verified in their phases:
   controls reduce impact but do not replace frontend output encoding and CSP.
 - Production hardening and usability review of the minimal tenant administration screens;
   the screens rely on API-side permission checks, React output encoding and the frontend CSP.
-- Risk acceptance and control approval without permission; audit plan approval and
-  notification workflows beyond the implemented audit, finding and action permissions.
+- Risk acceptance and control approval without permission; notification workflows beyond the
+  implemented audit, finding, approval and action permissions. Audit plans need a separate
+  approver with `audit_program.manage` before starting, and plan edits reset the decision.
 - Quarantine retention/lifecycle automation, public object URLs, production object-storage IAM,
   bucket policy, encryption, quarantine backup and unsafe content handling beyond the current
   adapter controls.

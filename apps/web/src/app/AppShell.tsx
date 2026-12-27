@@ -103,7 +103,7 @@ function pageLabelForPath(pathname: string, t: (key: MessageKey) => string): str
   if (pathname === "/login") {
     return "Sign in";
   }
-  return "Foundation";
+  return "Overview";
 }
 
 function subscribeToMobileLayout(onChange: () => void): () => void {
@@ -847,7 +847,7 @@ export function AppShell() {
         </nav>
 
         <div className="sidebar-footer">
-          <p className="sidebar-footer-title">Foundation build</p>
+          <p className="sidebar-footer-title">Release candidate</p>
           <p className="sidebar-footer-text">
             Synthetic data only. Not approved for production use.
           </p>

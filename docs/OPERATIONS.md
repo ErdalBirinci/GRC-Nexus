@@ -1,6 +1,6 @@
 # GRC Nexus — Operations, Monitoring and Rollback Baseline
 
-**Applies to:** working tree after 0.7.0-rc.1, Alembic head `0035_oauth_authorization_code`
+**Applies to:** working tree after 0.7.0-rc.1, Alembic head `0036_audit_approval_links`
 
 **Scope:** local Compose profile, repository-side backup/restore helpers and deployment profiles
 described in [DEPLOYMENT.md](DEPLOYMENT.md). No production monitoring backend, paging account,

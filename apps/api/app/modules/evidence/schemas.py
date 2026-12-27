@@ -15,7 +15,9 @@ from app.core.uploads import (
 
 EvidenceStatus = Literal["draft", "submitted", "reviewed", "rejected", "expired", "archived"]
 ScanStatus = Literal["not_scanned", "clean", "infected", "scan_failed"]
-EvidenceEntityType = Literal["risk", "vendor", "processing_activity", "audit"]
+EvidenceEntityType = Literal[
+    "risk", "vendor", "processing_activity", "audit", "control", "requirement"
+]
 ALLOWED_EVIDENCE_CONTENT_TYPES = ALLOWED_UPLOAD_CONTENT_TYPES
 
 

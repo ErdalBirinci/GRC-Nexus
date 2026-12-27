@@ -391,7 +391,12 @@ _TARGET_MODELS: dict[str, tuple[type[Any], str]] = {
         "The selected processing activity was not found in this organization.",
     ),
     "audit": (Audit, "The selected audit was not found in this organization."),
+    "control": (Control, "The selected control was not found in this organization."),
+    "requirement": (Requirement, "The selected requirement was not found."),
 }
+
+# Framework requirements are shared catalog rows and have no tenant owner.
+_SHARED_CATALOG_TYPES = frozenset({"requirement"})
 
 
 async def _require_evidence(
@@ -470,10 +475,15 @@ async def add_evidence_link(
     context.require(PermissionCode.EVIDENCE_MANAGE)
     await _require_evidence(session, context, evidence_id)
     model, error_message = _TARGET_MODELS[payload.entity_type]
+    owner_filter = (
+        or_(model.tenant_id.is_(None), model.tenant_id == context.organization_id)
+        if payload.entity_type in _SHARED_CATALOG_TYPES
+        else model.tenant_id == context.organization_id
+    )
     target_id = await session.scalar(
         select(model.id).where(
             model.id == payload.entity_id,
-            model.tenant_id == context.organization_id,
+            owner_filter,
         )
     )
     if target_id is None:

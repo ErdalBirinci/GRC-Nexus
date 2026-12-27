@@ -124,9 +124,10 @@ S3-compatible Compose profile (Silo, a MinIO-compatible community fork, because 
 history and approval workflow; computed review-due indicators (`not_set`, `scheduled`,
 `due_soon`, `overdue`, `not_applicable`); an honest `scan_status` of `not_scanned` on every
 version; permissions, RLS, audit events, seed grants; and `/evidence` and `/documents` pages.
-Multiple control/requirement links and evidence-to-audit links are deferred (audit links need
-Phase 5 audit records). Follow-up security work later added fail-closed scanning and the manual
-upload quarantine flow (ADR-008).
+Follow-up slice `0028_evidence_links` added evidence links to risks, vendors, processing
+activities and audits, and `0036_audit_approval_links` extended the same table to
+controls and shared framework requirements. Follow-up security work later added fail-closed
+scanning and the manual upload quarantine flow (ADR-008).
 
 **Goal:** Securely manage evidence and controlled document metadata.
 
@@ -158,8 +159,12 @@ severity, ownership, due dates and a closure-review workflow requiring `finding.
 note and no open corrective actions; corrective actions (manual or created from a finding) with
 progress, status transitions, comments, evidence links and computed due-date indicators;
 permissions, RLS, audit events, seed grants and synthetic demo records (`phase5.1`); and `/audits`
-and `/actions` pages with status filters. Audit plan approval, action closure approval beyond
-completion, separate evidence-to-audit link tables and notification delivery are deferred.
+and `/actions` pages with status filters. Follow-up migration `0036_audit_approval_links`
+adds the audit plan approval workflow: new plans start `pending`, another user with
+`audit_program.manage` must approve or reject them (rejection needs a note; the lead auditor
+cannot decide their own plan), plan edits reset the decision, and an audit cannot start until
+its plan is approved. Action closure approval beyond completion is deferred, and notification
+delivery uses the in-app notification register.
 
 **Goal:** Connect control testing, findings and remediation.
 
@@ -191,8 +196,8 @@ tenant/permission checks, synthetic-demo filenames/headers and `report.exported`
 `/reports` and `/my-work` pages labelled as synthetic demo data; `report.read` and `report.export`
 permissions (migration `0017_reporting`, no new
 tables) and a `phase6.1` seed manifest. Unknown and Not Assessed controls are not counted as
-compliant, and empty tenants return zero counts, empty lists and `null` rates. PDF reports and
-scheduled/asynchronous export jobs are deferred; only CSV exports are implemented.
+compliant, and empty tenants return zero counts, empty lists and `null` rates. Follow-up slices
+added PDF report exports, scheduled report runs (see section 9) and evidence exports.
 
 **Goal:** Provide reliable management visibility.
 
@@ -350,10 +355,11 @@ is in [PLATFORM_ASSESSMENT.md](PLATFORM_ASSESSMENT.md).
 
 ## 9.5 Phase 13 follow-up slices (implemented in working tree)
 
-Follow-up migrations `0027_privacy_extensions` through `0035_oauth_authorization_code` add the
-items above that were previously listed as gaps:
+Follow-up migrations `0027_privacy_extensions` through `0036_audit_approval_links` add
+the items above that were previously listed as gaps:
 
-- Evidence links to risks, vendors, processing activities and audits (`0028_evidence_links`).
+- Evidence links to risks, vendors, processing activities, audits, controls and framework
+  requirements (`0028_evidence_links`, extended in `0036`).
 - Privacy breach, transfer and consent registers plus configurable DSR `due_days` 7–90
   (`0027_privacy_extensions`).
 - Unified remediation SLA escalation scan and `/remediation` page (`0029_remediation_sla`).
@@ -373,6 +379,12 @@ items above that were previously listed as gaps:
   refresh before test/sync, safe callback reasons and audit events. Limits: only `generic-rest`;
   no OAuth discovery, dynamic client registration, revocation/introspection or per-user consent;
   simulated connectors keep no interactive flow.
+- Audit plan approval and control/requirement evidence links
+  (`0036_audit_approval_links`): new audits start `pending` and need a decision by a
+  different user with `audit_program.manage` before starting (`approved`/`rejected`, rejection
+  needs a note, self-approval 403, unapproved start 409 `audit_approval_required`, plan edits reset
+  approval); `/audits` shows the decision with approve/reject/resubmit controls; evidence links
+  accept `control` and shared framework `requirement` targets.
 - Mobile accessibility smoke checks for `/governance`, `/remediation` and `/search` at a
   390 × 844 viewport for horizontal overflow and automated axe violations.
 - Permission-filtered global search, CSV import/XLSX templates and exports for controls/risks,

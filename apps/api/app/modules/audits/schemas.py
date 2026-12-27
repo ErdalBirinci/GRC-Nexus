@@ -28,6 +28,17 @@ class AuditStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class AuditApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class AuditApprovalDecision(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class AuditControlTestStatus(StrEnum):
     NOT_TESTED = "not_tested"
     IN_PROGRESS = "in_progress"
@@ -188,6 +199,25 @@ class FindingRead(BaseModel):
     updated_at: datetime
 
 
+class AuditApprovalCreate(BaseModel):
+    decision: AuditApprovalDecision
+    note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @model_validator(mode="after")
+    def require_rejection_note(self) -> "AuditApprovalCreate":
+        if self.decision is AuditApprovalDecision.REJECTED and self.note is None:
+            raise ValueError("A note is required when rejecting an audit plan.")
+        return self
+
+
 class AuditRead(BaseModel):
     id: uuid.UUID
     audit_code: str
@@ -199,6 +229,10 @@ class AuditRead(BaseModel):
     planned_start: date
     planned_end: date
     status: AuditStatus
+    approval_status: AuditApprovalStatus
+    approval_note: str | None
+    approved_by: MembershipRef | None
+    approved_at: datetime | None
     control_count: int
     test_count: int
     finding_count: int
@@ -291,6 +325,7 @@ class AuditUpdate(BaseModel):
     planned_start: date | None = None
     planned_end: date | None = None
     status: AuditStatus | None = None
+    resubmit_plan: bool = False
 
     @field_validator("title")
     @classmethod

@@ -1892,6 +1892,11 @@ async def _apply_phase5_demo(session: AsyncSession) -> int:
             planned_start=planned_start,
             planned_end=planned_end,
             status=status,
+            approval_status="approved",
+            approved_by_membership_id=_seed_uuid(f"membership:{org_key}:dev-{org_key}-admin"),
+            approved_at=datetime(
+                planned_start.year, planned_start.month, planned_start.day, tzinfo=UTC
+            ),
         )
         session.add(audit)
         audits[(org_key, audit_code)] = audit

@@ -18,22 +18,22 @@ describe("OverviewPage", () => {
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
   });
 
-  it("shows ready health data and the foundation labels", async () => {
+  it("shows ready health data and the delivered roadmap phases", async () => {
     stubHealthApi();
 
     renderApp();
 
-    expect(
-      await screen.findByRole("heading", { name: "Platform foundation status" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Platform status" })).toBeInTheDocument();
     expect(await screen.findByText("Ready")).toBeInTheDocument();
     expect(screen.getByText("API and database are available.")).toBeInTheDocument();
     expect(screen.getByText("Online")).toBeInTheDocument();
     expect(screen.getByText("Available")).toBeInTheDocument();
     expect(screen.getByText("GRC Nexus API")).toBeInTheDocument();
     expect(screen.getByText("0.1.0")).toBeInTheDocument();
-    expect(screen.getByText("Development foundation")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic data release candidate")).toBeInTheDocument();
     expect(screen.getByText("Synthetic data only")).toBeInTheDocument();
+    expect(screen.getAllByText("Delivered")).toHaveLength(7);
+    expect(screen.queryByText("Planned")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
   });
 

@@ -3,13 +3,22 @@
 ## Unreleased — Phase 8–13 follow-up work (working tree)
 
 **Status:** Synthetic-data working tree, not approved for production. Alembic head is
-`0035_oauth_authorization_code`.
+`0036_audit_approval_links`.
 
 ### Phase 13 follow-up slices (working tree)
 
-- Evidence graph links (`0028_evidence_links`): tenant-scoped `evidence_links` for risks,
-  vendors, processing activities and audits; `GET/POST/DELETE .../evidence/{id}/links`; UI on
-  `/evidence`; audit events and cross-tenant validation.
+- Evidence graph links (`0028_evidence_links`, extended in `0036`): tenant-scoped
+  `evidence_links` for risks, vendors, processing activities, audits, controls and shared
+  framework requirements; `GET/POST/DELETE .../evidence/{id}/links`; UI on `/evidence`; audit
+  events and cross-tenant validation.
+- Audit plan approval (`0036_audit_approval_links`): new audits start `pending` and
+  cannot start until a different user with `audit_program.manage` approves the plan via
+  `POST .../audits/{id}/approval`; rejection needs a note, the lead auditor cannot decide their
+  own plan (403 `self_approval_forbidden`), plan edits or `resubmit_plan=true` reset the decision,
+  and starting before approval returns 409 `audit_approval_required`. Audit responses expose
+  `approval_status`, `approval_note`, `approved_by` and `approved_at`; `/audits` shows the
+  decision with approve, reject and resubmit controls. Existing audits are backfilled as
+  approved by their lead auditor.
 - Privacy remainder (`0027_privacy_extensions`): breach, international transfer and consent
   registers under `/privacy/{breaches,transfers,consents}`; DSR `due_days` 7–90 (default 30).
 - Durable jobs, schedules and worker (`0030_durable_jobs`): `job_queue`, read-only `/api/v1/jobs`,
@@ -230,7 +239,7 @@ This candidate includes the Phase 0–6 product slices plus the Phase 7 hardenin
 - Run `uv run alembic upgrade head` with the owner/admin database URL before deploying the new API
   image. At the 0.7.0-rc.1 tag no schema change was expected on a database already at
   `0017_reporting`; the current working tree requires migrations through
-  `0035_oauth_authorization_code`.
+  `0036_audit_approval_links`.
 - Provision the limited application database role through `python -m app.db_bootstrap` using the
   owner URL; never give the owner/admin URL to the runtime API service.
 - Update the base images and rebuild. Review the CI container scan and SBOM artifacts for the

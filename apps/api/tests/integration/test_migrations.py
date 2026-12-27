@@ -111,7 +111,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0035_oauth_authorization_code"]
+    assert heads == ["0036_audit_approval_links"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:

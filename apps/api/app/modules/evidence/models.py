@@ -25,7 +25,9 @@ from app.core.base import Base
 EVIDENCE_STATUSES = "'draft', 'submitted', 'reviewed', 'rejected', 'expired', 'archived'"
 REVIEWED_STATUSES = "'reviewed', 'rejected'"
 SCAN_STATUSES = "'not_scanned', 'clean', 'infected', 'scan_failed'"
-EVIDENCE_LINK_ENTITY_TYPES = "'risk', 'vendor', 'processing_activity', 'audit'"
+EVIDENCE_LINK_ENTITY_TYPES = (
+    "'risk', 'vendor', 'processing_activity', 'audit', 'control', 'requirement'"
+)
 
 
 class EvidenceItem(Base):

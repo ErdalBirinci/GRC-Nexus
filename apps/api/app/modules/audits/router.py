@@ -18,6 +18,7 @@ from app.modules.audits.schemas import (
     ActionListResponse,
     ActionRead,
     ActionUpdate,
+    AuditApprovalCreate,
     AuditControlRead,
     AuditControlUpsert,
     AuditCreate,
@@ -70,6 +71,16 @@ async def update_audit(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AuditDetailRead:
     return await service.update_audit(session, context, audit_id, payload)
+
+
+@router.post("/audits/{audit_id}/approval", response_model=AuditDetailRead)
+async def decide_audit_approval(
+    audit_id: uuid.UUID,
+    payload: AuditApprovalCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AuditDetailRead:
+    return await service.decide_audit_approval(session, context, audit_id, payload)
 
 
 @router.put("/audits/{audit_id}/controls/{control_id}", response_model=AuditControlRead)

@@ -65,6 +65,30 @@ describe("AuditsPage", () => {
       await screen.findByRole("heading", { name: /AUD-2027-01 — Synthetic tabletop audit/ }),
     ).toBeInTheDocument();
 
+    // A new audit plan cannot start until another user approves it.
+    expect(screen.getByRole("button", { name: "Start audit" })).toBeDisabled();
+    const approvalForm = screen.getByRole("form", { name: "Audit plan approval" });
+    expect(within(approvalForm).getByRole("button", { name: "Reject plan" })).toBeDisabled();
+    await user.type(
+      within(approvalForm).getByLabelText("Approval note"),
+      "Synthetic plan review complete.",
+    );
+    await user.click(within(approvalForm).getByRole("button", { name: "Approve plan" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(`/audits/${auditTestIds.createdAuditId}/approval`) &&
+          init?.method === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(new Headers(call?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-test-token");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        decision: "approved",
+        note: "Synthetic plan review complete.",
+      });
+    });
+    expect(await screen.findByRole("button", { name: "Start audit" })).toBeEnabled();
+
     // Open the seeded audit, start it and add a scope control.
     await user.click(screen.getByRole("button", { name: "Open audit ACME-AUD-001" }));
     expect(

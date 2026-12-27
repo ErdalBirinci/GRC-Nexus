@@ -7,7 +7,7 @@ export function NotFoundPage() {
       <h1>Page not found</h1>
       <p className="page-lede">
         This address does not match a screen in the current build. Return to the overview to see the
-        available foundation checks.
+        available platform checks.
       </p>
       <Link className="btn btn-primary btn-md" to="/">
         Return to overview

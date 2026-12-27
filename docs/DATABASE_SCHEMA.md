@@ -303,8 +303,8 @@ Risk acceptance must require an explicit permission, rationale and attributable 
 Phase 4 implements `evidence_items`, `evidence_versions`, `documents` and `document_versions`
 (migrations `0014_evidence_management` and `0015_documents`). Phase 5 adds `audits`,
 `audit_controls`, `audit_tests`, `findings`, `actions`, `action_comments` and
-`action_evidence_links` (migration `0016_audits_actions`). Multiple control/requirement links,
-separate evidence-to-audit link tables are deferred;
+`action_evidence_links` (migration `0016_audits_actions`). Control and framework requirement
+links use `evidence_links` (`0036`); separate evidence-to-audit link tables are deferred;
 `scan_status` records `not_scanned` with the local/test `noop` scanner and `clean` after a
 successful ClamAV scan. Infected uploads never enter the version tables: migration
 `0023_upload_quarantine` adds the tenant-scoped, forced-RLS `quarantined_uploads` register with
@@ -373,18 +373,12 @@ and PostgreSQL RLS; later migrations extend the schema through `0023_upload_quar
   filename is metadata only. File bytes live in the private storage adapter.
 - RLS: tenant isolation; app role has SELECT, INSERT and UPDATE
 
-**Planned evidence links (not implemented)**
+**Evidence links to controls and requirements (implemented in `0036`)**
 
-**evidence_control_links**
-- tenant_id
-- evidence_item_id
-- control_id
-- relationship_notes
-
-**evidence_requirement_links**
-- tenant_id
-- evidence_item_id
-- requirement_id
+Control and framework requirement links use the shared `evidence_links` table with
+`entity_type` `control` or `requirement` instead of separate tables. Requirement links point to
+shared catalog requirements (no tenant owner); control links must reference a control in the same
+tenant.
 
 **evidence_audit_links**
 - tenant_id
@@ -533,8 +527,8 @@ composite tenant foreign keys; timestamps are UTC.
   status, granted/withdrawn/expiry dates, activity link). DSRs keep `due_at` computed from
   received date plus configurable `due_days` (7–90).
 - **Evidence links (`0028_evidence_links`):** `evidence_links` (evidence_id, entity_type in
-  `risk`/`vendor`/`processing_activity`/`audit`, entity_id, linked_by_membership_id); unique
-  `(tenant_id, evidence_id, entity_type, entity_id)`.
+  `risk`/`vendor`/`processing_activity`/`audit`/`control`/`requirement`, entity_id,
+  linked_by_membership_id); unique `(tenant_id, evidence_id, entity_type, entity_id)`.
 - **Remediation (`0029_remediation_sla`):** `remediation_escalations` (source_type
   `action`/`dsr`/`dpia_review`/`processing_activity_review`/`vendor_review`, source_id/reference,
   title, due_on, owner, severity, status open/notified/resolved, notified/resolved timestamps);
@@ -566,6 +560,13 @@ composite tenant foreign keys; timestamps are UTC.
   created_at/expires_at/consumed_at, expiry index). The table stores no tokens or client secrets
   and is looked up by unguessable state hash before tenant context is set; tokens remain only in
   the encrypted integration credentials payload.
+- **Audit plan approval and evidence link targets (`0036_audit_approval_links`):**
+  `audits.approval_status` (`pending`/`approved`/`rejected`, default `pending`),
+  `approval_note`, `approved_by_membership_id` (composite tenant FK to memberships) and
+  `approved_at`; check constraints pair decision/approver/timestamp, forbid notes while pending
+  and require a non-blank note on rejection; index `(tenant_id, approval_status)`. Existing audits
+  are backfilled as approved by their lead auditor. `evidence_links.entity_type` also accepts
+  `control` and `requirement`.
 
 ## 3. Relationships
 

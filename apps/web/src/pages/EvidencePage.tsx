@@ -51,6 +51,8 @@ const statusLabels: Record<EvidenceStatus, string> = {
 };
 
 const entityTypeLabels: Record<EvidenceEntityType, string> = {
+  control: "Control",
+  requirement: "Requirement",
   risk: "Risk",
   vendor: "Vendor",
   processing_activity: "Processing activity",

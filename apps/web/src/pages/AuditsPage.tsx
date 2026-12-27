@@ -12,6 +12,7 @@ import {
   createAuditTest,
   createFinding,
   createFindingAction,
+  decideAuditApproval,
   fetchAudit,
   fetchAuditEvidenceOptions,
   fetchAudits,
@@ -21,6 +22,8 @@ import {
   updateFinding,
   type ActionInput,
   type ActionPriority,
+  type AuditApprovalInput,
+  type AuditApprovalStatus,
   type AuditDetail,
   type AuditStatus,
   type AuditTestResult,
@@ -56,6 +59,23 @@ const auditStatusLabels: Record<AuditStatus, string> = {
   completed: "Completed",
   cancelled: "Cancelled",
 };
+
+const auditApprovalLabels: Record<AuditApprovalStatus, string> = {
+  pending: "Pending approval",
+  approved: "Approved",
+  rejected: "Rejected",
+};
+
+function auditApprovalTone(status: AuditApprovalStatus): BadgeTone {
+  switch (status) {
+    case "approved":
+      return "success";
+    case "rejected":
+      return "warning";
+    default:
+      return "info";
+  }
+}
 
 const testResultLabels: Record<AuditTestResult, string> = {
   not_tested: "Not tested",
@@ -818,6 +838,10 @@ interface AuditDetailPanelProps {
   findingStatusError: unknown;
   findingActionPending: boolean;
   findingActionError: unknown;
+  approvalPending: boolean;
+  approvalError: unknown;
+  onResubmitPlan: () => void;
+  onApprovalDecision: (payload: AuditApprovalInput) => void;
   onStatusChange: (status: AuditStatus) => void;
   onAddControl: (controlId: string) => void;
   onRemoveControl: (controlId: string) => void;
@@ -865,6 +889,10 @@ function AuditDetailPanel({
   findingStatusError,
   findingActionPending,
   findingActionError,
+  approvalPending,
+  approvalError,
+  onResubmitPlan,
+  onApprovalDecision,
   onStatusChange,
   onAddControl,
   onRemoveControl,
@@ -882,6 +910,8 @@ function AuditDetailPanel({
   const [testResult, setTestResult] = useState<AuditTestResult>("not_tested");
   const [testEvidenceId, setTestEvidenceId] = useState("");
   const [testNotes, setTestNotes] = useState("");
+  const [approvalNote, setApprovalNote] = useState("");
+  const approvalNoteId = useId();
   const [formKey, setFormKey] = useState(0);
 
   const scopeControlIds = new Set(audit.controls.map((item) => item.control.id));
@@ -936,19 +966,104 @@ function AuditDetailPanel({
           <p>
             <strong>Criteria:</strong> {audit.criteria}
           </p>
+          <p>
+            <strong>Plan approval:</strong>{" "}
+            <StatusBadge tone={auditApprovalTone(audit.approval_status)}>
+              {auditApprovalLabels[audit.approval_status]}
+            </StatusBadge>
+            {audit.approved_by && audit.approved_at
+              ? ` by ${audit.approved_by.display_name} on ${formatDate(audit.approved_at.slice(0, 10))}`
+              : null}
+          </p>
+          {audit.approval_note ? (
+            <p>
+              <strong>Approval note:</strong> {audit.approval_note}
+            </p>
+          ) : null}
           {updateError ? (
             <ApiErrorAlert title="Audit could not be updated" error={updateError} />
+          ) : null}
+          {approvalError ? (
+            <ApiErrorAlert title="Audit approval was not saved" error={approvalError} />
+          ) : null}
+          {canManage && audit.status === "planned" && audit.approval_status === "pending" ? (
+            <form
+              className="form-stack"
+              aria-label="Audit plan approval"
+              onSubmit={(event) => {
+                event.preventDefault();
+                onApprovalDecision({
+                  decision: "approved",
+                  note: approvalNote.trim() || null,
+                });
+              }}
+            >
+              <div className="field">
+                <label htmlFor={approvalNoteId}>Approval note</label>
+                <textarea
+                  id={approvalNoteId}
+                  className="input"
+                  rows={2}
+                  maxLength={4000}
+                  value={approvalNote}
+                  onChange={(event) => setApprovalNote(event.target.value)}
+                  aria-describedby={`${approvalNoteId}-hint`}
+                />
+                <p id={`${approvalNoteId}-hint`} className="field-hint">
+                  A note is required to reject the plan. The lead auditor cannot decide their own
+                  plan.
+                </p>
+              </div>
+              <div className="form-actions">
+                <Button size="sm" type="submit" disabled={approvalPending}>
+                  Approve plan
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  disabled={approvalPending || approvalNote.trim() === ""}
+                  onClick={() =>
+                    onApprovalDecision({
+                      decision: "rejected",
+                      note: approvalNote.trim(),
+                    })
+                  }
+                >
+                  Reject plan
+                </Button>
+              </div>
+            </form>
+          ) : null}
+          {canManage && audit.status === "planned" && audit.approval_status === "rejected" ? (
+            <div className="form-actions">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={updatePending}
+                onClick={onResubmitPlan}
+              >
+                Resubmit plan
+              </Button>
+            </div>
           ) : null}
           {canManage && (audit.status === "planned" || audit.status === "in_progress") ? (
             <div className="form-actions">
               {audit.status === "planned" ? (
-                <Button
-                  size="sm"
-                  disabled={updatePending}
-                  onClick={() => onStatusChange("in_progress")}
-                >
-                  Start audit
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    disabled={updatePending || audit.approval_status !== "approved"}
+                    onClick={() => onStatusChange("in_progress")}
+                  >
+                    Start audit
+                  </Button>
+                  {audit.approval_status !== "approved" ? (
+                    <p className="field-hint">
+                      The audit plan must be approved before the audit can start.
+                    </p>
+                  ) : null}
+                </>
               ) : (
                 <Button
                   size="sm"
@@ -1357,6 +1472,12 @@ export function AuditsPage() {
     onSuccess: invalidate,
   });
 
+  const decideApprovalMutation = useMutation({
+    mutationFn: (variables: { auditId: string; payload: AuditApprovalInput }) =>
+      decideAuditApproval(organizationId, variables.auditId, variables.payload, csrfToken),
+    onSuccess: invalidate,
+  });
+
   const addControlMutation = useMutation({
     mutationFn: (variables: { auditId: string; controlId: string }) =>
       addAuditControl(organizationId, variables.auditId, variables.controlId, csrfToken),
@@ -1598,6 +1719,9 @@ export function AuditsPage() {
                               <StatusBadge tone={auditStatusTone(audit.status)}>
                                 {auditStatusLabels[audit.status]}
                               </StatusBadge>
+                              <div className="cell-subtle">
+                                {auditApprovalLabels[audit.approval_status]}
+                              </div>
                             </td>
                             <td>
                               {formatDate(audit.planned_start)} – {formatDate(audit.planned_end)}
@@ -1661,6 +1785,17 @@ export function AuditsPage() {
                   findingStatusError={updateFindingMutation.error}
                   findingActionPending={createFindingActionMutation.isPending}
                   findingActionError={createFindingActionMutation.error}
+                  approvalPending={decideApprovalMutation.isPending}
+                  approvalError={decideApprovalMutation.error}
+                  onResubmitPlan={() =>
+                    updateAuditMutation.mutate({
+                      auditId: selectedAudit.id,
+                      payload: { resubmit_plan: true },
+                    })
+                  }
+                  onApprovalDecision={(payload) =>
+                    decideApprovalMutation.mutate({ auditId: selectedAudit.id, payload })
+                  }
                   onStatusChange={(status) =>
                     updateAuditMutation.mutate({
                       auditId: selectedAudit.id,

@@ -14,6 +14,7 @@ from app.core.audit import AuditEvent
 from app.core.config import AppEnvironment, AuthMode, Settings
 from app.main import create_app
 from app.modules.audits.models import Audit
+from app.modules.isms.models import Control, Requirement
 from app.modules.privacy.models import ProcessingActivity
 from app.modules.risks.models import Risk
 
@@ -57,12 +58,30 @@ async def _target_ids(
         globex_risk_id = await session.scalar(
             select(Risk.id).where(Risk.risk_code == "GLX-RSK-001")
         )
-    assert risk_id and activity_id and audit_id and globex_risk_id
+        control_id = await session.scalar(
+            select(Control.id).where(Control.control_code == "ACME-CTL-001")
+        )
+        globex_control_id = await session.scalar(
+            select(Control.id).where(Control.control_code == "GLX-CTL-001")
+        )
+        requirement_id = await session.scalar(select(Requirement.id).limit(1))
+    assert (
+        risk_id
+        and activity_id
+        and audit_id
+        and globex_risk_id
+        and control_id
+        and globex_control_id
+        and requirement_id
+    )
     return {
         "risk": str(risk_id),
         "processing_activity": str(activity_id),
         "audit": str(audit_id),
+        "control": str(control_id),
+        "requirement": str(requirement_id),
         "globex_risk": str(globex_risk_id),
+        "globex_control": str(globex_control_id),
     }
 
 
@@ -105,6 +124,8 @@ async def test_evidence_links_crud_permissions_and_tenant_scope(
         "vendor": vendor.json()["id"],
         "processing_activity": targets["processing_activity"],
         "audit": targets["audit"],
+        "control": targets["control"],
+        "requirement": targets["requirement"],
     }
 
     linked_ids: list[str] = []
@@ -142,6 +163,18 @@ async def test_evidence_links_crud_permissions_and_tenant_scope(
         json={"entity_type": "risk", "entity_id": targets["globex_risk"]},
     )
     assert cross_tenant.status_code == 422
+    cross_tenant_control = await client.post(
+        back,
+        headers=admin,
+        json={"entity_type": "control", "entity_id": targets["globex_control"]},
+    )
+    assert cross_tenant_control.status_code == 422
+    missing_requirement = await client.post(
+        back,
+        headers=admin,
+        json={"entity_type": "requirement", "entity_id": str(uuid.uuid4())},
+    )
+    assert missing_requirement.status_code == 422
     unknown = await client.post(
         back,
         headers=admin,
@@ -151,7 +184,7 @@ async def test_evidence_links_crud_permissions_and_tenant_scope(
 
     listed = await client.get(back, headers=auditor)
     assert listed.status_code == 200, listed.text
-    assert len(listed.json()["items"]) == 4
+    assert len(listed.json()["items"]) == 6
 
     missing_evidence = await client.get(
         f"/api/v1/organizations/{org_id}/evidence/{uuid.uuid4()}/links", headers=admin
@@ -171,7 +204,7 @@ async def test_evidence_links_crud_permissions_and_tenant_scope(
 
     listed_after = await client.get(back, headers=auditor)
     assert listed_after.status_code == 200
-    assert len(listed_after.json()["items"]) == 3
+    assert len(listed_after.json()["items"]) == 5
     member_list = await client.get(back, headers=member)
     assert member_list.status_code == 403
 
@@ -184,5 +217,5 @@ async def test_evidence_links_crud_permissions_and_tenant_scope(
                 )
             )
         )
-    assert actions.count("evidence.link_added") == 4
+    assert actions.count("evidence.link_added") == 6
     assert actions.count("evidence.link_removed") == 1

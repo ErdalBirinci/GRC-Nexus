@@ -925,7 +925,7 @@ empty or matching `integration_id`. Triggered runs use `trigger=integration_sync
 safe snapshot (integration id and name, sync run id, sync status, record count, error message).
 Workflow trigger failures never fail the committed sync response.
 
-### Follow-up endpoints (head `0035_oauth_authorization_code`)
+### Follow-up endpoints (head `0036_audit_approval_links`)
 
 All routes use the normal tenant context and permission checks. Tenant-scoped paths use
 `/api/v1/organizations/{organization_id}` unless noted.
@@ -933,7 +933,8 @@ All routes use the normal tenant context and permission checks. Tenant-scoped pa
 | Area | Endpoint | Permission / notes |
 | --- | --- | --- |
 | Interactive OAuth (Generic REST) | `POST /api/v1/integrations/{integration_id}/oauth/authorize?organization_id=...`, `GET /api/v1/integrations/oauth/callback` | Start needs `integration.manage`; callback is public, rate-limited and browser-cookie/state bound. See the Integration Hub section for flow, reasons and limits. |
-| Evidence links | `GET/POST .../evidence/{evidence_id}/links`, `DELETE .../evidence/{evidence_id}/links/{link_id}` | read `evidence.read`; add/delete `evidence.manage`. Body: `entity_type` (`risk`, `vendor`, `processing_activity`, `audit`) and `entity_id`. Duplicate target 409; unknown/cross-tenant target 422. Responses never expose storage keys. |
+| Evidence links | `GET/POST .../evidence/{evidence_id}/links`, `DELETE .../evidence/{evidence_id}/links/{link_id}` | read `evidence.read`; add/delete `evidence.manage`. Body: `entity_type` (`risk`, `vendor`, `processing_activity`, `audit`, `control`, `requirement`) and `entity_id`. Duplicate target 409; unknown/cross-tenant target 422 (framework requirements are shared catalog rows and must exist). Responses never expose storage keys. |
+| Audit plan approval | `POST .../audits/{audit_id}/approval` | `audit_program.manage`. Body: `decision` (`approved`/`rejected`) and optional `note` (required for rejection). Planned, pending audits only; the lead auditor cannot decide their own plan (403 `self_approval_forbidden`); repeat decisions return 409; starting before approval returns 409 `audit_approval_required`. Plan edits on a planned audit or `PATCH .../audits/{audit_id}` with `resubmit_plan=true` on a rejected plan reset approval to pending. Audit responses add `approval_status`, `approval_note`, `approved_by` and `approved_at`. |
 | Remediation SLA | `GET /api/v1/remediation/escalations?organization_id=...` (`status`, `source_type`), `POST /api/v1/remediation/escalations/scan?organization_id=...` (optional `as_of` date), `PATCH /api/v1/remediation/escalations/{id}?organization_id=...` (`status`: `open`, `notified`, `resolved`) | read `remediation.read`; scan/update `remediation.manage`. Scans overdue actions, DSRs, DPIA/processing-activity reviews and vendor reviews; one escalation per source and due date. |
 | Durable jobs | `GET /api/v1/jobs?organization_id=...` (`status`, `job_type`, `limit`, `offset`) | `automation.read`. Read-only queue view; job types `integration_sync` and `automation_workflow`, statuses `queued`, `running`, `completed`, `failed`. Worker CLI writes and processes jobs. |
 | Framework versions | `GET/POST .../framework-versions` (`framework_id`, `status`), `PATCH .../framework-versions/{version_id}` | read `framework.read`; write `framework.manage`. Labels (`draft`, `active`, `retired`), effective dates and change summary; duplicate label 409. |

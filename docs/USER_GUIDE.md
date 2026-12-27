@@ -105,6 +105,10 @@ Requires `report.read`; CSV exports also require `report.export`.
 
 - Create audit plans with scope and criteria, select in-scope controls and record tests with
   results and optional evidence references.
+- New audit plans start as pending approval. A different user with `audit_program.manage`
+  approves or rejects the plan from the audit detail; a rejection needs a note, and the lead
+  auditor cannot decide their own plan. Plan edits or resubmitting a rejected plan reset the
+  decision, and an audit cannot start until its plan is approved.
 - Create findings with severity and ownership. Closing or reopening a finding requires
   `finding.close`, a closure note and no open corrective actions.
 - Corrective actions can be linked to findings.
@@ -149,9 +153,9 @@ Requires `report.read`; CSV exports also require `report.export`.
 
 ### Evidence links and register import/export
 
-- On `/evidence`, link an evidence record to a risk, vendor, processing activity or audit and
-  remove links. On `/controls` and `/risks`, download XLSX templates/exports and import CSV with
-  a dry run before committing; row-level errors are shown.
+- On `/evidence`, link an evidence record to a risk, vendor, processing activity, audit,
+  control or framework requirement and remove links. On `/controls` and `/risks`, download XLSX
+  templates/exports and import CSV with a dry run before committing; row-level errors are shown.
 
 ### Administration (`/administration`)
 

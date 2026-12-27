@@ -31,6 +31,8 @@ from app.modules.audits.schemas import (
     ActionRead,
     ActionStatus,
     ActionUpdate,
+    AuditApprovalCreate,
+    AuditApprovalStatus,
     AuditControlRead,
     AuditControlTestStatus,
     AuditControlUpsert,
@@ -121,8 +123,20 @@ async def _require_active_member(
     )
 
 
-async def _get_audit(session: AsyncSession, audit_id: uuid.UUID) -> Audit:
-    audit = await session.get(Audit, audit_id)
+def _reset_approval(audit: Audit) -> None:
+    audit.approval_status = "pending"
+    audit.approval_note = None
+    audit.approved_by_membership_id = None
+    audit.approved_at = None
+
+
+async def _get_audit(
+    session: AsyncSession, audit_id: uuid.UUID, *, for_update: bool = False
+) -> Audit:
+    if for_update:
+        audit = await session.scalar(select(Audit).where(Audit.id == audit_id).with_for_update())
+    else:
+        audit = await session.get(Audit, audit_id)
     if audit is None:
         raise AppError(404, "not_found", "The requested audit was not found.")
     return audit
@@ -227,6 +241,14 @@ async def _audit_reads(session: AsyncSession, audits: list[Audit]) -> list[Audit
     lead_refs = await _membership_refs(
         session, {audit.lead_auditor_membership_id for audit in audits}
     )
+    approver_refs = await _membership_refs(
+        session,
+        {
+            audit.approved_by_membership_id
+            for audit in audits
+            if audit.approved_by_membership_id is not None
+        },
+    )
     control_counts = dict(
         (
             await session.execute(
@@ -275,6 +297,14 @@ async def _audit_reads(session: AsyncSession, audits: list[Audit]) -> list[Audit
             planned_start=audit.planned_start,
             planned_end=audit.planned_end,
             status=AuditStatus(audit.status),
+            approval_status=AuditApprovalStatus(audit.approval_status),
+            approval_note=audit.approval_note,
+            approved_by=(
+                approver_refs[audit.approved_by_membership_id]
+                if audit.approved_by_membership_id is not None
+                else None
+            ),
+            approved_at=audit.approved_at,
             control_count=control_counts.get(audit.id, 0),
             test_count=test_counts.get(audit.id, 0),
             finding_count=finding_counts.get(audit.id, 0),
@@ -581,6 +611,7 @@ async def create_audit(
         planned_start=payload.planned_start,
         planned_end=payload.planned_end,
         status="planned",
+        approval_status="pending",
     )
     session.add(audit)
     try:
@@ -598,6 +629,7 @@ async def create_audit(
             "audit_code": audit.audit_code,
             "audit_type": audit.audit_type,
             "status": audit.status,
+            "approval_status": audit.approval_status,
             "lead_auditor_membership_id": str(lead_id),
         },
     )
@@ -618,7 +650,7 @@ async def update_audit(
     payload: AuditUpdate,
 ) -> AuditDetailRead:
     context.require(PermissionCode.AUDIT_PROGRAM_MANAGE)
-    audit = await _get_audit(session, audit_id)
+    audit = await _get_audit(session, audit_id, for_update=True)
     fields = payload.model_fields_set
     changed: list[str] = []
 
@@ -666,11 +698,41 @@ async def update_audit(
 
     previous_status = audit.status
     status_changed = False
+    plan_fields = (
+        "title",
+        "audit_type",
+        "scope",
+        "criteria",
+        "lead_auditor_membership_id",
+        "planned_start",
+        "planned_end",
+    )
+    if "resubmit_plan" in fields and payload.resubmit_plan:
+        if audit.status != "planned":
+            raise AppError(409, "conflict", "Only a planned audit can be resubmitted for approval.")
+        if audit.approval_status != "rejected":
+            raise AppError(409, "conflict", "Only a rejected audit plan can be resubmitted.")
+        _reset_approval(audit)
+        changed.append("approval_reset")
+    elif (
+        audit.status == "planned"
+        and audit.approval_status != "pending"
+        and any(field in changed for field in plan_fields)
+    ):
+        # Any change to a decided plan needs a new approval decision.
+        _reset_approval(audit)
+        changed.append("approval_reset")
     if "status" in fields and payload.status is not None:
         new_status = payload.status.value
         if new_status != previous_status:
             if new_status not in _AUDIT_TRANSITIONS.get(previous_status, frozenset()):
                 raise AppError(409, "conflict", "The audit status transition is not allowed.")
+            if new_status == "in_progress" and audit.approval_status != "approved":
+                raise AppError(
+                    409,
+                    "audit_approval_required",
+                    "Approve the audit plan before starting the audit.",
+                )
             audit.status = new_status
             changed.append("status")
             status_changed = True
@@ -678,7 +740,10 @@ async def update_audit(
         return await _audit_detail(session, audit)
 
     await session.flush()
-    metadata: dict[str, object] = {"fields": sorted(changed)}
+    metadata: dict[str, object] = {
+        "fields": sorted(changed),
+        "approval_status": audit.approval_status,
+    }
     if status_changed:
         metadata["from_status"] = previous_status
         metadata["to_status"] = audit.status
@@ -689,6 +754,48 @@ async def update_audit(
         entity_type="audit",
         entity_id=audit.id,
         metadata=metadata,
+    )
+    await session.refresh(audit)
+    result = await _audit_detail(session, audit)
+    await session.commit()
+    return result
+
+
+async def decide_audit_approval(
+    session: AsyncSession,
+    context: TenantContext,
+    audit_id: uuid.UUID,
+    payload: AuditApprovalCreate,
+) -> AuditDetailRead:
+    context.require(PermissionCode.AUDIT_PROGRAM_MANAGE)
+    audit = await _get_audit(session, audit_id, for_update=True)
+    if audit.status != "planned":
+        raise AppError(409, "conflict", "Only a planned audit can be approved or rejected.")
+    if audit.approval_status != "pending":
+        raise AppError(409, "conflict", "This audit plan has already been decided.")
+    if audit.lead_auditor_membership_id == context.membership_id:
+        raise AppError(
+            403,
+            "self_approval_forbidden",
+            "The lead auditor cannot approve or reject this audit plan.",
+        )
+    audit.approval_status = payload.decision.value
+    audit.approval_note = payload.note
+    audit.approved_by_membership_id = context.membership_id
+    audit.approved_at = datetime.now(UTC)
+    await session.flush()
+    await record_audit_event(
+        session,
+        context=context,
+        action=AuditAction.AUDIT_APPROVAL_DECIDED,
+        entity_type="audit",
+        entity_id=audit.id,
+        metadata={
+            "audit_code": audit.audit_code,
+            "approval_status": audit.approval_status,
+            "decision": payload.decision.value,
+            "has_note": audit.approval_note is not None,
+        },
     )
     await session.refresh(audit)
     result = await _audit_detail(session, audit)

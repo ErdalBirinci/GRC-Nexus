@@ -74,6 +74,7 @@ class AuditAction(StrEnum):
     QUARANTINE_PURGED = "quarantine.purged"
     AUDIT_CREATED = "audit.created"
     AUDIT_UPDATED = "audit.updated"
+    AUDIT_APPROVAL_DECIDED = "audit.approval_decided"
     AUDIT_CONTROL_LINKED = "audit.control_linked"
     AUDIT_CONTROL_UNLINKED = "audit.control_unlinked"
     AUDIT_TEST_RECORDED = "audit.test_recorded"

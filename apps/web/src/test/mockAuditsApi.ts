@@ -4,6 +4,7 @@ import type {
   ActionComment,
   ActionEvidenceLink,
   ActionItem,
+  AuditApprovalDecision,
   AuditControl,
   AuditDetail,
   AuditSummary,
@@ -151,6 +152,10 @@ function buildAudit(overrides: Partial<AuditDetail> = {}): AuditDetail {
     planned_start: "2027-02-01",
     planned_end: "2027-02-15",
     status: "planned",
+    approval_status: "approved",
+    approval_note: null,
+    approved_by: adminRef,
+    approved_at: "2026-12-01T10:00:00Z",
     control_count: 2,
     test_count: 0,
     finding_count: 2,
@@ -245,6 +250,10 @@ function summarize(audit: AuditDetail): AuditSummary {
     planned_start: audit.planned_start,
     planned_end: audit.planned_end,
     status: audit.status,
+    approval_status: audit.approval_status,
+    approval_note: audit.approval_note,
+    approved_by: audit.approved_by,
+    approved_at: audit.approved_at,
     control_count: audit.control_count,
     test_count: audit.test_count,
     finding_count: audit.finding_count,
@@ -478,6 +487,10 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
         planned_start: body.planned_start,
         planned_end: body.planned_end,
         status: "planned",
+        approval_status: "pending",
+        approval_note: null,
+        approved_by: null,
+        approved_at: null,
         control_count: 0,
         test_count: 0,
         finding_count: 0,
@@ -506,11 +519,85 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
       if (!audit) {
         return Promise.resolve(fail({ status: 404, code: "not_found", message: "Not found." }));
       }
-      const body = JSON.parse(bodyText) as { status?: AuditDetail["status"] };
+      const body = JSON.parse(bodyText) as {
+        status?: AuditDetail["status"];
+        scope?: string;
+        resubmit_plan?: boolean;
+      };
+      if (body.resubmit_plan) {
+        if (audit.status !== "planned" || audit.approval_status !== "rejected") {
+          return Promise.resolve(
+            fail({
+              status: 409,
+              code: "conflict",
+              message: "The audit plan cannot be resubmitted.",
+            }),
+          );
+        }
+        audit.approval_status = "pending";
+        audit.approval_note = null;
+        audit.approved_by = null;
+        audit.approved_at = null;
+      }
+      if (body.scope && body.scope !== audit.scope) {
+        audit.scope = body.scope;
+        if (audit.status === "planned") {
+          audit.approval_status = "pending";
+          audit.approval_note = null;
+          audit.approved_by = null;
+          audit.approved_at = null;
+        }
+      }
+      if (body.status === "in_progress" && audit.approval_status !== "approved") {
+        return Promise.resolve(
+          fail({
+            status: 409,
+            code: "audit_approval_required",
+            message: "Approve the audit plan before starting the audit.",
+          }),
+        );
+      }
       if (body.status) {
         audit.status = body.status;
       }
       audit.updated_at = "2026-12-11T09:00:00Z";
+      return Promise.resolve(jsonResponse(audit));
+    }
+
+    const auditApprovalMatch = path.match(new RegExp(`^${base}/audits/([^/]+)/approval$`));
+    if (auditApprovalMatch && method === "POST") {
+      const audit = findAudit(auditApprovalMatch[1] ?? "");
+      if (!audit) {
+        return Promise.resolve(fail({ status: 404, code: "not_found", message: "Not found." }));
+      }
+      const body = JSON.parse(bodyText) as {
+        decision: AuditApprovalDecision;
+        note?: string | null;
+      };
+      const note = body.note?.trim() || null;
+      if (body.decision === "rejected" && note === null) {
+        return Promise.resolve(
+          fail({
+            status: 422,
+            code: "validation_error",
+            message: "A note is required when rejecting an audit plan.",
+          }),
+        );
+      }
+      if (audit.status !== "planned" || audit.approval_status !== "pending") {
+        return Promise.resolve(
+          fail({
+            status: 409,
+            code: "conflict",
+            message: "This audit plan has already been decided.",
+          }),
+        );
+      }
+      audit.approval_status = body.decision;
+      audit.approval_note = note;
+      audit.approved_by = selfRef;
+      audit.approved_at = "2026-12-12T10:00:00Z";
+      audit.updated_at = "2026-12-12T10:00:00Z";
       return Promise.resolve(jsonResponse(audit));
     }
 

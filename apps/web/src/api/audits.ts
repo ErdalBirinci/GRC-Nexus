@@ -7,6 +7,10 @@ export type AuditType = (typeof auditTypes)[number];
 export const auditStatuses = ["planned", "in_progress", "completed", "cancelled"] as const;
 export type AuditStatus = (typeof auditStatuses)[number];
 
+export const auditApprovalStatuses = ["pending", "approved", "rejected"] as const;
+export type AuditApprovalStatus = (typeof auditApprovalStatuses)[number];
+export type AuditApprovalDecision = "approved" | "rejected";
+
 export const auditControlTestStatuses = [
   "not_tested",
   "in_progress",
@@ -123,6 +127,10 @@ export interface AuditSummary {
   planned_start: string;
   planned_end: string;
   status: AuditStatus;
+  approval_status: AuditApprovalStatus;
+  approval_note: string | null;
+  approved_by: MembershipRef | null;
+  approved_at: string | null;
   control_count: number;
   test_count: number;
   finding_count: number;
@@ -193,6 +201,12 @@ export interface AuditUpdateInput {
   planned_start?: string;
   planned_end?: string;
   status?: AuditStatus;
+  resubmit_plan?: boolean;
+}
+
+export interface AuditApprovalInput {
+  decision: AuditApprovalDecision;
+  note?: string | null;
 }
 
 export interface AuditTestInput {
@@ -392,6 +406,10 @@ function parseAuditSummary(value: unknown): AuditSummary {
     planned_start: parser.string(record, "planned_start"),
     planned_end: parser.string(record, "planned_end"),
     status: oneOf(record.status, auditStatuses),
+    approval_status: oneOf(record.approval_status, auditApprovalStatuses),
+    approval_note: parser.nullableString(record, "approval_note"),
+    approved_by: parseNullableMembershipRef(record.approved_by),
+    approved_at: parser.nullableString(record, "approved_at"),
     control_count: parser.number(record, "control_count"),
     test_count: parser.number(record, "test_count"),
     finding_count: parser.number(record, "finding_count"),
@@ -501,6 +519,23 @@ export async function updateAudit(
     `${auditPath(organizationId)}/${encodeURIComponent(auditId)}`,
     {
       method: "PATCH",
+      body: JSON.stringify(payload),
+      csrfToken,
+    },
+  );
+  return parseAuditDetail(raw);
+}
+
+export async function decideAuditApproval(
+  organizationId: string,
+  auditId: string,
+  payload: AuditApprovalInput,
+  csrfToken: string | null,
+): Promise<AuditDetail> {
+  const raw = await apiRequest<unknown>(
+    `${auditPath(organizationId)}/${encodeURIComponent(auditId)}/approval`,
+    {
+      method: "POST",
       body: JSON.stringify(payload),
       csrfToken,
     },

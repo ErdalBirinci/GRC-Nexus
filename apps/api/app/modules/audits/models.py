@@ -39,12 +39,39 @@ class Audit(Base):
         CheckConstraint("title <> ''", name="title_not_blank"),
         CheckConstraint(f"audit_type IN ({AUDIT_TYPES})", name="type_valid"),
         CheckConstraint(f"status IN ({AUDIT_STATUSES})", name="status_valid"),
+        CheckConstraint(
+            "approval_status IN ('pending', 'approved', 'rejected')",
+            name="approval_status_valid",
+        ),
+        CheckConstraint(
+            "(approval_status IN ('approved', 'rejected')) = (approved_at IS NOT NULL)",
+            name="approval_decision_pair_valid",
+        ),
+        CheckConstraint(
+            "(approved_at IS NULL) = (approved_by_membership_id IS NULL)",
+            name="approval_approver_pair_valid",
+        ),
+        CheckConstraint(
+            "approval_status <> 'pending' OR approval_note IS NULL",
+            name="approval_pending_note_valid",
+        ),
+        CheckConstraint(
+            "approval_status <> 'rejected' OR "
+            "(approval_note IS NOT NULL AND btrim(approval_note) <> '')",
+            name="approval_rejection_note_required",
+        ),
         CheckConstraint("planned_end >= planned_start", name="planned_dates_valid"),
         ForeignKeyConstraint(
             ["tenant_id"],
             ["organizations.id"],
             ondelete="RESTRICT",
             name="fk_audits_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "approved_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_audits_tenant_approved_by",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "lead_auditor_membership_id"],
@@ -56,6 +83,7 @@ class Audit(Base):
         UniqueConstraint("tenant_id", "id", name="uq_audits_tenant_id_id"),
         Index("ix_audits_tenant_status", "tenant_id", "status"),
         Index("ix_audits_tenant_lead_auditor", "tenant_id", "lead_auditor_membership_id"),
+        Index("ix_audits_tenant_approval", "tenant_id", "approval_status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -71,6 +99,12 @@ class Audit(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="planned", server_default="planned"
     )
+    approval_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    approval_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
