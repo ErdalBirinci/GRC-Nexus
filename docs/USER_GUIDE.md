@@ -28,7 +28,7 @@
 | Controls, frameworks and assessments | Manage controls and assessments | Read-only | Read-only |
 | Risk register and treatments | Manage | Read-only | Read-only |
 | Evidence and documents | Manage and review/approve as configured | Review/approve as configured | Documents read-only; evidence access is restricted to records allowed by their permissions/ownership |
-| Audits, findings and actions | Manage; close findings; manage actions | Manage audits and tests; close findings; read actions | Read and update their own assigned actions |
+| Audits, findings and actions | Manage; close findings; manage actions; approve action closures | Manage audits and tests; close findings; read actions; approve action closures | Read and update their own assigned actions |
 | Executive dashboard and CSV exports | Yes | Yes | No (unless a custom role grants `report.read`/`report.export`) |
 
 Custom roles can grant a narrower or wider combination of permissions. If a page says a permission
@@ -55,6 +55,9 @@ Requires `report.read`; CSV exports also require `report.export`.
 - Choose the organization and the reporting window (next 7, 30 or 90 days).
 - Review controls, risks, evidence, documents and audit/finding/action summaries. Every number is
   calculated from persisted tenant records.
+- Additional widgets show the **Statement of Applicability summary**, the **Approvals queue**
+  (audit plans and action closures awaiting approval, risk acceptances pending) and
+  **Remediation escalations** (open, overdue open and resolved counts).
 - Use **Filters** to focus the summary on all domains or one domain.
 - Select **View records** on a KPI to open a drill-down table of the records behind it.
 - The **Metric definitions** section explains how each KPI is calculated. Unknown and Not Assessed
@@ -65,7 +68,10 @@ Requires `report.read`; CSV exports also require `report.export`.
 
 ### ISMS and Controls (`/controls`)
 
-- Browse the framework and requirement catalog.
+- Browse the framework and requirement catalog. Besides the two synthetic demo baselines, the
+  catalog lists ISO/IEC 27001:2022 clauses 4.1 to 10.2 and Annex A controls A.5.1 to A.8.34
+  (codes and titles only; no standard text). Check titles against the licensed standard before
+  certification use.
 - Create controls with a unique code, title, description, domain, type, owner, status and review
   date.
 - Open a control to update its status with a note, map it to requirements, view status history and
@@ -118,6 +124,10 @@ Requires `report.read`; CSV exports also require `report.export`.
 - View corrective actions with status, priority, due date, progress, owner and due-state badges.
 - Action owners can update status/progress, add comments and link evidence. Creating and managing
   actions for others requires the appropriate manage permission.
+- To close an action, set progress to 100% and status to **Pending approval**. The card then shows
+  **Closure approval** for a different user with `action.approve` (Organization Administrator or
+  Auditor by default). Approving completes the action; rejecting needs a note and returns it to
+  **In progress**. The requester cannot approve or reject their own closure.
 
 ### Privacy, Integration Hub and Automation
 

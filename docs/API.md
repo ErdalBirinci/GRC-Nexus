@@ -381,15 +381,15 @@ Permission catalog:
 - `evidence.read`, `evidence.manage`, `evidence.review`
 - `document.read`, `document.manage`, `document.approve`
 - `audit_program.read`, `audit_program.manage`, `finding.close`
-- `action.read`, `action.manage`
+- `action.read`, `action.manage`, `action.approve`
 
 Default seeded roles after Phase 5:
 
-- `Organization Administrator`: all twenty-five permissions.
+- `Organization Administrator`: all permission codes in the catalog.
 - `Auditor`: `organization.read`, `user.read`, `role.read`, `audit.read`, `framework.read`,
   `control.read`, `soa.export`, `risk.read`, `evidence.read`, `evidence.review`,
   `document.read`, `document.approve`, `audit_program.read`, `audit_program.manage`,
-  `finding.close`, `action.read`.
+  `finding.close`, `action.read`, `action.approve`.
 - `Member`: `organization.read`, `user.read`, `role.read`, `framework.read`, `control.read`,
   `risk.read`, `document.read`, `action.read`, `action.manage`.
 
@@ -400,7 +400,8 @@ seed manifest (`phase4-evidence-access`, version `phase4.1`) add the evidence gr
 `0015` and the Phase 4 seed manifest (`phase4-document-access`, version `phase4.2`) add the
 document grants to existing and fresh default roles. Migration `0016` and the Phase 5 seed
 manifest (`phase5-audits-actions-demo`, version `phase5.1`) add the audit and action grants and
-synthetic demo records.
+synthetic demo records. Migration `0037` and seed manifest `phase15-action-approval-grants`
+add `action.approve` to the seeded Organization Administrator and Auditor roles.
 `GET /api/v1/organizations/{organization_id}/permissions/me` returns the
 caller's sorted permission codes for UI action visibility; API authorization still applies on
 every request.
@@ -568,13 +569,18 @@ Finding status transitions are `open -> in_progress | ready_for_closure`,
 `closed -> open`. Closing requires `finding.close`, a non-blank closure note, and no corrective
 actions that are not `completed` or `cancelled`; blocked closures return HTTP 409. Closure
 fields are cleared on reopen. Action status transitions are `open -> in_progress | blocked |
-completed | cancelled`, `in_progress -> blocked | completed | cancelled` and
-`blocked -> in_progress | cancelled`; completed or cancelled actions are terminal. Completing an
-action requires `progress_percent: 100`; progress 100 without completion returns HTTP 422.
-Action owners can update status and progress, add comments and link or unlink evidence for
-themselves; audit managers (`audit_program.manage`) can also change action details and edit
-other owners' actions. Computed `due_state` uses `not_set`, `scheduled`, `due_soon`, `overdue`
-and `not_applicable` (completed or cancelled actions).
+pending_approval | cancelled`, `in_progress -> blocked | pending_approval | cancelled`,
+`blocked -> in_progress | cancelled` and `pending_approval -> completed | in_progress`;
+completed or cancelled actions are terminal. Submitting a closure (`pending_approval`) requires
+`progress_percent: 100`; progress 100 without that status returns HTTP 422. Submissions record
+the requester and time; the status is locked until a different member with `action.approve`
+calls the closure-approval endpoint. Direct `PATCH` to `completed` returns HTTP 409. A rejection
+needs a non-blank note and returns the action to `in_progress`; the requester cannot approve or
+reject their own submission (HTTP 403). Action owners can update status and progress, add
+comments and link or unlink evidence for themselves; audit managers (`audit_program.manage`)
+can also change action details and edit other owners' actions. Computed `due_state` uses
+`not_set`, `scheduled`, `due_soon`, `overdue` and `not_applicable` (completed or cancelled
+actions).
 
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
@@ -592,7 +598,8 @@ and `not_applicable` (completed or cancelled actions).
 | `GET /api/v1/organizations/{organization_id}/action-evidence-options` | `action.read` or `audit_program.read` | List minimal evidence references (id, title, status) for evidence selectors. Callers with `evidence.read` see all tenant evidence; other callers see only evidence they own. |
 | `GET /api/v1/organizations/{organization_id}/actions` | `action.read` | List corrective actions with owner, finding, comments, evidence links and computed `due_state` |
 | `POST /api/v1/organizations/{organization_id}/actions` | `action.manage` | Create a manual action; callers without `audit_program.manage` can assign only themselves; records `action.created` |
-| `PATCH /api/v1/organizations/{organization_id}/actions/{action_id}` | `action.manage` | Update progress/status (owner or manager) or action details (manager only); records `action.updated` |
+| `PATCH /api/v1/organizations/{organization_id}/actions/{action_id}` | `action.manage` | Update progress/status (owner or manager) or action details (manager only); records `action.updated`. Pending actions are locked; use the closure-approval endpoint to complete |
+| `POST /api/v1/organizations/{organization_id}/actions/{action_id}/closure-approval` | `action.approve` | Approve or reject a pending closure (`decision`: `approved` or `rejected`, optional `note`, required on rejection). The requester cannot decide; rejection returns the action to `in_progress`; records `action.closure_decided` |
 | `POST /api/v1/organizations/{organization_id}/actions/{action_id}/comments` | `action.manage` | Add a progress comment as owner or manager; records `action.comment_added` |
 | `POST /api/v1/organizations/{organization_id}/actions/{action_id}/evidence` | `action.manage` | Link same-tenant evidence to an action as owner or manager (`evidence.read` or owned evidence); records `action.evidence_linked` |
 | `DELETE /api/v1/organizations/{organization_id}/actions/{action_id}/evidence/{evidence_id}` | `action.manage` | Unlink evidence from an action as owner or manager; records `action.evidence_unlinked` |
@@ -666,7 +673,7 @@ without it.
 
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/organizations/{organization_id}/reports/dashboard` | `report.read` | Persisted KPI summary for controls, risks, evidence, documents, audits, findings and actions, plus overdue/upcoming items and recent activity |
+| `GET /api/v1/organizations/{organization_id}/reports/dashboard` | `report.read` | Persisted KPI summary for controls, risks, evidence, documents, audits, findings and actions; approvals queue, SoA summary and remediation escalation widgets; plus overdue/upcoming items and recent activity |
 | `GET /api/v1/organizations/{organization_id}/reports/drilldown` | `report.read` | Records behind a KPI: query `category`, allowlisted `filter` and `window_days` |
 | `GET /api/v1/organizations/{organization_id}/reports/metric-definitions` | `report.read` | Metric keys, formulas, sources and counting rules |
 | `GET /api/v1/organizations/{organization_id}/reports/exports/{report_name}.csv` | `report.read` and `report.export` | Synchronous full-register CSV export (`controls`, `risks`, `evidence`, `documents`, `audits`, `audit_controls`, `findings`, `actions`); records `report.exported` |
@@ -678,11 +685,11 @@ Drill-down categories and filters:
 - `risks`: `all`, `open`, `high_residual`, `unscored_residual`, `overdue_treatments`
   (returns overdue treatment rows, one per treatment)
 - `evidence` and `documents`: `all`, `overdue_review`, `upcoming_review`
-- `audits`: `all`, `planned`, `in_progress`, `completed`, `cancelled`
+- `audits`: `all`, `planned`, `in_progress`, `completed`, `cancelled`, `pending_approval`
 - `audit_controls`: `all`, `tested`, `passed`, `failed`, `not_tested`, `in_progress`,
   `not_applicable`
 - `findings`: `all`, `open`, `overdue`, `open_high_critical`
-- `actions`: `all`, `open`, `overdue`, `due_soon`, `completed`
+- `actions`: `all`, `open`, `overdue`, `due_soon`, `completed`, `pending_closure`
 
 Metric rules: implementation rate is `implemented / total` controls; assessment coverage is
 `(total - not_assessed) / total`; test pass rate is `passed / (passed + failed)`; empty

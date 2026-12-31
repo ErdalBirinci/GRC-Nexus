@@ -10,6 +10,7 @@ from app.core.database import get_session
 from app.core.tenant_context import TenantContext, get_tenant_context
 from app.modules.audits import service
 from app.modules.audits.schemas import (
+    ActionClosureApprovalCreate,
     ActionCommentCreate,
     ActionCommentRead,
     ActionCreate,
@@ -191,6 +192,16 @@ async def update_action(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ActionRead:
     return await service.update_action(session, context, action_id, payload)
+
+
+@router.post("/actions/{action_id}/closure-approval", response_model=ActionRead)
+async def decide_action_closure(
+    action_id: uuid.UUID,
+    payload: ActionClosureApprovalCreate,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ActionRead:
+    return await service.decide_action_closure(session, context, action_id, payload)
 
 
 @router.post("/actions/{action_id}/comments", response_model=ActionCommentRead, status_code=201)

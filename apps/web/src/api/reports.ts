@@ -75,6 +75,7 @@ export const reportActionStatuses = [
   "open",
   "in_progress",
   "blocked",
+  "pending_approval",
   "completed",
   "cancelled",
 ] as const;
@@ -144,6 +145,29 @@ export interface AuditSummary {
   actions_by_status: Record<ReportActionStatus, number>;
 }
 
+export interface ApprovalQueueSummary {
+  audit_plans_pending: number;
+  action_closures_pending: number;
+  risk_acceptances_pending: number;
+  total_pending: number;
+}
+
+export interface SoASummary {
+  total: number;
+  applicable: number;
+  not_applicable: number;
+  not_assessed: number;
+  approved: number;
+  approval_rate_percent: number | null;
+}
+
+export interface RemediationSummary {
+  total: number;
+  open: number;
+  overdue_open: number;
+  resolved: number;
+}
+
 export interface ReportItem {
   kind: ReportItemKind;
   id: string;
@@ -175,6 +199,9 @@ export interface DashboardData {
   evidence: EvidenceSummary;
   documents: DocumentSummary;
   audits: AuditSummary;
+  approvals: ApprovalQueueSummary;
+  soa: SoASummary;
+  remediation: RemediationSummary;
   overdue_items: ReportItem[];
   upcoming_items: ReportItem[];
   recent_activity: RecentActivityItem[];
@@ -315,6 +342,38 @@ function parseAuditSummary(value: unknown): AuditSummary {
   };
 }
 
+function parseApprovalQueue(value: unknown): ApprovalQueueSummary {
+  const record = parser.record(value);
+  return {
+    audit_plans_pending: parser.number(record, "audit_plans_pending"),
+    action_closures_pending: parser.number(record, "action_closures_pending"),
+    risk_acceptances_pending: parser.number(record, "risk_acceptances_pending"),
+    total_pending: parser.number(record, "total_pending"),
+  };
+}
+
+function parseSoASummary(value: unknown): SoASummary {
+  const record = parser.record(value);
+  return {
+    total: parser.number(record, "total"),
+    applicable: parser.number(record, "applicable"),
+    not_applicable: parser.number(record, "not_applicable"),
+    not_assessed: parser.number(record, "not_assessed"),
+    approved: parser.number(record, "approved"),
+    approval_rate_percent: nullableNumber(record, "approval_rate_percent"),
+  };
+}
+
+function parseRemediationSummary(value: unknown): RemediationSummary {
+  const record = parser.record(value);
+  return {
+    total: parser.number(record, "total"),
+    open: parser.number(record, "open"),
+    overdue_open: parser.number(record, "overdue_open"),
+    resolved: parser.number(record, "resolved"),
+  };
+}
+
 function parseReportItem(value: unknown): ReportItem {
   const record = parser.record(value);
   return {
@@ -361,6 +420,9 @@ function parseDashboard(value: unknown): DashboardData {
     evidence: parseEvidenceSummary(record.evidence),
     documents: parseDocumentSummary(record.documents),
     audits: parseAuditSummary(record.audits),
+    approvals: parseApprovalQueue(record.approvals),
+    soa: parseSoASummary(record.soa),
+    remediation: parseRemediationSummary(record.remediation),
     overdue_items: record.overdue_items.map(parseReportItem),
     upcoming_items: record.upcoming_items.map(parseReportItem),
     recent_activity: record.recent_activity.map(parseRecentActivity),

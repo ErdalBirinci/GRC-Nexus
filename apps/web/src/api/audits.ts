@@ -32,8 +32,16 @@ export type FindingStatus = (typeof findingStatuses)[number];
 export const actionPriorities = ["low", "medium", "high", "critical"] as const;
 export type ActionPriority = (typeof actionPriorities)[number];
 
-export const actionStatuses = ["open", "in_progress", "blocked", "completed", "cancelled"] as const;
+export const actionStatuses = [
+  "open",
+  "in_progress",
+  "blocked",
+  "pending_approval",
+  "completed",
+  "cancelled",
+] as const;
 export type ActionStatus = (typeof actionStatuses)[number];
+export type ActionClosureDecision = "approved" | "rejected";
 
 export const dueStates = ["not_set", "scheduled", "due_soon", "overdue", "not_applicable"] as const;
 export type DueState = (typeof dueStates)[number];
@@ -175,6 +183,11 @@ export interface ActionItem {
   due_date: string;
   due_state: DueState;
   completed_at: string | null;
+  closure_requested_by: MembershipRef | null;
+  closure_requested_at: string | null;
+  closure_decided_by: MembershipRef | null;
+  closure_decided_at: string | null;
+  closure_note: string | null;
   comments: ActionComment[];
   evidence_links: ActionEvidenceLink[];
   created_at: string;
@@ -257,6 +270,11 @@ export interface ActionUpdateInput {
   due_date?: string;
   status?: ActionStatus;
   progress_percent?: number;
+}
+
+export interface ActionClosureApprovalInput {
+  decision: ActionClosureDecision;
+  note?: string | null;
 }
 
 const parser = createResponseParser("The API returned an unexpected audit response.");
@@ -477,6 +495,11 @@ function parseAction(value: unknown): ActionItem {
     due_date: parser.string(record, "due_date"),
     due_state: oneOf(record.due_state, dueStates),
     completed_at: parser.nullableString(record, "completed_at"),
+    closure_requested_by: parseNullableMembershipRef(record.closure_requested_by),
+    closure_requested_at: parser.nullableString(record, "closure_requested_at"),
+    closure_decided_by: parseNullableMembershipRef(record.closure_decided_by),
+    closure_decided_at: parser.nullableString(record, "closure_decided_at"),
+    closure_note: parser.nullableString(record, "closure_note"),
     comments: record.comments.map(parseActionComment),
     evidence_links: record.evidence_links.map(parseActionEvidenceLink),
     created_at: parser.string(record, "created_at"),
@@ -669,6 +692,23 @@ export async function updateAction(
     `${organizationPath(organizationId)}/actions/${encodeURIComponent(actionId)}`,
     {
       method: "PATCH",
+      body: JSON.stringify(payload),
+      csrfToken,
+    },
+  );
+  return parseAction(raw);
+}
+
+export async function decideActionClosure(
+  organizationId: string,
+  actionId: string,
+  payload: ActionClosureApprovalInput,
+  csrfToken: string | null,
+): Promise<ActionItem> {
+  const raw = await apiRequest<unknown>(
+    `${organizationPath(organizationId)}/actions/${encodeURIComponent(actionId)}/closure-approval`,
+    {
+      method: "POST",
       body: JSON.stringify(payload),
       csrfToken,
     },

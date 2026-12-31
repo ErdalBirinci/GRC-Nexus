@@ -126,6 +126,7 @@ async def test_provision_tenant_creates_org_roles_admin_membership_and_audit(
         "integration.read",
         "privacy.read",
         "automation.read",
+        "action.approve",
     } <= auditor_permissions
     assert {
         "risk.read",

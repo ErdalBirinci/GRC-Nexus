@@ -2187,8 +2187,8 @@ export function ControlsPage() {
                 <div>
                   <h2 id="catalog-heading">Framework catalog</h2>
                   <p>
-                    Global synthetic framework metadata and requirements available to this
-                    organization.
+                    Global framework metadata and requirements available to this organization:
+                    synthetic demo baselines and the ISO/IEC 27001:2022 title catalog.
                   </p>
                 </div>
               </div>

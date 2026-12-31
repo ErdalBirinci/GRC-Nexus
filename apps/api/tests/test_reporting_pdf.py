@@ -16,16 +16,19 @@ from app.modules.reporting.pdf import (
 )
 from app.modules.reporting.schedules import count_csv_rows
 from app.modules.reporting.schemas import (
+    ApprovalQueueSummary,
     AuditSummary,
     ControlSummary,
     DashboardRead,
     DocumentSummary,
     EvidenceSummary,
     RecentActivityItem,
+    RemediationSummary,
     ReportItem,
     ReportScheduleCreate,
     ReportScheduleUpdate,
     RiskSummary,
+    SoASummary,
 )
 
 
@@ -133,10 +136,26 @@ def sample_dashboard(*, overdue_count: int = 1) -> DashboardRead:
                 "open": 1,
                 "in_progress": 1,
                 "blocked": 0,
+                "pending_approval": 0,
                 "completed": 1,
                 "cancelled": 0,
             },
         ),
+        approvals=ApprovalQueueSummary(
+            audit_plans_pending=1,
+            action_closures_pending=0,
+            risk_acceptances_pending=1,
+            total_pending=2,
+        ),
+        soa=SoASummary(
+            total=120,
+            applicable=80,
+            not_applicable=30,
+            not_assessed=10,
+            approved=60,
+            approval_rate_percent=50.0,
+        ),
+        remediation=RemediationSummary(total=3, open=2, overdue_open=1, resolved=1),
         overdue_items=overdue,
         upcoming_items=[
             ReportItem(
@@ -205,7 +224,7 @@ def test_render_dashboard_pdf_contains_summary_and_escapes_organization_name() -
     assert b"ACT-000" in data
     assert b"No recent activity" not in data
     assert re.search(rb"/Count [1-9]\d*", data) is not None
-    assert dashboard_row_count(dashboard) == 32
+    assert dashboard_row_count(dashboard) == 46
 
 
 def test_render_dashboard_pdf_paginates_large_item_lists() -> None:

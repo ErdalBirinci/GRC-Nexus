@@ -59,11 +59,17 @@ async def _framework_and_requirements(
     base = f"/api/v1/organizations/{params['organization_id']}"
     frameworks = await client.get(f"{base}/frameworks", headers=headers_auth)
     assert frameworks.status_code == 200, frameworks.text
-    framework_id = frameworks.json()["items"][0]["id"]
-    requirements = await client.get(f"{base}/requirements", headers=headers_auth)
+    framework_id = next(
+        item["id"] for item in frameworks.json()["items"] if item["code"] == "synthetic-baseline"
+    )
+    requirements = await client.get(
+        f"{base}/requirements",
+        headers=headers_auth,
+        params={"framework_id": framework_id, "page_size": 100},
+    )
     assert requirements.status_code == 200, requirements.text
-    items = requirements.json()["items"]
-    return framework_id, items[0]["id"], items[1]["id"]
+    by_code = {item["requirement_code"]: item["id"] for item in requirements.json()["items"]}
+    return framework_id, by_code["GOV-01"], by_code["IAM-01"]
 
 
 async def test_framework_versions_and_cross_mapping_approval(

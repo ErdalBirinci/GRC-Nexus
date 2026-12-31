@@ -520,6 +520,9 @@ def export_dashboard_summary_csv(dashboard: DashboardRead) -> str:
     evidence = dashboard.evidence
     documents = dashboard.documents
     audits = dashboard.audits
+    approvals = dashboard.approvals
+    soa = dashboard.soa
+    remediation = dashboard.remediation
     add_row("Summary", "Controls total", controls.total)
     add_row("Summary", "Controls implemented", controls.implemented)
     add_row("Summary", "Controls not assessed", controls.not_assessed)
@@ -543,6 +546,20 @@ def export_dashboard_summary_csv(dashboard: DashboardRead) -> str:
     add_row("Summary", "Actions open", audits.open_actions)
     add_row("Summary", "Actions overdue", audits.overdue_actions)
     add_row("Summary", "Actions due soon", audits.due_soon_actions)
+    add_row("Summary", "Approvals pending", approvals.total_pending)
+    add_row("Summary", "Audit plans awaiting approval", approvals.audit_plans_pending)
+    add_row("Summary", "Action closures awaiting approval", approvals.action_closures_pending)
+    add_row("Summary", "Risk acceptances pending", approvals.risk_acceptances_pending)
+    add_row("Summary", "SoA entries total", soa.total)
+    add_row("Summary", "SoA applicable", soa.applicable)
+    add_row("Summary", "SoA not applicable", soa.not_applicable)
+    add_row("Summary", "SoA not assessed", soa.not_assessed)
+    add_row("Summary", "SoA approved", soa.approved)
+    add_row("Summary", "SoA approval rate", percent(soa.approval_rate_percent))
+    add_row("Summary", "Remediation escalations total", remediation.total)
+    add_row("Summary", "Remediation escalations open", remediation.open)
+    add_row("Summary", "Remediation escalations overdue", remediation.overdue_open)
+    add_row("Summary", "Remediation escalations resolved", remediation.resolved)
 
     for area, counts in (
         ("Controls", controls.by_status),

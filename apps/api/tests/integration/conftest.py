@@ -27,7 +27,7 @@ from app.modules.identity.models import (
 )
 from app.modules.isms.models import Framework, Requirement
 from app.modules.organizations.models import Organization
-from app.seed import run_all_seeds
+from app.seed import SEED_MANIFESTS, run_all_seeds
 from tests.email_fake import RecordingEmailSender
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -159,22 +159,7 @@ async def phase1_data(
     owner_session_factory: async_sessionmaker[AsyncSession],
 ) -> dict[str, Any]:
     outcomes = await run_all_seeds(owner_session_factory)
-    assert [outcome.status for outcome in outcomes] == [
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-        "applied",
-    ]
+    assert [outcome.status for outcome in outcomes] == ["applied"] * len(SEED_MANIFESTS)
 
     async with owner_session_factory() as session:
         organizations = {

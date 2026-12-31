@@ -111,7 +111,7 @@ def _table_exists(database_url: str, table_name: str) -> bool:
 def test_there_is_one_migration_head(alembic_config: Config) -> None:
     heads = ScriptDirectory.from_config(alembic_config).get_heads()
 
-    assert heads == ["0036_audit_approval_links"]
+    assert heads == ["0037_action_closure_approval"]
 
 
 def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_url: str) -> None:
@@ -227,7 +227,7 @@ def test_clean_install_downgrade_and_reinstall(alembic_config: Config, database_
     assert all(row[1] is True and row[2] is True for row in rls_rows)
 
     permission_count = _fetch_all(database_url, "SELECT count(*) FROM permissions")[0][0]
-    assert permission_count == 48
+    assert permission_count == 49
 
     hardening_constraints = {
         row[0]

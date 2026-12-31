@@ -269,6 +269,9 @@ def render_dashboard_pdf(
     evidence = dashboard.evidence
     documents = dashboard.documents
     audits = dashboard.audits
+    approvals = dashboard.approvals
+    soa = dashboard.soa
+    remediation = dashboard.remediation
 
     layout.title("GRC Nexus Executive Dashboard")
     layout.meta("Organization", organization_name)
@@ -319,6 +322,20 @@ def render_dashboard_pdf(
             ["Actions", "Open", str(audits.open_actions)],
             ["Actions", "Overdue", str(audits.overdue_actions)],
             ["Actions", "Due soon", str(audits.due_soon_actions)],
+            ["Approvals", "Pending decisions", str(approvals.total_pending)],
+            ["Approvals", "Audit plans pending", str(approvals.audit_plans_pending)],
+            ["Approvals", "Action closures pending", str(approvals.action_closures_pending)],
+            ["Approvals", "Risk acceptances pending", str(approvals.risk_acceptances_pending)],
+            ["SoA", "Total entries", str(soa.total)],
+            ["SoA", "Applicable", str(soa.applicable)],
+            ["SoA", "Not applicable", str(soa.not_applicable)],
+            ["SoA", "Not assessed", str(soa.not_assessed)],
+            ["SoA", "Approved", str(soa.approved)],
+            ["SoA", "Approval rate", _format_percent(soa.approval_rate_percent)],
+            ["Remediation", "Escalations total", str(remediation.total)],
+            ["Remediation", "Escalations open", str(remediation.open)],
+            ["Remediation", "Escalations overdue", str(remediation.overdue_open)],
+            ["Remediation", "Escalations resolved", str(remediation.resolved)],
         ],
         [1.2, 2.2, 1.4],
     )
@@ -376,4 +393,4 @@ def render_dashboard_pdf(
 def dashboard_row_count(dashboard: DashboardRead) -> int:
     """Return a deterministic row estimate for scheduled run metadata."""
 
-    return 29 + len(dashboard.overdue_items) + len(dashboard.upcoming_items)
+    return 43 + len(dashboard.overdue_items) + len(dashboard.upcoming_items)

@@ -43,6 +43,24 @@ describe("ReportsPage", () => {
     expect(within(metricCard("High or critical open findings")).getByText("1")).toBeInTheDocument();
     expect(within(metricCard("Audit test pass rate")).getByText("50%")).toBeInTheDocument();
 
+    // Additional management widgets: SoA coverage, approvals queue and remediation.
+    expect(
+      screen.getByRole("heading", { name: "Statement of Applicability summary" }),
+    ).toBeInTheDocument();
+    expect(within(metricCard("Total SoA entries")).getByText("120")).toBeInTheDocument();
+    expect(within(metricCard("SoA approval rate")).getByText("50%")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Approvals queue" })).toBeInTheDocument();
+    expect(within(metricCard("Pending approvals")).getByText("2")).toBeInTheDocument();
+    expect(within(metricCard("Audit plans awaiting approval")).getByText("1")).toBeInTheDocument();
+    expect(
+      within(metricCard("Action closures awaiting approval")).getByText("0"),
+    ).toBeInTheDocument();
+    expect(within(metricCard("Risk acceptances pending")).getByText("1")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Remediation escalations" })).toBeInTheDocument();
+    expect(within(metricCard("Open escalations")).getByText("2")).toBeInTheDocument();
+    expect(within(metricCard("Overdue open escalations")).getByText("1")).toBeInTheDocument();
+    expect(within(metricCard("Resolved escalations")).getByText("1")).toBeInTheDocument();
+
     expect(screen.getByRole("heading", { name: "Overdue items" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review synthetic access rights" })).toHaveAttribute(
       "href",
@@ -113,6 +131,28 @@ describe("ReportsPage", () => {
     });
     await user.click(screen.getByRole("button", { name: "Close drill-down" }));
 
+    await user.click(
+      screen.getByRole("button", { name: "View records for Audit plans awaiting approval" }),
+    );
+    await waitFor(() => {
+      expect(drilldownCalls.at(-1)).toEqual({
+        category: "audits",
+        filter: "pending_approval",
+      });
+    });
+    await user.click(screen.getByRole("button", { name: "Close drill-down" }));
+
+    await user.click(
+      screen.getByRole("button", { name: "View records for Action closures awaiting approval" }),
+    );
+    await waitFor(() => {
+      expect(drilldownCalls.at(-1)).toEqual({
+        category: "actions",
+        filter: "pending_closure",
+      });
+    });
+    await user.click(screen.getByRole("button", { name: "Close drill-down" }));
+
     await user.selectOptions(screen.getByLabelText("Reporting window"), "7");
     await waitFor(() => {
       expect(dashboardCalls.at(-1)?.windowDays).toBe("7");
@@ -132,7 +172,11 @@ describe("ReportsPage", () => {
 
     expect(screen.getByRole("heading", { name: "Risk summary" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Controls summary" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Statement of Applicability summary" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Document summary" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Approvals queue" })).toBeInTheDocument();
 
     await user.click(within(domainFilters).getByRole("button", { name: "Audits" }));
     expect(

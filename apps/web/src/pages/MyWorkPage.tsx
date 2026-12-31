@@ -30,6 +30,7 @@ const statusLabels: Record<ActionStatus, string> = {
   open: "Open",
   in_progress: "In progress",
   blocked: "Blocked",
+  pending_approval: "Pending approval",
   completed: "Completed",
   cancelled: "Cancelled",
 };
@@ -50,7 +51,7 @@ function statusTone(status: ActionStatus): BadgeTone {
   if (status === "completed") {
     return "success";
   }
-  if (status === "in_progress") {
+  if (status === "in_progress" || status === "pending_approval") {
     return "info";
   }
   if (status === "blocked" || status === "cancelled") {

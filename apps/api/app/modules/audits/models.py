@@ -28,7 +28,7 @@ AUDIT_TEST_RESULTS = "'not_tested', 'pass', 'fail', 'partial'"
 FINDING_SEVERITIES = "'low', 'medium', 'high', 'critical'"
 FINDING_STATUSES = "'open', 'in_progress', 'ready_for_closure', 'closed'"
 ACTION_PRIORITIES = "'low', 'medium', 'high', 'critical'"
-ACTION_STATUSES = "'open', 'in_progress', 'blocked', 'completed', 'cancelled'"
+ACTION_STATUSES = "'open', 'in_progress', 'blocked', 'pending_approval', 'completed', 'cancelled'"
 ACTION_SOURCE_TYPES = "'finding', 'manual'"
 
 
@@ -327,6 +327,27 @@ class Action(Base):
         CheckConstraint(
             "status <> 'completed' OR progress_percent = 100", name="completed_progress_valid"
         ),
+        CheckConstraint(
+            "(closure_requested_by_membership_id IS NULL) = (closure_requested_at IS NULL)",
+            name="closure_request_pair_valid",
+        ),
+        CheckConstraint(
+            "(closure_decided_by_membership_id IS NULL) = (closure_decided_at IS NULL)",
+            name="closure_decision_pair_valid",
+        ),
+        CheckConstraint(
+            "status <> 'pending_approval' OR (closure_requested_at IS NOT NULL "
+            "AND closure_decided_at IS NULL AND progress_percent = 100)",
+            name="pending_approval_state_valid",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR (closure_decided_at IS NOT NULL AND progress_percent = 100)",
+            name="completed_decision_valid",
+        ),
+        CheckConstraint(
+            "closure_note IS NULL OR btrim(closure_note) <> ''",
+            name="closure_note_not_blank",
+        ),
         ForeignKeyConstraint(
             ["tenant_id"],
             ["organizations.id"],
@@ -344,6 +365,18 @@ class Action(Base):
             ["organization_memberships.tenant_id", "organization_memberships.id"],
             ondelete="RESTRICT",
             name="fk_actions_tenant_owner",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "closure_requested_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_actions_tenant_closure_requested_by",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "closure_decided_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_actions_tenant_closure_decided_by",
         ),
         UniqueConstraint("tenant_id", "action_code", name="uq_actions_tenant_code"),
         UniqueConstraint("tenant_id", "id", name="uq_actions_tenant_id_id"),
@@ -374,6 +407,17 @@ class Action(Base):
     )
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closure_requested_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, nullable=True
+    )
+    closure_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closure_decided_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    closure_decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closure_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -93,6 +93,29 @@ class AuditSummary(BaseModel):
     actions_by_status: dict[str, int]
 
 
+class ApprovalQueueSummary(BaseModel):
+    audit_plans_pending: int
+    action_closures_pending: int
+    risk_acceptances_pending: int
+    total_pending: int
+
+
+class SoASummary(BaseModel):
+    total: int
+    applicable: int
+    not_applicable: int
+    not_assessed: int
+    approved: int
+    approval_rate_percent: float | None
+
+
+class RemediationSummary(BaseModel):
+    total: int
+    open: int
+    overdue_open: int
+    resolved: int
+
+
 class ReportItem(BaseModel):
     kind: ReportItemKind
     id: uuid.UUID
@@ -124,6 +147,9 @@ class DashboardRead(BaseModel):
     evidence: EvidenceSummary
     documents: DocumentSummary
     audits: AuditSummary
+    approvals: ApprovalQueueSummary
+    soa: SoASummary
+    remediation: RemediationSummary
     overdue_items: list[ReportItem]
     upcoming_items: list[ReportItem]
     recent_activity: list[RecentActivityItem]

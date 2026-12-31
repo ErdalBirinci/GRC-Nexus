@@ -156,7 +156,7 @@ function downloadBlob(blob: Blob, filename: string) {
 interface MetricProps {
   label: string;
   value: string | number;
-  onDrilldown: () => void;
+  onDrilldown?: () => void;
 }
 
 function Metric({ label, value, onDrilldown }: MetricProps) {
@@ -164,14 +164,16 @@ function Metric({ label, value, onDrilldown }: MetricProps) {
     <div className="report-metric">
       <p className="report-metric-label">{label}</p>
       <p className="report-metric-value">{value}</p>
-      <Button
-        size="sm"
-        variant="secondary"
-        aria-label={`View records for ${label}`}
-        onClick={onDrilldown}
-      >
-        View records
-      </Button>
+      {onDrilldown ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          aria-label={`View records for ${label}`}
+          onClick={onDrilldown}
+        >
+          View records
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -267,7 +269,7 @@ function DashboardContent({
   onDomainFilterChange: (value: DomainFilter) => void;
   onDrilldown: (target: DrilldownTarget) => void;
 }) {
-  const { controls, risks, evidence, documents, audits } = data;
+  const { controls, risks, evidence, documents, audits, approvals, soa, remediation } = data;
   const show = (domain: Exclude<DomainFilter, "all">) =>
     domainFilter === "all" || domainFilter === domain;
 
@@ -520,6 +522,21 @@ function DashboardContent({
         </SummarySection>
       ) : null}
 
+      {show("controls") ? (
+        <SummarySection
+          id="soa-summary-heading"
+          title="Statement of Applicability summary"
+          description="SoA entries come from the tenant Statement of Applicability. Entries without a decision stay not assessed, and only approved entries count in the approval rate."
+        >
+          <Metric label="Total SoA entries" value={soa.total} />
+          <Metric label="SoA applicable" value={soa.applicable} />
+          <Metric label="SoA not applicable" value={soa.not_applicable} />
+          <Metric label="SoA not assessed" value={soa.not_assessed} />
+          <Metric label="SoA approved" value={soa.approved} />
+          <Metric label="SoA approval rate" value={formatPercent(soa.approval_rate_percent)} />
+        </SummarySection>
+      ) : null}
+
       {show("audits") ? (
         <SummarySection
           id="audits-summary-heading"
@@ -663,6 +680,48 @@ function DashboardContent({
           />
         </SummarySection>
       ) : null}
+
+      <SummarySection
+        id="approvals-summary-heading"
+        title="Approvals queue"
+        description="Items that wait for a decision from another person. Nothing counts as approved before that decision is recorded."
+      >
+        <Metric label="Pending approvals" value={approvals.total_pending} />
+        <Metric
+          label="Audit plans awaiting approval"
+          value={approvals.audit_plans_pending}
+          onDrilldown={() =>
+            onDrilldown({
+              category: "audits",
+              filter: "pending_approval",
+              label: "Audit plans awaiting approval",
+            })
+          }
+        />
+        <Metric
+          label="Action closures awaiting approval"
+          value={approvals.action_closures_pending}
+          onDrilldown={() =>
+            onDrilldown({
+              category: "actions",
+              filter: "pending_closure",
+              label: "Action closures awaiting approval",
+            })
+          }
+        />
+        <Metric label="Risk acceptances pending" value={approvals.risk_acceptances_pending} />
+      </SummarySection>
+
+      <SummarySection
+        id="remediation-summary-heading"
+        title="Remediation escalations"
+        description="Escalations raised by the remediation SLA scan across actions, privacy records and vendor reviews."
+      >
+        <Metric label="Total escalations" value={remediation.total} />
+        <Metric label="Open escalations" value={remediation.open} />
+        <Metric label="Overdue open escalations" value={remediation.overdue_open} />
+        <Metric label="Resolved escalations" value={remediation.resolved} />
+      </SummarySection>
 
       <div className="report-two-column">
         <DueItemsCard
@@ -878,8 +937,9 @@ export function ReportsPage() {
           <p className="eyebrow">Phase 6 · Dashboard &amp; reporting</p>
           <h1>Executive dashboard</h1>
           <p className="page-lede">
-            Management visibility across controls, risks, evidence, documents, audits, findings and
-            corrective actions. Every indicator comes from persisted tenant data.
+            Management visibility across controls, risks, evidence, documents, audits, findings,
+            corrective actions, approvals, the Statement of Applicability and remediation
+            escalations. Every indicator comes from persisted tenant data.
           </p>
         </div>
         <span className="meta-chip">Synthetic demo data</span>

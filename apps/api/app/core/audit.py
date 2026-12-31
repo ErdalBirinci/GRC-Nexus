@@ -85,6 +85,7 @@ class AuditAction(StrEnum):
     FINDING_REOPENED = "finding.reopened"
     ACTION_CREATED = "action.created"
     ACTION_UPDATED = "action.updated"
+    ACTION_CLOSURE_DECIDED = "action.closure_decided"
     ACTION_COMMENT_ADDED = "action.comment_added"
     ACTION_EVIDENCE_LINKED = "action.evidence_linked"
     ACTION_EVIDENCE_UNLINKED = "action.evidence_unlinked"

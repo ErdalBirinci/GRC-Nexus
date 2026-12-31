@@ -52,6 +52,7 @@ _ADDITIONAL_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "audit_program.manage",
         "finding.close",
         "action.read",
+        "action.approve",
         "report.read",
         "report.export",
         "asset.read",

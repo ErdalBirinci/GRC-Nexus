@@ -8,11 +8,13 @@ import {
   actionStatuses,
   addActionComment,
   createAction,
+  decideActionClosure,
   fetchActions,
   fetchAuditEvidenceOptions,
   linkActionEvidence,
   unlinkActionEvidence,
   updateAction,
+  type ActionClosureApprovalInput,
   type ActionInput,
   type ActionItem,
   type ActionPriority,
@@ -52,9 +54,13 @@ const actionStatusLabels: Record<ActionStatus, string> = {
   open: "Open",
   in_progress: "In progress",
   blocked: "Blocked",
+  pending_approval: "Pending approval",
   completed: "Completed",
   cancelled: "Cancelled",
 };
+
+// Completion goes through the closure approval endpoint, not the status selector.
+const selectableActionStatuses = actionStatuses.filter((value) => value !== "completed");
 
 const dueStateLabels: Record<DueState, string> = {
   not_set: "No due date",
@@ -69,6 +75,8 @@ function actionStatusTone(status: ActionStatus): BadgeTone {
     case "completed":
       return "success";
     case "in_progress":
+      return "info";
+    case "pending_approval":
       return "info";
     case "blocked":
     case "cancelled":
@@ -278,15 +286,18 @@ interface ActionCardProps {
   memberships: Membership[];
   canManage: boolean;
   canManageDetails: boolean;
+  canApprove: boolean;
   selfMembershipId: string;
   busy: boolean;
   updateError: unknown;
   commentError: unknown;
   evidenceError: unknown;
+  decideError: unknown;
   onUpdate: (actionId: string, payload: ActionUpdateInput) => void;
   onComment: (actionId: string, comment: string) => void;
   onAttachEvidence: (actionId: string, evidenceId: string) => void;
   onUnlinkEvidence: (actionId: string, evidenceId: string) => void;
+  onDecideClosure: (actionId: string, payload: ActionClosureApprovalInput) => void;
 }
 
 function ActionCard({
@@ -295,20 +306,27 @@ function ActionCard({
   memberships,
   canManage,
   canManageDetails,
+  canApprove,
   selfMembershipId,
   busy,
   updateError,
   commentError,
   evidenceError,
+  decideError,
   onUpdate,
   onComment,
   onAttachEvidence,
   onUnlinkEvidence,
+  onDecideClosure,
 }: ActionCardProps) {
   const fieldId = useId();
   const isOwner = action.owner.id === selfMembershipId;
   const canEdit = canManage && (canManageDetails || isOwner);
   const isClosed = action.status === "completed" || action.status === "cancelled";
+  const isAwaitingApproval = action.status === "pending_approval";
+  const isSelfSubmitted = action.closure_requested_by?.id === selfMembershipId;
+  const closureRejected =
+    !isAwaitingApproval && action.closure_decided_by !== null && action.status !== "completed";
   const activeMembers = memberships.filter((membership) => membership.status === "active");
   const linkedEvidenceIds = new Set(action.evidence_links.map((link) => link.evidence.id));
   const linkableEvidence = evidenceOptions.filter(
@@ -321,12 +339,20 @@ function ActionCard({
   const [ownerId, setOwnerId] = useState(action.owner.id);
   const [comment, setComment] = useState("");
   const [evidenceId, setEvidenceId] = useState("");
+  const [closureNote, setClosureNote] = useState("");
 
   const handleStatusChange = (value: ActionStatus) => {
     setStatus(value);
-    if (value === "completed") {
+    if (value === "pending_approval") {
       setProgress("100");
     }
+  };
+
+  const handleDecision = (decision: "approved" | "rejected") => {
+    onDecideClosure(action.id, {
+      decision,
+      note: closureNote.trim() || null,
+    });
   };
 
   const handleUpdate = (event: FormEvent<HTMLFormElement>) => {
@@ -456,6 +482,74 @@ function ActionCard({
           </form>
         ) : null}
 
+        <h4>Closure approval</h4>
+        {action.closure_requested_by && action.closure_requested_at ? (
+          <p className="field-hint">
+            Closure requested by {action.closure_requested_by.display_name} on{" "}
+            {formatDate(action.closure_requested_at)}.
+          </p>
+        ) : null}
+        {action.closure_decided_by && action.closure_decided_at ? (
+          <p className="field-hint">
+            Closure {closureRejected ? "rejected" : "approved"} by{" "}
+            {action.closure_decided_by.display_name} on {formatDate(action.closure_decided_at)}
+            {action.closure_note ? `: ${action.closure_note}` : "."}
+          </p>
+        ) : null}
+        {isAwaitingApproval ? (
+          <>
+            {isSelfSubmitted ? (
+              <p className="field-hint">
+                You submitted this action for closure. Another approver must decide.
+              </p>
+            ) : canApprove ? (
+              <form
+                className="form"
+                aria-label="Closure approval"
+                onSubmit={(event) => event.preventDefault()}
+              >
+                {decideError ? (
+                  <ApiErrorAlert title="Closure decision could not be saved" error={decideError} />
+                ) : null}
+                <div className="field">
+                  <label htmlFor={`${fieldId}-closure-note`}>Closure note</label>
+                  <textarea
+                    id={`${fieldId}-closure-note`}
+                    className="input textarea"
+                    value={closureNote}
+                    maxLength={4000}
+                    onChange={(event) => setClosureNote(event.target.value)}
+                  />
+                  <p className="field-hint">A note is required when rejecting.</p>
+                </div>
+                <div className="form-actions">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => handleDecision("approved")}
+                  >
+                    Approve closure
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || !closureNote.trim()}
+                    onClick={() => handleDecision("rejected")}
+                  >
+                    Reject closure
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <p className="field-hint">
+                Waiting for an approver with the action.approve permission.
+              </p>
+            )}
+          </>
+        ) : null}
+
         <h4>Progress notes</h4>
         {action.comments.length === 0 ? (
           <p className="empty-note">No progress notes have been added yet.</p>
@@ -499,7 +593,7 @@ function ActionCard({
           </form>
         ) : null}
 
-        {canEdit && !isClosed ? (
+        {canEdit && !isClosed && !isAwaitingApproval ? (
           <div className="field">
             {updateError ? (
               <ApiErrorAlert title="Action could not be updated" error={updateError} />
@@ -514,7 +608,7 @@ function ActionCard({
                     value={status}
                     onChange={(event) => handleStatusChange(event.target.value as ActionStatus)}
                   >
-                    {actionStatuses.map((value) => (
+                    {selectableActionStatuses.map((value) => (
                       <option key={value} value={value}>
                         {actionStatusLabels[value]}
                       </option>
@@ -534,7 +628,8 @@ function ActionCard({
                     onChange={(event) => setProgress(event.target.value)}
                   />
                   <p className="field-hint">
-                    Set status to Completed with 100% progress. Other statuses allow 0–99%.
+                    Set status to Pending approval with 100% progress. A second approver decides
+                    closure.
                   </p>
                 </div>
                 {canManageDetails ? (
@@ -593,6 +688,9 @@ function ActionCard({
         {isClosed ? (
           <p className="field-hint">Completed or cancelled actions are read-only.</p>
         ) : null}
+        {isAwaitingApproval && !canEdit ? (
+          <p className="field-hint">This action is waiting for closure approval.</p>
+        ) : null}
       </div>
     </Card>
   );
@@ -631,6 +729,7 @@ export function ActionsPage() {
   const canRead = permissions.includes("action.read");
   const canManage = permissions.includes("action.manage");
   const canManageDetails = permissions.includes("audit_program.manage");
+  const canApprove = permissions.includes("action.approve");
 
   const workspaceQuery = useQuery({
     queryKey: ["actions", "list", organizationId],
@@ -672,6 +771,11 @@ export function ActionsPage() {
       updateAction(organizationId, variables.actionId, variables.payload, csrfToken),
     onSuccess: invalidate,
   });
+  const closureMutation = useMutation({
+    mutationFn: (variables: { actionId: string; payload: ActionClosureApprovalInput }) =>
+      decideActionClosure(organizationId, variables.actionId, variables.payload, csrfToken),
+    onSuccess: invalidate,
+  });
   const commentMutation = useMutation({
     mutationFn: (variables: { actionId: string; comment: string }) =>
       addActionComment(organizationId, variables.actionId, variables.comment, csrfToken),
@@ -708,6 +812,7 @@ export function ActionsPage() {
   };
   const isActionBusy = (actionId: string) =>
     (updateMutation.isPending && updateMutation.variables?.actionId === actionId) ||
+    (closureMutation.isPending && closureMutation.variables?.actionId === actionId) ||
     (commentMutation.isPending && commentMutation.variables?.actionId === actionId) ||
     (attachMutation.isPending && attachMutation.variables?.actionId === actionId) ||
     (unlinkMutation.isPending && unlinkMutation.variables?.actionId === actionId);
@@ -728,7 +833,8 @@ export function ActionsPage() {
 
       <Alert tone="info" title="Corrective action ownership" className="mt-6">
         Action owners can update progress and attach evidence. Audit managers can edit action
-        details and assign owners. Completed actions must have 100% progress.
+        details and assign owners. Closure needs 100% progress and approval by a second person with
+        the action.approve permission.
       </Alert>
 
       <Card className="admin-context-card">
@@ -903,6 +1009,7 @@ export function ActionsPage() {
                     memberships={memberships}
                     canManage={canManage}
                     canManageDetails={canManageDetails}
+                    canApprove={canApprove}
                     selfMembershipId={selfMembershipId}
                     busy={isActionBusy(action.id)}
                     updateError={
@@ -918,6 +1025,11 @@ export function ActionsPage() {
                       (unlinkMutation.variables?.actionId === action.id && unlinkMutation.error) ||
                       null
                     }
+                    decideError={
+                      closureMutation.variables?.actionId === action.id
+                        ? closureMutation.error
+                        : null
+                    }
                     onUpdate={(actionId, payload) => updateMutation.mutate({ actionId, payload })}
                     onComment={(actionId, value) =>
                       commentMutation.mutate({ actionId, comment: value })
@@ -927,6 +1039,9 @@ export function ActionsPage() {
                     }
                     onUnlinkEvidence={(actionId, value) =>
                       unlinkMutation.mutate({ actionId, evidenceId: value })
+                    }
+                    onDecideClosure={(actionId, payload) =>
+                      closureMutation.mutate({ actionId, payload })
                     }
                   />
                 ))}

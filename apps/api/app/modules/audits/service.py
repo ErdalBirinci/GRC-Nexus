@@ -23,6 +23,8 @@ from app.modules.audits.models import (
     Finding,
 )
 from app.modules.audits.schemas import (
+    ActionClosureApprovalCreate,
+    ActionClosureDecision,
     ActionCommentCreate,
     ActionCommentRead,
     ActionCreate,
@@ -73,8 +75,8 @@ _FINDING_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 _ACTION_TRANSITIONS: dict[str, frozenset[str]] = {
-    "open": frozenset({"in_progress", "blocked", "completed", "cancelled"}),
-    "in_progress": frozenset({"blocked", "completed", "cancelled"}),
+    "open": frozenset({"in_progress", "blocked", "cancelled", "pending_approval"}),
+    "in_progress": frozenset({"blocked", "cancelled", "pending_approval"}),
     "blocked": frozenset({"in_progress", "cancelled"}),
 }
 
@@ -514,6 +516,16 @@ async def _action_reads(session: AsyncSession, actions: list[Action]) -> list[Ac
         )
     ).all()
     membership_ids = {action.owner_membership_id for action in actions}
+    membership_ids.update(
+        action.closure_requested_by_membership_id
+        for action in actions
+        if action.closure_requested_by_membership_id
+    )
+    membership_ids.update(
+        action.closure_decided_by_membership_id
+        for action in actions
+        if action.closure_decided_by_membership_id
+    )
     membership_ids.update(comment.author_membership_id for comment in comments)
     membership_ids.update(link.linked_by_membership_id for link, _ in link_rows)
     member_refs = await _membership_refs(session, membership_ids)
@@ -567,6 +579,19 @@ async def _action_reads(session: AsyncSession, actions: list[Action]) -> list[Ac
                 inactive_statuses=_ACTION_TERMINAL,
             ),
             completed_at=action.completed_at,
+            closure_requested_by=(
+                member_refs[action.closure_requested_by_membership_id]
+                if action.closure_requested_by_membership_id
+                else None
+            ),
+            closure_requested_at=action.closure_requested_at,
+            closure_decided_by=(
+                member_refs[action.closure_decided_by_membership_id]
+                if action.closure_decided_by_membership_id
+                else None
+            ),
+            closure_decided_at=action.closure_decided_at,
+            closure_note=action.closure_note,
             comments=comments_by_action.get(action.id, []),
             evidence_links=links_by_action.get(action.id, []),
             created_at=action.created_at,
@@ -1447,6 +1472,12 @@ async def update_action(
         )
     if action.status in _ACTION_TERMINAL and fields:
         raise AppError(409, "conflict", "Completed or cancelled actions cannot be changed.")
+    if action.status == "pending_approval" and fields:
+        raise AppError(
+            409,
+            "conflict",
+            "This action is waiting for closure approval. An approver must decide it first.",
+        )
 
     changed: list[str] = []
     if "title" in fields and payload.title is not None and payload.title != action.title:
@@ -1485,6 +1516,12 @@ async def update_action(
     if "status" in fields and payload.status is not None and payload.status.value != action.status:
         new_status = payload.status.value
         if new_status not in _ACTION_TRANSITIONS.get(action.status, frozenset()):
+            if new_status == "completed":
+                raise AppError(
+                    409,
+                    "conflict",
+                    "A completed action needs a second person to approve its closure.",
+                )
             raise AppError(409, "conflict", "The action status transition is not allowed.")
         action.status = new_status
         status_changed = True
@@ -1496,7 +1533,7 @@ async def update_action(
     ):
         action.progress_percent = payload.progress_percent
         changed.append("progress_percent")
-    if status_changed and action.status == "completed":
+    if status_changed and action.status == "pending_approval":
         if (
             "progress_percent" in fields
             and payload.progress_percent is not None
@@ -1505,15 +1542,24 @@ async def update_action(
             raise AppError(
                 422,
                 "validation_error",
-                "A completed action must have 100% progress.",
+                "An action submitted for closure approval must have 100% progress.",
             )
         action.progress_percent = 100
-        action.completed_at = datetime.now(UTC)
-    elif action.progress_percent == 100 and action.status != "completed":
+        action.closure_requested_by_membership_id = context.membership_id
+        action.closure_requested_at = datetime.now(UTC)
+        action.closure_decided_by_membership_id = None
+        action.closure_decided_at = None
+        action.closure_note = None
+    elif (
+        "progress_percent" in fields
+        and payload.progress_percent == 100
+        and previous_progress != 100
+        and action.status != "completed"
+    ):
         raise AppError(
             422,
             "validation_error",
-            "Set the action status to completed when progress reaches 100%.",
+            "Set the action status to pending approval when progress reaches 100%.",
         )
     if not changed:
         return await _action_detail(session, action)
@@ -1537,6 +1583,53 @@ async def update_action(
         entity_type="action",
         entity_id=action.id,
         metadata=metadata,
+    )
+    result = await _action_detail(session, action)
+    await session.commit()
+    return result
+
+
+async def decide_action_closure(
+    session: AsyncSession,
+    context: TenantContext,
+    action_id: uuid.UUID,
+    payload: ActionClosureApprovalCreate,
+) -> ActionRead:
+    context.require(PermissionCode.ACTION_APPROVE)
+    action = await _get_action(session, action_id, for_update=True)
+    if action.status != "pending_approval":
+        raise AppError(
+            409, "conflict", "Only an action waiting for closure approval can be decided."
+        )
+    if action.closure_requested_by_membership_id == context.membership_id:
+        raise AppError(
+            403,
+            "self_approval_forbidden",
+            "The person who submitted this action for closure cannot approve or reject it.",
+        )
+    now = datetime.now(UTC)
+    action.closure_decided_by_membership_id = context.membership_id
+    action.closure_decided_at = now
+    action.closure_note = payload.note
+    if payload.decision is ActionClosureDecision.APPROVED:
+        action.status = "completed"
+        action.completed_at = now
+    else:
+        action.status = "in_progress"
+        action.completed_at = None
+    await session.flush()
+    await session.refresh(action)
+    await record_audit_event(
+        session,
+        context=context,
+        action=AuditAction.ACTION_CLOSURE_DECIDED,
+        entity_type="action",
+        entity_id=action.id,
+        metadata={
+            "action_code": action.action_code,
+            "decision": payload.decision.value,
+            "has_note": action.closure_note is not None,
+        },
     )
     result = await _action_detail(session, action)
     await session.commit()

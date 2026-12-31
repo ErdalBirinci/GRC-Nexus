@@ -76,7 +76,10 @@ Open **Administration → Roles** with `role.read`/`role.manage`.
   dashboard activity additionally requires `audit.read`.
 - `finding.close` is separate from audit-program management. `audit_program.manage` covers audit
   plans, scope, tests and findings; action owners can update their own action progress, comments
-  and evidence links.
+  and evidence links. `action.approve` decides pending corrective action closures; the requester
+  cannot decide their own closure. Organization Administrator and Auditor receive it by default
+  (seed manifest `phase15-action-approval-grants`; operator provisioning applies the same
+  defaults).
 - Follow-up permissions: `remediation.read` / `remediation.manage` control the Remediation SLA
   workspace; `framework.manage` controls framework versions and cross-framework mapping
   creation/review; `governance.read` / `governance.manage` control AI systems and regulatory

@@ -79,8 +79,14 @@ class ActionStatus(StrEnum):
     OPEN = "open"
     IN_PROGRESS = "in_progress"
     BLOCKED = "blocked"
+    PENDING_APPROVAL = "pending_approval"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+
+
+class ActionClosureDecision(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 def _strip_required(value: str, field: str) -> str:
@@ -265,6 +271,11 @@ class ActionRead(BaseModel):
     due_date: date
     due_state: ReviewState
     completed_at: datetime | None
+    closure_requested_by: MembershipRef | None
+    closure_requested_at: datetime | None
+    closure_decided_by: MembershipRef | None
+    closure_decided_at: datetime | None
+    closure_note: str | None
     comments: list[ActionCommentRead]
     evidence_links: list[ActionEvidenceLinkRead]
     created_at: datetime
@@ -581,6 +592,25 @@ class ActionUpdate(BaseModel):
         ):
             if field_name in fields and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name.replace('_', ' ').capitalize()} must not be null.")
+        return self
+
+
+class ActionClosureApprovalCreate(BaseModel):
+    decision: ActionClosureDecision
+    note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @model_validator(mode="after")
+    def require_rejection_note(self) -> "ActionClosureApprovalCreate":
+        if self.decision is ActionClosureDecision.REJECTED and self.note is None:
+            raise ValueError("A note is required when rejecting an action closure.")
         return self
 
 

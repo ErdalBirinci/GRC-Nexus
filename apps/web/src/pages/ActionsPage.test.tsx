@@ -56,7 +56,7 @@ describe("ActionsPage", () => {
     expect(
       screen.getByRole("heading", { name: "Review synthetic access rights" }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "All (3)" }));
+    await user.click(screen.getByRole("button", { name: "All (5)" }));
 
     // Update progress and status as an audit manager.
     const card = actionCardFor("Configure synthetic backup failure alert");
@@ -139,10 +139,14 @@ describe("ActionsPage", () => {
       expect(call).toBeDefined();
     });
 
-    // Complete the action: Completed forces 100% progress.
+    // Submit for closure: pending approval forces 100% progress and locks edits.
     const completingCard = actionCardFor("Configure synthetic backup failure alert");
     const completingForm = within(completingCard).getByRole("form", { name: "Update action" });
-    await user.selectOptions(within(completingForm).getByLabelText("Status"), "completed");
+    const statusSelect = within(completingForm).getByLabelText("Status");
+    expect(
+      within(statusSelect).queryByRole("option", { name: "Completed" }),
+    ).not.toBeInTheDocument();
+    await user.selectOptions(statusSelect, "pending_approval");
     expect(within(completingForm).getByLabelText("Progress percent")).toHaveValue(100);
     await user.click(within(completingForm).getByRole("button", { name: "Update action" }));
     await waitFor(() => {
@@ -150,19 +154,24 @@ describe("ActionsPage", () => {
         ([input, init]) =>
           String(input).endsWith(`/actions/${auditTestIds.actionMemberId}`) &&
           init?.method === "PATCH" &&
-          JSON.parse(String(init?.body)).status === "completed",
+          JSON.parse(String(init?.body)).status === "pending_approval",
       );
       expect(call).toBeDefined();
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-        status: "completed",
+        status: "pending_approval",
         progress_percent: 100,
       });
     });
-    const closedCard = actionCardFor("Configure synthetic backup failure alert");
-    expect(await within(closedCard).findByText(/Progress: 100%/)).toBeInTheDocument();
-    expect(within(closedCard).getByText("Closed")).toBeInTheDocument();
+    const pendingCard = actionCardFor("Configure synthetic backup failure alert");
+    expect(await within(pendingCard).findByText(/Progress: 100%/)).toBeInTheDocument();
+    expect(within(pendingCard).getByText("Pending approval")).toBeInTheDocument();
     expect(
-      within(closedCard).queryByRole("form", { name: "Update action" }),
+      within(pendingCard).getByText(
+        "You submitted this action for closure. Another approver must decide.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(pendingCard).queryByRole("form", { name: "Update action" }),
     ).not.toBeInTheDocument();
 
     // Create a manual action.
@@ -195,6 +204,92 @@ describe("ActionsPage", () => {
     expect(
       await screen.findByRole("heading", { name: "Synthetic manual action" }),
     ).toBeInTheDocument();
+  });
+
+  it("approves and rejects action closures with the action.approve permission", async () => {
+    const { fetchMock } = stubAuditApi();
+    const { user } = renderApp(["/actions"]);
+
+    await screen.findByRole("heading", { name: "Action center" });
+
+    // Approve the pending closure submitted by the member.
+    await screen.findByRole("heading", { name: "Update synthetic supplier register" });
+    const approveCard = actionCardFor("Update synthetic supplier register");
+    const approveForm = within(approveCard).getByRole("form", { name: "Closure approval" });
+    await user.click(within(approveForm).getByRole("button", { name: "Approve closure" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(
+            `/actions/${auditTestIds.actionPendingApproveId}/closure-approval`,
+          ) && init?.method === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(new Headers(call?.[1]?.headers).get("X-CSRF-Token")).toBe("csrf-test-token");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ decision: "approved", note: null });
+    });
+    const approvedCard = actionCardFor("Update synthetic supplier register");
+    expect(
+      await within(approvedCard).findByText(/Closure approved by Avery Admin/),
+    ).toBeInTheDocument();
+    expect(within(approvedCard).getByText("Completed")).toBeInTheDocument();
+    expect(within(approvedCard).getByText("Closed")).toBeInTheDocument();
+    expect(
+      within(approvedCard).queryByRole("form", { name: "Update action" }),
+    ).not.toBeInTheDocument();
+
+    // Rejecting needs a note; the action returns to in progress.
+    const rejectCard = actionCardFor("Archive synthetic vendor reviews");
+    const rejectForm = within(rejectCard).getByRole("form", { name: "Closure approval" });
+    expect(within(rejectForm).getByRole("button", { name: "Reject closure" })).toBeDisabled();
+    await user.type(
+      within(rejectForm).getByLabelText("Closure note"),
+      "Synthetic evidence is incomplete.",
+    );
+    await user.click(within(rejectForm).getByRole("button", { name: "Reject closure" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(
+            `/actions/${auditTestIds.actionPendingRejectId}/closure-approval`,
+          ) && init?.method === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        decision: "rejected",
+        note: "Synthetic evidence is incomplete.",
+      });
+    });
+    const rejectedCard = actionCardFor("Archive synthetic vendor reviews");
+    expect(
+      await within(rejectedCard).findByText(
+        /Closure rejected by Avery Admin.*Synthetic evidence is incomplete\./,
+      ),
+    ).toBeInTheDocument();
+    expect(within(rejectedCard).getAllByText("In progress").length).toBeGreaterThan(0);
+
+    // Resubmitting after a rejection asks another approver to decide.
+    const resubmitForm = within(rejectedCard).getByRole("form", { name: "Update action" });
+    await user.selectOptions(within(resubmitForm).getByLabelText("Status"), "pending_approval");
+    await user.click(within(resubmitForm).getByRole("button", { name: "Update action" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith(`/actions/${auditTestIds.actionPendingRejectId}`) &&
+          init?.method === "PATCH" &&
+          JSON.parse(String(init?.body)).status === "pending_approval",
+      );
+      expect(call).toBeDefined();
+    });
+    const resubmittedCard = actionCardFor("Archive synthetic vendor reviews");
+    expect(
+      await within(resubmittedCard).findByText(
+        "You submitted this action for closure. Another approver must decide.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(resubmittedCard).queryByRole("form", { name: "Closure approval" }),
+    ).not.toBeInTheDocument();
   });
 
   it("lets action owners update their own actions and shows API errors", async () => {

@@ -45,6 +45,8 @@ const evidenceTwoId = "e4e4e4e4-e4e4-44e4-84e4-000000000002";
 const actionMemberId = "acacacac-acac-4cac-8cac-000000000001";
 const actionOverdueId = "acacacac-acac-4cac-8cac-000000000002";
 const actionCompletedId = "acacacac-acac-4cac-8cac-000000000003";
+const actionPendingApproveId = "acacacac-acac-4cac-8cac-000000000004";
+const actionPendingRejectId = "acacacac-acac-4cac-8cac-000000000005";
 const createdActionId = "acacacac-acac-4cac-8cac-000000000010";
 
 export const auditTestIds = {
@@ -60,6 +62,8 @@ export const auditTestIds = {
   actionMemberId,
   actionOverdueId,
   actionCompletedId,
+  actionPendingApproveId,
+  actionPendingRejectId,
   createdActionId,
   adminId,
   memberId,
@@ -282,6 +286,11 @@ function buildActions(): ActionItem[] {
     due_date: "2027-03-15",
     due_state: "scheduled",
     completed_at: null,
+    closure_requested_by: null,
+    closure_requested_at: null,
+    closure_decided_by: null,
+    closure_decided_at: null,
+    closure_note: null,
     comments: [
       {
         id: "c0c0c0c0-c0c0-40c0-80c0-000000000001",
@@ -309,6 +318,11 @@ function buildActions(): ActionItem[] {
     due_date: "2026-12-20",
     due_state: "overdue",
     completed_at: null,
+    closure_requested_by: null,
+    closure_requested_at: null,
+    closure_decided_by: null,
+    closure_decided_at: null,
+    closure_note: null,
     comments: [],
     evidence_links: [
       {
@@ -336,12 +350,71 @@ function buildActions(): ActionItem[] {
     due_date: "2026-12-01",
     due_state: "not_applicable",
     completed_at: "2026-12-01T12:00:00Z",
+    closure_requested_by: memberRef,
+    closure_requested_at: "2026-12-01T11:00:00Z",
+    closure_decided_by: adminRef,
+    closure_decided_at: "2026-12-01T12:00:00Z",
+    closure_note: "Synthetic closure evidence verified.",
     comments: [],
     evidence_links: [],
     created_at: "2026-11-20T09:00:00Z",
     updated_at: "2026-12-01T12:00:00Z",
   };
-  return [findingOneAction, overdueAction, completedAction];
+  const pendingApproveAction: ActionItem = {
+    id: actionPendingApproveId,
+    action_code: "ACT-0004",
+    title: "Update synthetic supplier register",
+    description: "Refresh the synthetic supplier contact list and review date.",
+    source_type: "manual",
+    finding: null,
+    owner: memberRef,
+    priority: "medium",
+    status: "pending_approval",
+    progress_percent: 100,
+    due_date: "2027-04-15",
+    due_state: "scheduled",
+    completed_at: null,
+    closure_requested_by: memberRef,
+    closure_requested_at: "2026-12-10T09:00:00Z",
+    closure_decided_by: null,
+    closure_decided_at: null,
+    closure_note: null,
+    comments: [],
+    evidence_links: [],
+    created_at: "2026-11-25T09:00:00Z",
+    updated_at: "2026-12-10T09:00:00Z",
+  };
+  const pendingRejectAction: ActionItem = {
+    id: actionPendingRejectId,
+    action_code: "ACT-0005",
+    title: "Archive synthetic vendor reviews",
+    description: "Archive the completed synthetic vendor review records.",
+    source_type: "manual",
+    finding: null,
+    owner: memberRef,
+    priority: "low",
+    status: "pending_approval",
+    progress_percent: 100,
+    due_date: "2027-04-30",
+    due_state: "scheduled",
+    completed_at: null,
+    closure_requested_by: memberRef,
+    closure_requested_at: "2026-12-11T09:00:00Z",
+    closure_decided_by: null,
+    closure_decided_at: null,
+    closure_note: null,
+    comments: [],
+    evidence_links: [],
+    created_at: "2026-11-26T09:00:00Z",
+    updated_at: "2026-12-11T09:00:00Z",
+  };
+  return [
+    findingOneAction,
+    overdueAction,
+    completedAction,
+    pendingApproveAction,
+    pendingRejectAction,
+  ];
 }
 
 const defaultPermissions = [
@@ -352,6 +425,7 @@ const defaultPermissions = [
   "finding.close",
   "action.read",
   "action.manage",
+  "action.approve",
 ];
 
 export function stubAuditApi(options: AuditApiOptions = {}) {
@@ -757,6 +831,11 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
         due_date: body.due_date,
         due_state: "scheduled",
         completed_at: null,
+        closure_requested_by: null,
+        closure_requested_at: null,
+        closure_decided_by: null,
+        closure_decided_at: null,
+        closure_note: null,
         comments: [],
         evidence_links: [],
         created_at: "2026-12-12T10:00:00Z",
@@ -841,6 +920,11 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
         due_date: body.due_date,
         due_state: "scheduled",
         completed_at: null,
+        closure_requested_by: null,
+        closure_requested_at: null,
+        closure_decided_by: null,
+        closure_decided_at: null,
+        closure_note: null,
         comments: [],
         evidence_links: [],
         created_at: "2026-12-12T10:00:00Z",
@@ -848,6 +932,61 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
       };
       actions.push(created);
       return Promise.resolve(jsonResponse(created, { status: 201 }));
+    }
+
+    const actionClosureMatch = path.match(new RegExp(`^${base}/actions/([^/]+)/closure-approval$`));
+    if (actionClosureMatch && method === "POST") {
+      const action = findAction(actionClosureMatch[1] ?? "");
+      if (!action) {
+        return Promise.resolve(fail({ status: 404, code: "not_found", message: "Not found." }));
+      }
+      if (action.status !== "pending_approval") {
+        return Promise.resolve(
+          fail({
+            status: 409,
+            code: "conflict",
+            message: "Only an action waiting for closure approval can be decided.",
+          }),
+        );
+      }
+      if (action.closure_requested_by?.id === selfRef.id) {
+        return Promise.resolve(
+          fail({
+            status: 403,
+            code: "self_approval_forbidden",
+            message:
+              "The person who submitted this action for closure cannot approve or reject it.",
+          }),
+        );
+      }
+      const body = JSON.parse(bodyText) as {
+        decision: "approved" | "rejected";
+        note?: string | null;
+      };
+      const note = body.note?.trim() || null;
+      if (body.decision === "rejected" && !note) {
+        return Promise.resolve(
+          fail({
+            status: 422,
+            code: "validation_error",
+            message: "A note is required when rejecting an action closure.",
+          }),
+        );
+      }
+      action.closure_decided_by = selfRef;
+      action.closure_decided_at = "2026-12-13T10:00:00Z";
+      action.closure_note = note;
+      if (body.decision === "approved") {
+        action.status = "completed";
+        action.completed_at = "2026-12-13T10:00:00Z";
+        action.due_state = "not_applicable";
+      } else {
+        action.status = "in_progress";
+        action.completed_at = null;
+        action.due_state = "scheduled";
+      }
+      action.updated_at = "2026-12-13T10:00:00Z";
+      return Promise.resolve(jsonResponse(action));
     }
 
     const actionMatch = path.match(new RegExp(`^${base}/actions/([^/]+)$`));
@@ -860,31 +999,70 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
         return Promise.resolve(fail({ status: 404, code: "not_found", message: "Not found." }));
       }
       const body = JSON.parse(bodyText) as Partial<ActionItem> & { owner_membership_id?: string };
+      if (action.status === "pending_approval") {
+        return Promise.resolve(
+          fail({
+            status: 409,
+            code: "conflict",
+            message:
+              "This action is waiting for closure approval. An approver must decide it first.",
+          }),
+        );
+      }
+      if (action.status === "completed" || action.status === "cancelled") {
+        return Promise.resolve(
+          fail({
+            status: 409,
+            code: "conflict",
+            message: "Completed or cancelled actions cannot be changed.",
+          }),
+        );
+      }
       const nextStatus = body.status ?? action.status;
       const nextProgress = body.progress_percent ?? action.progress_percent;
-      if (nextStatus === "completed" && nextProgress !== 100) {
+      if (nextStatus === "completed") {
         return Promise.resolve(
           fail({
-            status: 422,
-            code: "validation_error",
-            message: "A completed action must have 100% progress.",
+            status: 409,
+            code: "conflict",
+            message: "A completed action needs a second person to approve its closure.",
           }),
         );
       }
-      if (nextStatus !== "completed" && nextProgress === 100) {
-        return Promise.resolve(
-          fail({
-            status: 422,
-            code: "validation_error",
-            message: "Set the action status to completed when progress reaches 100%.",
-          }),
-        );
+      if (nextStatus === "pending_approval") {
+        if (body.progress_percent !== undefined && body.progress_percent !== 100) {
+          return Promise.resolve(
+            fail({
+              status: 422,
+              code: "validation_error",
+              message: "An action submitted for closure approval must have 100% progress.",
+            }),
+          );
+        }
+        action.status = "pending_approval";
+        action.progress_percent = 100;
+        action.completed_at = null;
+        action.closure_requested_by = selfRef;
+        action.closure_requested_at = "2026-12-13T10:00:00Z";
+        action.closure_decided_by = null;
+        action.closure_decided_at = null;
+        action.closure_note = null;
+        action.due_state = "scheduled";
+      } else {
+        if (body.progress_percent === 100 && action.progress_percent !== 100) {
+          return Promise.resolve(
+            fail({
+              status: 422,
+              code: "validation_error",
+              message: "Set the action status to pending approval when progress reaches 100%.",
+            }),
+          );
+        }
+        action.status = nextStatus;
+        action.progress_percent = nextProgress;
+        action.completed_at = null;
+        action.due_state = nextStatus === "cancelled" ? "not_applicable" : "scheduled";
       }
-      action.status = nextStatus;
-      action.progress_percent = nextStatus === "completed" ? 100 : nextProgress;
-      action.completed_at = nextStatus === "completed" ? "2026-12-13T10:00:00Z" : null;
-      action.due_state =
-        nextStatus === "completed" || nextStatus === "cancelled" ? "not_applicable" : "scheduled";
       if (body.priority) {
         action.priority = body.priority;
       }

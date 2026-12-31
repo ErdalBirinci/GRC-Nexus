@@ -668,19 +668,104 @@ async def test_audit_to_finding_and_action_workflow(
     )
     assert blocked_close.status_code == 409
 
-    completed = await client.patch(
+    # Completion needs a second person: the owner submits, an approver decides.
+    direct_complete = await client.patch(
         f"{base}/actions/{action_id}",
         headers=member,
         json={"status": "completed", "progress_percent": 100},
     )
-    assert completed.status_code == 200, completed.text
-    assert completed.json()["status"] == "completed"
-    assert completed.json()["completed_at"] is not None
-    assert completed.json()["due_state"] == "not_applicable"
+    assert direct_complete.status_code == 409
+    submitted = await client.patch(
+        f"{base}/actions/{action_id}",
+        headers=member,
+        json={"status": "pending_approval", "progress_percent": 100},
+    )
+    assert submitted.status_code == 200, submitted.text
+    submitted_body = submitted.json()
+    assert submitted_body["status"] == "pending_approval"
+    assert submitted_body["completed_at"] is None
+    assert submitted_body["closure_requested_by"]["email"] == "member@synthetic-acme.test"
+    assert submitted_body["closure_requested_at"] is not None
+    assert submitted_body["closure_decided_by"] is None
+    locked_edit = await client.patch(
+        f"{base}/actions/{action_id}", headers=admin, json={"title": "Synthetic late edit"}
+    )
+    assert locked_edit.status_code == 409
+    member_cannot_approve = await client.post(
+        f"{base}/actions/{action_id}/closure-approval",
+        headers=member,
+        json={"decision": "approved"},
+    )
+    assert member_cannot_approve.status_code == 403
+    pending_close = await client.patch(
+        f"{base}/findings/{finding_id}",
+        headers=auditor,
+        json={"status": "closed", "closure_notes": "Synthetic closure review."},
+    )
+    assert pending_close.status_code == 409
+
+    approved_closure = await client.post(
+        f"{base}/actions/{action_id}/closure-approval",
+        headers=admin,
+        json={"decision": "approved", "note": "Synthetic closure checks passed."},
+    )
+    assert approved_closure.status_code == 200, approved_closure.text
+    approved_body = approved_closure.json()
+    assert approved_body["status"] == "completed"
+    assert approved_body["completed_at"] is not None
+    assert approved_body["due_state"] == "not_applicable"
+    assert approved_body["closure_decided_by"]["email"] == "admin@synthetic-acme.test"
+    assert approved_body["closure_note"] == "Synthetic closure checks passed."
+    repeat_decision = await client.post(
+        f"{base}/actions/{action_id}/closure-approval",
+        headers=admin,
+        json={"decision": "approved"},
+    )
+    assert repeat_decision.status_code == 409
     terminal_edit = await client.patch(
         f"{base}/actions/{action_id}", headers=admin, json={"status": "in_progress"}
     )
     assert terminal_edit.status_code == 409
+
+    # The submitter cannot decide, and a rejection returns the action to in progress.
+    submitted_by_admin = await client.patch(
+        f"{base}/actions/{other_action_id}",
+        headers=admin,
+        json={"status": "pending_approval", "progress_percent": 100},
+    )
+    assert submitted_by_admin.status_code == 200, submitted_by_admin.text
+    self_approval = await client.post(
+        f"{base}/actions/{other_action_id}/closure-approval",
+        headers=admin,
+        json={"decision": "approved"},
+    )
+    assert self_approval.status_code == 403
+    assert self_approval.json()["error"]["code"] == "self_approval_forbidden"
+    reject_without_note = await client.post(
+        f"{base}/actions/{other_action_id}/closure-approval",
+        headers=auditor,
+        json={"decision": "rejected"},
+    )
+    assert reject_without_note.status_code == 422
+    rejected_closure = await client.post(
+        f"{base}/actions/{other_action_id}/closure-approval",
+        headers=auditor,
+        json={"decision": "rejected", "note": "Synthetic evidence is not attached yet."},
+    )
+    assert rejected_closure.status_code == 200, rejected_closure.text
+    rejected_body = rejected_closure.json()
+    assert rejected_body["status"] == "in_progress"
+    assert rejected_body["completed_at"] is None
+    assert rejected_body["closure_decided_by"]["email"] == "auditor@synthetic-acme.test"
+    assert rejected_body["closure_note"] == "Synthetic evidence is not attached yet."
+    resubmitted = await client.patch(
+        f"{base}/actions/{other_action_id}",
+        headers=admin,
+        json={"status": "pending_approval"},
+    )
+    assert resubmitted.status_code == 200, resubmitted.text
+    assert resubmitted.json()["closure_decided_by"] is None
+    assert resubmitted.json()["closure_note"] is None
 
     closed = await client.patch(
         f"{base}/findings/{finding_id}",
@@ -747,6 +832,7 @@ async def test_audit_to_finding_and_action_workflow(
             AuditAction.AUDIT_TEST_RECORDED.value,
             AuditAction.AUDIT_TEST_UPDATED.value,
             AuditAction.FINDING_CREATED.value,
+            AuditAction.ACTION_CLOSURE_DECIDED.value,
             AuditAction.FINDING_UPDATED.value,
             AuditAction.FINDING_CLOSED.value,
             AuditAction.FINDING_REOPENED.value,
@@ -848,7 +934,7 @@ async def test_audit_tenant_isolation_seed_and_due_states(
             "title": "Synthetic overdue action",
             "description": "Synthetic overdue action for due-date views.",
             "owner_membership_id": str(
-                phase1["memberships"][("synthetic-globex", "dev-globex-admin")]
+                phase1["memberships"][("synthetic-globex", "dev-globex-member")]
             ),
             "priority": "high",
             "due_date": (today - timedelta(days=2)).isoformat(),
@@ -856,12 +942,19 @@ async def test_audit_tenant_isolation_seed_and_due_states(
     )
     assert overdue.status_code == 201, overdue.text
     assert overdue.json()["due_state"] == "overdue"
-    done = await client.patch(
+    submitted = await client.patch(
         f"{globex_base}/actions/{overdue.json()['id']}",
+        headers=headers("dev-globex-member"),
+        json={"status": "pending_approval", "progress_percent": 100},
+    )
+    assert submitted.status_code == 200, submitted.text
+    done = await client.post(
+        f"{globex_base}/actions/{overdue.json()['id']}/closure-approval",
         headers=globex_admin,
-        json={"status": "completed", "progress_percent": 100},
+        json={"decision": "approved"},
     )
     assert done.status_code == 200, done.text
+    assert done.json()["status"] == "completed"
     assert done.json()["due_state"] == "not_applicable"
 
     # Members can create manual actions only for themselves.

@@ -27,7 +27,7 @@ DOCUMENT_STATUSES = ("draft", "in_review", "approved", "rejected", "retired")
 AUDIT_STATUSES = ("planned", "in_progress", "completed", "cancelled")
 AUDIT_CONTROL_STATUSES = ("not_tested", "in_progress", "passed", "failed", "not_applicable")
 FINDING_SEVERITIES = ("low", "medium", "high", "critical")
-ACTION_STATUSES = ("open", "in_progress", "blocked", "completed", "cancelled")
+ACTION_STATUSES = ("open", "in_progress", "blocked", "pending_approval", "completed", "cancelled")
 
 _TERMINAL_ACTION_STATUSES = ("completed", "cancelled")
 _ACTIVE_RISK_TREATMENT_STATUSES = ("planned", "in_progress")

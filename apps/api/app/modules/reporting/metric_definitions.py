@@ -271,7 +271,7 @@ async def get_metric_definitions(context: TenantContext) -> list[MetricDefinitio
             "Open corrective actions",
             "audits",
             "Actions whose status is not completed or cancelled.",
-            "Open includes open, in_progress and blocked.",
+            "Open includes open, in_progress, blocked and pending_approval.",
             audit_source,
         ),
         _metric_definition(
@@ -289,5 +289,56 @@ async def get_metric_definitions(context: TenantContext) -> list[MetricDefinitio
             "Open actions with due date from today through the selected window.",
             "Uses the selected 7 to 90 day window.",
             audit_source,
+        ),
+        _metric_definition(
+            "approvals_pending",
+            "Pending approvals",
+            "approvals",
+            "Planned audits with pending approval + actions pending closure approval + pending "
+            "risk acceptance requests.",
+            "Each item is a waiting decision; nothing is counted as approved before a decision.",
+            "Audits, corrective actions and risk acceptances",
+        ),
+        _metric_definition(
+            "action_closures_pending",
+            "Action closures awaiting approval",
+            "approvals",
+            "Actions with status pending_approval.",
+            "A completed action needs a second person with action.approve to approve or reject "
+            "its closure.",
+            audit_source,
+        ),
+        _metric_definition(
+            "soa_entries_total",
+            "Statement of Applicability entries",
+            "soa",
+            "Count of SoA entries in the organization.",
+            "Entries without an applicability decision stay not_assessed.",
+            "Statement of Applicability",
+        ),
+        _metric_definition(
+            "soa_approval_rate",
+            "SoA approval rate",
+            "soa",
+            "Approved SoA entries ÷ total SoA entries × 100.",
+            "Draft and rejected entries are not counted as approved. Shows no rate when there "
+            "are no entries.",
+            "Statement of Applicability",
+        ),
+        _metric_definition(
+            "remediation_escalations_open",
+            "Open remediation escalations",
+            "remediation",
+            "Escalations with status open or notified.",
+            "Resolved escalations are excluded.",
+            "Remediation escalation scan",
+        ),
+        _metric_definition(
+            "remediation_escalations_overdue",
+            "Overdue remediation escalations",
+            "remediation",
+            "Open or notified escalations with due date before today.",
+            "Resolved escalations are excluded.",
+            "Remediation escalation scan",
         ),
     ]

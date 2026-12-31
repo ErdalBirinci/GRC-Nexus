@@ -209,6 +209,29 @@ async def test_dashboard_drilldowns_permissions_and_csv_exports(
     assert audits["overdue_actions"] == 1
     assert audits["due_soon_actions"] == 1
     assert audits["actions_by_status"]["open"] == 3
+    assert audits["actions_by_status"]["pending_approval"] == 0
+
+    approvals = dashboard["approvals"]
+    assert approvals == {
+        "audit_plans_pending": 0,
+        "action_closures_pending": 0,
+        "risk_acceptances_pending": 0,
+        "total_pending": 0,
+    }
+    assert dashboard["soa"] == {
+        "total": 3,
+        "applicable": 2,
+        "not_applicable": 1,
+        "not_assessed": 0,
+        "approved": 2,
+        "approval_rate_percent": 66.7,
+    }
+    assert dashboard["remediation"] == {
+        "total": 0,
+        "open": 0,
+        "overdue_open": 0,
+        "resolved": 0,
+    }
 
     overdue_items = dashboard["overdue_items"]
     overdue_action_items = [item for item in overdue_items if item["kind"] == "action"]
@@ -335,6 +358,11 @@ async def test_dashboard_drilldowns_permissions_and_csv_exports(
         "risks_unscored_residual",
         "audit_test_pass_rate",
         "actions_overdue",
+        "approvals_pending",
+        "action_closures_pending",
+        "soa_entries_total",
+        "soa_approval_rate",
+        "remediation_escalations_open",
     } <= set(definitions)
     control_rate_notes = definitions["control_implementation_rate"]["notes"].lower()
     assert "not assessed" in control_rate_notes

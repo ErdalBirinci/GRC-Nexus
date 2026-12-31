@@ -45,7 +45,14 @@ _DRILLDOWN_FILTERS: dict[str, tuple[str, ...]] = {
     ),
     "evidence": ("all", "overdue_review", "upcoming_review"),
     "documents": ("all", "overdue_review", "upcoming_review"),
-    "audits": ("all", "planned", "in_progress", "completed", "cancelled"),
+    "audits": (
+        "all",
+        "planned",
+        "pending_approval",
+        "in_progress",
+        "completed",
+        "cancelled",
+    ),
     "audit_controls": (
         "all",
         "tested",
@@ -56,7 +63,7 @@ _DRILLDOWN_FILTERS: dict[str, tuple[str, ...]] = {
         "not_applicable",
     ),
     "findings": ("all", "open", "overdue", "open_high_critical"),
-    "actions": ("all", "open", "overdue", "due_soon", "completed"),
+    "actions": ("all", "open", "overdue", "due_soon", "pending_closure", "completed"),
 }
 
 
@@ -355,7 +362,9 @@ async def _drilldown_audits(
     session: AsyncSession, tenant_id: uuid.UUID, filter_name: str
 ) -> tuple[list[ReportRecord], int]:
     filters = [Audit.tenant_id == tenant_id]
-    if filter_name != "all":
+    if filter_name == "pending_approval":
+        filters.extend((Audit.status == "planned", Audit.approval_status == "pending"))
+    elif filter_name != "all":
         filters.append(Audit.status == filter_name)
     membership = aliased(OrganizationMembership)
     user = aliased(User)
@@ -504,6 +513,8 @@ async def _drilldown_actions(
                 Action.due_date <= window_end,
             )
         )
+    elif filter_name == "pending_closure":
+        filters.append(Action.status == "pending_approval")
     elif filter_name == "completed":
         filters.append(Action.status == "completed")
     membership = aliased(OrganizationMembership)

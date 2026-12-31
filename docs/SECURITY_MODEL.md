@@ -76,8 +76,13 @@ Key threat scenarios:
 - UI visibility is not a security boundary.
 
 Phase 5 implements audit and remediation controls through service-layer permissions:
-`audit_program.read`, `audit_program.manage`, `finding.close`, `action.read` and
-`action.manage`. Finding closure and reopening require the distinct `finding.close` permission,
+`audit_program.read`, `audit_program.manage`, `finding.close`, `action.read`,
+`action.manage` and `action.approve`. Corrective action closure is a two-person decision:
+the owner submits `pending_approval`, direct `PATCH` to `completed` returns HTTP 409, the
+pending action is locked against edits, and only a different member holding `action.approve`
+can approve or reject it (self-approval returns HTTP 403). Rejection needs a note and returns
+the action to `in_progress`; the decision is recorded with both memberships and audited as
+`action.closure_decided`. Finding closure and reopening require the distinct `finding.close` permission,
 a non-blank closure note and no open corrective actions; the closer is recorded. Adding a
 corrective action to a finding requires both `action.manage` and `audit_program.manage`, and the
 finding row is locked while closure and finding-linked action creation check open actions.

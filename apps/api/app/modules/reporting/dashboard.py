@@ -14,17 +14,21 @@ from app.modules.audits.models import Action, Audit, AuditControl, Finding
 from app.modules.documents.models import Document
 from app.modules.evidence.models import EvidenceItem
 from app.modules.identity.models import OrganizationMembership, User
-from app.modules.isms.models import Control
+from app.modules.isms.models import Control, SoAEntry
+from app.modules.remediation.models import RemediationEscalation
 from app.modules.reporting.schemas import (
+    ApprovalQueueSummary,
     AuditSummary,
     ControlSummary,
     DashboardRead,
     DocumentSummary,
     EvidenceSummary,
     RecentActivityItem,
+    RemediationSummary,
     ReportItem,
     ReportItemKind,
     RiskSummary,
+    SoASummary,
 )
 from app.modules.reporting.shared import (
     _ACTIVE_RISK_TREATMENT_STATUSES,
@@ -44,7 +48,7 @@ from app.modules.reporting.shared import (
     _percent,
     _status_counts,
 )
-from app.modules.risks.models import Risk, RiskTreatment
+from app.modules.risks.models import Risk, RiskAcceptance, RiskTreatment
 
 
 def _due_item(
@@ -523,6 +527,80 @@ async def get_dashboard(
         actions_by_status=action_counts,
     )
 
+    audit_plans_pending = await _count(
+        session,
+        select(func.count())
+        .select_from(Audit)
+        .where(
+            Audit.tenant_id == tenant_id,
+            Audit.status == "planned",
+            Audit.approval_status == "pending",
+        ),
+    )
+    risk_acceptances_pending = await _count(
+        session,
+        select(func.count())
+        .select_from(RiskAcceptance)
+        .where(
+            RiskAcceptance.tenant_id == tenant_id,
+            RiskAcceptance.status == "pending",
+        ),
+    )
+    action_closures_pending = action_counts["pending_approval"]
+    approvals = ApprovalQueueSummary(
+        audit_plans_pending=audit_plans_pending,
+        action_closures_pending=action_closures_pending,
+        risk_acceptances_pending=risk_acceptances_pending,
+        total_pending=audit_plans_pending + action_closures_pending + risk_acceptances_pending,
+    )
+
+    soa_counts = await _status_counts(
+        session,
+        tenant_id,
+        SoAEntry,
+        SoAEntry.applicability,
+        ("not_assessed", "applicable", "not_applicable"),
+    )
+    soa_total = sum(soa_counts.values())
+    soa_approved = await _count(
+        session,
+        select(func.count())
+        .select_from(SoAEntry)
+        .where(SoAEntry.tenant_id == tenant_id, SoAEntry.approval_status == "approved"),
+    )
+    soa = SoASummary(
+        total=soa_total,
+        applicable=soa_counts["applicable"],
+        not_applicable=soa_counts["not_applicable"],
+        not_assessed=soa_counts["not_assessed"],
+        approved=soa_approved,
+        approval_rate_percent=_percent(soa_approved, soa_total),
+    )
+
+    escalation_counts = await _status_counts(
+        session,
+        tenant_id,
+        RemediationEscalation,
+        RemediationEscalation.status,
+        ("open", "notified", "resolved"),
+    )
+    escalation_open_statuses = ("open", "notified")
+    remediation = RemediationSummary(
+        total=sum(escalation_counts.values()),
+        open=sum(escalation_counts[status] for status in escalation_open_statuses),
+        overdue_open=await _count(
+            session,
+            select(func.count())
+            .select_from(RemediationEscalation)
+            .where(
+                RemediationEscalation.tenant_id == tenant_id,
+                RemediationEscalation.status.in_(escalation_open_statuses),
+                RemediationEscalation.due_on < today,
+            ),
+        ),
+        resolved=escalation_counts["resolved"],
+    )
+
     overdue_items, upcoming_items = await _due_items(session, tenant_id, today, window_end)
 
     recent_activity: list[RecentActivityItem] = []
@@ -562,6 +640,9 @@ async def get_dashboard(
         evidence=evidence,
         documents=documents,
         audits=audits,
+        approvals=approvals,
+        soa=soa,
+        remediation=remediation,
         overdue_items=overdue_items,
         upcoming_items=upcoming_items,
         recent_activity=recent_activity,

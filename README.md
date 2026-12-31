@@ -9,7 +9,8 @@ slice, the **Phase 4 evidence and document management** slice, **Phase 5 audit a
 management**, **Phase 6 executive dashboard and reporting** and **Phase 7 product hardening and
 release candidate** (`0.7.0-rc.1`). Phase 1 adds organizations, users and memberships, roles and permissions, tenant context,
 PostgreSQL row-level security (RLS), audit events, OIDC login with PKCE, and server-managed
-sessions with CSRF protection. Phase 2 adds a synthetic framework and requirement catalog, a
+sessions with CSRF protection. Phase 2 adds a framework and requirement catalog (synthetic
+demo baselines plus the ISO/IEC 27001:2022 clause and Annex A control titles), a
 control register with ownership and requirement mappings, assessment workflow and status history,
 and the Statement of Applicability with CSV export. Phase 3 adds risk categories, a risk register
 with status history, deterministic likelihood × impact scoring, risk-control links and treatment
@@ -18,9 +19,11 @@ with SHA-256 checksums stored through a local or S3-compatible private adapter, 
 approval workflows and computed review-due indicators. Phase 5 adds audit plans with scope,
 criteria and control tests that can reference evidence, findings with severity, ownership and
 closure review, and corrective actions with progress updates, comments, due-date indicators and
-linked evidence. Phase 6 adds a tenant-scoped executive dashboard with persisted KPIs, record
-links and drill-downs, metric definitions, CSV exports, recent activity and overdue/upcoming
-items, plus a My Work page for the caller's open actions. The administration screens cover
+linked evidence. Corrective action closure needs a second person with `action.approve` to
+approve or reject it. Phase 6 adds a tenant-scoped executive dashboard with persisted KPIs,
+record links and drill-downs, metric definitions, CSV exports, recent activity, overdue/upcoming
+items and approval queue, SoA summary and remediation escalation widgets, plus a My Work page
+for the caller's open actions. The administration screens cover
 memberships, invitations, failed email
 addresses, roles and audit
 events. The
@@ -100,7 +103,8 @@ authentication with timestamp validation and event idempotency. Hard-bounced add
 
 Phase 2 backend delivers:
 
-- Synthetic global framework and requirement catalog metadata with tenant-scoped reads. Global
+- Global framework and requirement catalog metadata (synthetic demo baselines plus the
+  ISO/IEC 27001:2022 clause and Annex A control titles) with tenant-scoped reads. Global
   catalog rows are read-only for the application role; tenant-local catalog rows remain possible.
 - A control register with unique control codes, ownership by active organization membership,
   implementation status, review dates and requirement mappings with rationale, confidence and
@@ -117,6 +121,10 @@ Phase 2 backend delivers:
   `soa_entries`, plus tenant-aware catalog tables `frameworks` and `requirements`.
 - A Phase 2 synthetic seed manifest (`phase2-controls-demo`) with catalog requirements, demo
   controls, mappings, assessments and SoA entries.
+- A `phase14-iso27001-catalog` seed manifest that adds the global ISO/IEC 27001:2022 framework
+  with 116 requirements: 23 management clauses (4.1 to 10.2) and all 93 Annex A controls
+  (A.5.1 to A.8.34) by theme. It stores reference codes and titles only, with no standard text;
+  check titles against the licensed standard before certification use.
 - Server-side search, filtering and pagination for controls, catalog requirements and SoA entries.
   The ISMS workspace loads each tab independently so large lists do not load or render all rows at
   once; table results return `total`, `page` and `page_size` metadata.
@@ -200,22 +208,29 @@ Phase 5 backend and frontend deliver:
   `ready_for_closure` and `closed`. Closing needs `finding.close`, a closure note and no open
   corrective actions. Reopening also needs `finding.close` and clears closure fields.
 - Corrective actions with optional server-generated codes, source finding links, priority,
-  owner, due date, progress and statuses `open`, `in_progress`, `blocked`, `completed` and
-  `cancelled`. Owners can update status/progress, add comments and link or unlink evidence;
-  audit managers can also change action details. Adding an action to a finding needs both
-  `action.manage` and `audit_program.manage`. Computed due-state indicators use the shared
+  owner, due date, progress and statuses `open`, `in_progress`, `blocked`, `pending_approval`,
+  `completed` and `cancelled`. Owners can update status/progress, add comments and link or
+  unlink evidence; audit managers can also change action details. Adding an action to a finding
+  needs both `action.manage` and `audit_program.manage`. Closing an action is a two-step flow:
+  the owner submits it as `pending_approval`, then a different member with `action.approve`
+  approves or rejects it from `POST .../actions/{action_id}/closure-approval` (a rejection
+  needs a note and returns the action to `in_progress`). Direct `PATCH` to `completed` returns
+  HTTP 409, and pending actions reject edits. Computed due-state indicators use the shared
   `review_state` values; completed and cancelled actions report `not_applicable`.
 - `GET /action-evidence-options` (available with `action.read` or `audit_program.read`) lists
   minimal evidence references (id, title, status). Callers with `evidence.read` see all tenant
   evidence; callers without it see only evidence they own. Linking action evidence and
   referencing evidence in audit tests use the same visibility rule.
-- New permissions: `audit_program.read`, `audit_program.manage`, `finding.close`, `action.read`
-  and `action.manage`. Organization Administrator receives all five; Auditor receives read/manage
-  for audits, finding closure and action read; Member receives action read and manage.
+- New permissions: `audit_program.read`, `audit_program.manage`, `finding.close`, `action.read`,
+  `action.manage` and (from migration `0037`) `action.approve`. Organization Administrator
+  receives all six; Auditor receives read/manage for audits, finding closure, action read and
+  action closure approval; Member receives action read and manage.
 - New tenant-scoped tables protected by PostgreSQL RLS: `audits`, `audit_controls`,
   `audit_tests`, `findings`, `actions`, `action_comments` and `action_evidence_links`.
 - A Phase 5 seed manifest (`phase5-audits-actions-demo`, version `phase5.1`) with synthetic
-  audits, tests, findings, actions and comments for both tenants, plus role grants.
+  audits, tests, findings, actions and comments for both tenants, plus role grants. Seed
+  manifest `phase15-action-approval-grants` grants `action.approve` to the seeded Organization
+  Administrator and Auditor roles.
 - `/audits` and `/actions` pages with organization and identity selectors, audit scope and test
   forms, finding closure review, corrective action creation, progress updates, comments,
   evidence linking, status filters and due-date indicators.
@@ -226,8 +241,11 @@ Phase 6 backend and frontend deliver:
   implementation and assessment coverage, open/high/unscored residual risks and overdue
   treatments, evidence and document reviews, audit test pass rate, findings by severity and
   corrective action due states. Every KPI links to a drill-down list of the records behind it.
-  Unknown and Not Assessed controls are not counted as compliant; empty denominators return
-  `null` rates and empty tenants return zero counts and empty lists without errors.
+  Additional widgets show the approvals queue (audit plans and action closures awaiting
+  approval, risk acceptances pending, with drill-downs), a Statement of Applicability summary
+  and remediation escalation counts. Unknown and Not Assessed controls are not counted as
+  compliant; empty denominators return `null` rates and empty tenants return zero counts and
+  empty lists without errors.
 - Backend drill-down filters for controls, risks, evidence, documents, audits, audit controls,
   findings and actions, with a bounded window of 7 to 90 days (default 30). Overdue and upcoming
   items use the same tenant context and read permissions. The recent activity feed also needs
@@ -676,7 +694,7 @@ bootstrap code under `app/core/` and `app/`.
   requests, soft bounces never downgrade a hard bounce, and bounce audit events contain no
   recipient email, token or SMTP text.
 - ISMS catalog, controls, mappings, assessments, status history and SoA entries enforce tenant
-  context with RLS. Global synthetic catalog rows are read-only for the application role. Control
+  context with RLS. Global catalog rows are read-only for the application role. Control
   creation, updates, mappings, assessments and SoA changes validate same-tenant references and
   record audit events. SoA CSV export requires `soa.export` and is audited.
 - Risk categories, risks, risk-control links, treatment plans and status history enforce tenant
@@ -757,10 +775,10 @@ customer, supplier or infrastructure data.
   automated asset discovery are not. There is no self-service tenant provisioning workflow.
 - ClamAV-compatible scanning is fail-closed outside local/test; infected uploads are stored in
   the isolated quarantine prefix with tenant-scoped metadata and an admin-only list/purge API.
-  Automatic quarantine retention deletion is deferred. Separate evidence-to-audit link records
+  Automatic quarantine retention deletion is deferred.   Separate evidence-to-audit link records
   are deferred. Audit tests and actions can reference existing evidence records. Action closure
-  approval beyond completion and other approval workflows beyond the documented permissions are
-  not implemented.
+  approval is implemented through the separate `action.approve` permission; other approval
+  workflows beyond the documented permissions are not implemented.
 - Local Compose runs a local S3-compatible store (Silo, a MinIO-compatible community fork); the
   official `minio/minio` images are no longer published. Scheduled Integration Hub syncs and
   automation workflows use PostgreSQL `job_queue` and the separate `worker` service/CLI; there

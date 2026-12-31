@@ -56,7 +56,16 @@ async def test_framework_catalog_shows_source_version_and_tenant_scope(
     )
     assert frameworks.status_code == 200
     items = frameworks.json()["items"]
-    assert {item["code"] for item in items} == {"synthetic-baseline", "synthetic-cloud"}
+    assert {item["code"] for item in items} == {
+        "iso-27001-2022",
+        "synthetic-baseline",
+        "synthetic-cloud",
+    }
+    iso = next(item for item in items if item["code"] == "iso-27001-2022")
+    assert iso["publisher"] == "ISO/IEC"
+    assert iso["version"] == "2022"
+    assert iso["requirement_count"] == 116
+    assert "titles only" in iso["license_notes"].lower()
     baseline = next(item for item in items if item["code"] == "synthetic-baseline")
     assert baseline["publisher"] == "GRC Nexus Synthetic Catalog"
     assert baseline["version"] == "2026.1"
@@ -69,9 +78,31 @@ async def test_framework_catalog_shows_source_version_and_tenant_scope(
         headers=headers("dev-acme-member"),
     )
     assert requirements.status_code == 200
+    assert requirements.json()["total"] == 122
     req_items = requirements.json()["items"]
-    assert len(req_items) == 6
-    gov = next(item for item in req_items if item["requirement_code"] == "GOV-01")
+    assert len(req_items) == 25
+    assert all(item["framework_code"] == "iso-27001-2022" for item in req_items)
+    annex_response = await rls_client.get(
+        f"/api/v1/organizations/{org_a}/requirements",
+        headers=headers("dev-acme-member"),
+        params={"q": "A.5.1"},
+    )
+    assert annex_response.status_code == 200
+    annex = next(
+        item for item in annex_response.json()["items"] if item["requirement_code"] == "A.5.1"
+    )
+    assert annex["framework_code"] == "iso-27001-2022"
+    assert annex["title"] == "Policies for information security"
+    assert annex["source_reference"] == "ISO/IEC 27001:2022, Annex A, A.5.1"
+    gov_response = await rls_client.get(
+        f"/api/v1/organizations/{org_a}/requirements",
+        headers=headers("dev-acme-member"),
+        params={"q": "GOV-01"},
+    )
+    assert gov_response.status_code == 200
+    gov = next(
+        item for item in gov_response.json()["items"] if item["requirement_code"] == "GOV-01"
+    )
     assert gov["framework_code"] == "synthetic-baseline"
     assert gov["framework_version"] == "2026.1"
     assert gov["source_reference"] == "Synthetic baseline 2026.1, requirement GOV-01"
@@ -304,27 +335,53 @@ async def test_soa_entries_update_export_and_permissions(
 ) -> None:
     organizations = phase1_data["organizations"]
     requirements = phase1_data["requirements"]
+    frameworks = phase1_data["frameworks"]
     assert isinstance(organizations, dict)
     assert isinstance(requirements, dict)
+    assert isinstance(frameworks, dict)
     org_a = organizations["synthetic-acme"]
     org_b = organizations["synthetic-globex"]
     admin_headers = headers("dev-acme-admin")
 
-    soa = await rls_client.get(
+    all_soa = await rls_client.get(
         f"/api/v1/organizations/{org_a}/soa", headers=headers("dev-acme-member")
+    )
+    assert all_soa.status_code == 200
+    assert all_soa.json()["total"] == 122
+    first_soa = all_soa.json()["items"][0]
+    assert first_soa["requirement"]["requirement_code"] == "10.1"
+    assert first_soa["requirement"]["framework_code"] == "iso-27001-2022"
+    assert first_soa["requirement"]["framework_version"] == "2022"
+    assert first_soa["applicability"] == "not_assessed"
+    assert first_soa["approval_status"] == "draft"
+
+    soa = await rls_client.get(
+        f"/api/v1/organizations/{org_a}/soa",
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(frameworks["synthetic-baseline"])},
     )
     assert soa.status_code == 200
     item_by_code = {item["requirement"]["requirement_code"]: item for item in soa.json()["items"]}
-    assert set(item_by_code) == {"GOV-01", "IAM-01", "OPS-01", "INC-01", "CLD-01", "CLD-02"}
+    assert set(item_by_code) == {"GOV-01", "IAM-01", "OPS-01", "INC-01"}
     assert item_by_code["GOV-01"]["applicability"] == "applicable"
     assert item_by_code["GOV-01"]["approval_status"] == "approved"
     assert item_by_code["GOV-01"]["approved_by"]["display_name"] == "Acme Synthetic Administrator"
     assert [control["control_code"] for control in item_by_code["GOV-01"]["mapped_controls"]] == [
         "ACME-CTL-001"
     ]
-    assert item_by_code["CLD-02"]["applicability"] == "not_assessed"
-    assert item_by_code["CLD-02"]["approval_status"] == "draft"
-    assert item_by_code["CLD-02"]["mapped_controls"] == []
+
+    cloud_soa = await rls_client.get(
+        f"/api/v1/organizations/{org_a}/soa",
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(frameworks["synthetic-cloud"])},
+    )
+    assert cloud_soa.status_code == 200
+    cloud_by_code = {
+        item["requirement"]["requirement_code"]: item for item in cloud_soa.json()["items"]
+    }
+    assert cloud_by_code["CLD-02"]["applicability"] == "not_assessed"
+    assert cloud_by_code["CLD-02"]["approval_status"] == "draft"
+    assert cloud_by_code["CLD-02"]["mapped_controls"] == []
 
     update = await rls_client.put(
         f"/api/v1/organizations/{org_a}/soa/{requirements['OPS-01']}",
@@ -380,7 +437,9 @@ async def test_soa_entries_update_export_and_permissions(
     assert denied_export.status_code == 403
 
     globex_soa = await rls_client.get(
-        f"/api/v1/organizations/{org_b}/soa", headers=headers("dev-globex-admin")
+        f"/api/v1/organizations/{org_b}/soa",
+        headers=headers("dev-globex-admin"),
+        params={"framework_id": str(frameworks["synthetic-baseline"])},
     )
     assert globex_soa.status_code == 200
     globex_by_code = {
@@ -578,11 +637,11 @@ async def test_requirements_and_soa_search_filter_and_pagination(
     requirement_page = await rls_client.get(
         requirements_base,
         headers=headers("dev-acme-member"),
-        params={"page": 2, "page_size": 2},
+        params={"framework_id": str(baseline_id), "page": 2, "page_size": 2},
     )
     assert requirement_page.status_code == 200
     requirement_body = requirement_page.json()
-    assert requirement_body["total"] == 6
+    assert requirement_body["total"] == 4
     assert requirement_body["page"] == 2
     assert requirement_body["page_size"] == 2
     assert [item["requirement_code"] for item in requirement_body["items"]] == [
@@ -593,7 +652,7 @@ async def test_requirements_and_soa_search_filter_and_pagination(
     requirement_search = await rls_client.get(
         requirements_base,
         headers=headers("dev-acme-member"),
-        params={"q": "IDENTITY"},
+        params={"q": "access reviews"},
     )
     assert requirement_search.status_code == 200
     assert requirement_search.json()["total"] == 1
@@ -623,11 +682,13 @@ async def test_requirements_and_soa_search_filter_and_pagination(
         assert invalid.status_code == 422
 
     soa_page = await rls_client.get(
-        soa_base, headers=headers("dev-acme-member"), params={"page": 2, "page_size": 2}
+        soa_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(baseline_id), "page": 2, "page_size": 2},
     )
     assert soa_page.status_code == 200
     soa_body = soa_page.json()
-    assert soa_body["total"] == 6
+    assert soa_body["total"] == 4
     assert soa_body["page"] == 2
     assert soa_body["page_size"] == 2
     assert [item["requirement"]["requirement_code"] for item in soa_body["items"]] == [
@@ -636,7 +697,7 @@ async def test_requirements_and_soa_search_filter_and_pagination(
     ]
 
     soa_search = await rls_client.get(
-        soa_base, headers=headers("dev-acme-member"), params={"q": "logging"}
+        soa_base, headers=headers("dev-acme-member"), params={"q": "access logging"}
     )
     assert soa_search.status_code == 200
     assert soa_search.json()["total"] == 1
@@ -656,22 +717,35 @@ async def test_requirements_and_soa_search_filter_and_pagination(
         soa_base, headers=headers("dev-acme-member"), params={"applicability": "not_assessed"}
     )
     assert soa_not_assessed.status_code == 200
-    assert soa_not_assessed.json()["total"] == 3
+    assert soa_not_assessed.json()["total"] == 119
+    assert soa_not_assessed.json()["items"][0]["requirement"]["requirement_code"] == "10.1"
+    soa_not_assessed_baseline = await rls_client.get(
+        soa_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(baseline_id), "applicability": "not_assessed"},
+    )
+    assert soa_not_assessed_baseline.status_code == 200
+    assert soa_not_assessed_baseline.json()["total"] == 2
     assert [
-        item["requirement"]["requirement_code"] for item in soa_not_assessed.json()["items"]
-    ] == ["INC-01", "OPS-01", "CLD-02"]
+        item["requirement"]["requirement_code"]
+        for item in soa_not_assessed_baseline.json()["items"]
+    ] == ["INC-01", "OPS-01"]
 
     soa_draft = await rls_client.get(
         soa_base, headers=headers("dev-acme-member"), params={"approval_status": "draft"}
     )
     assert soa_draft.status_code == 200
-    assert soa_draft.json()["total"] == 4
-    assert [item["requirement"]["requirement_code"] for item in soa_draft.json()["items"]] == [
-        "IAM-01",
-        "INC-01",
-        "OPS-01",
-        "CLD-02",
-    ]
+    assert soa_draft.json()["total"] == 120
+    soa_draft_baseline = await rls_client.get(
+        soa_base,
+        headers=headers("dev-acme-member"),
+        params={"framework_id": str(baseline_id), "approval_status": "draft"},
+    )
+    assert soa_draft_baseline.status_code == 200
+    assert soa_draft_baseline.json()["total"] == 3
+    assert [
+        item["requirement"]["requirement_code"] for item in soa_draft_baseline.json()["items"]
+    ] == ["IAM-01", "INC-01", "OPS-01"]
 
     soa_approved = await rls_client.get(
         soa_base, headers=headers("dev-acme-member"), params={"approval_status": "approved"}
@@ -714,7 +788,7 @@ async def test_requirements_and_soa_search_filter_and_pagination(
     globex_soa = await rls_client.get(
         f"/api/v1/organizations/{org_b}/soa",
         headers=headers("dev-globex-admin"),
-        params={"q": "incident"},
+        params={"q": "incident response exercises"},
     )
     assert globex_soa.status_code == 200
     assert globex_soa.json()["total"] == 1
