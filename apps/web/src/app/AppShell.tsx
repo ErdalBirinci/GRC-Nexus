@@ -41,19 +41,19 @@ function pageLabelForPath(pathname: string, t: (key: MessageKey) => string): str
     return t("navDocuments");
   }
   if (pathname.startsWith("/integrations")) {
-    return "Integration Hub";
+    return t("pageIntegrationHub");
   }
   if (pathname.startsWith("/privacy")) {
-    return "Privacy Operations";
+    return t("pagePrivacyOperations");
   }
   if (pathname.startsWith("/automations")) {
-    return "Automation Engine";
+    return t("pageAutomationEngine");
   }
   if (pathname.startsWith("/governance")) {
     return t("navGovernance");
   }
   if (pathname.startsWith("/remediation")) {
-    return "Remediation SLA";
+    return t("pageRemediationSla");
   }
   if (pathname.startsWith("/search")) {
     return t("navSearch");
@@ -89,7 +89,7 @@ function pageLabelForPath(pathname: string, t: (key: MessageKey) => string): str
     return t("navFailedAddresses");
   }
   if (pathname === "/invitations/accept") {
-    return "Accept invitation";
+    return t("acceptInvitation");
   }
   if (pathname.startsWith("/administration/roles")) {
     return t("navRoles");
@@ -101,9 +101,9 @@ function pageLabelForPath(pathname: string, t: (key: MessageKey) => string): str
     return t("administration");
   }
   if (pathname === "/login") {
-    return "Sign in";
+    return t("signIn");
   }
-  return "Overview";
+  return t("pageOverview");
 }
 
 function subscribeToMobileLayout(onChange: () => void): () => void {
@@ -644,6 +644,18 @@ export function AppShell() {
             </li>
             <li>
               <NavLink
+                to="/compliance"
+                className={({ isActive }) => cn("nav-link", isActive && "is-active")}
+                onClick={closeMenu}
+              >
+                <span className="nav-icon">
+                  <ControlsIcon />
+                </span>
+                <span>{t("navCompliance")}</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
                 to="/risks"
                 className={({ isActive }) => cn("nav-link", isActive && "is-active")}
                 onClick={closeMenu}
@@ -825,7 +837,7 @@ export function AppShell() {
           </ul>
 
           <p className="nav-section-label nav-section-spaced">{t("administration")}</p>
-          <ul className="nav-list" aria-label="Administration">
+          <ul className="nav-list" aria-label={t("administration")}>
             {administrationLinks.map((link) => {
               const Icon = administrationIcons[link.to];
               return (
@@ -847,10 +859,8 @@ export function AppShell() {
         </nav>
 
         <div className="sidebar-footer">
-          <p className="sidebar-footer-title">Release candidate</p>
-          <p className="sidebar-footer-text">
-            Synthetic data only. Not approved for production use.
-          </p>
+          <p className="sidebar-footer-title">{t("releaseCandidate")}</p>
+          <p className="sidebar-footer-text">{t("syntheticDataNotice")}</p>
         </div>
       </aside>
 
@@ -858,7 +868,7 @@ export function AppShell() {
         <button
           type="button"
           className="sidebar-scrim"
-          aria-label="Close navigation overlay"
+          aria-label={t("closeNavigationOverlay")}
           tabIndex={-1}
           onClick={closeMenu}
         />
@@ -873,7 +883,7 @@ export function AppShell() {
               className="menu-button"
               aria-controls="primary-navigation"
               aria-expanded={drawerOpen}
-              aria-label={drawerOpen ? "Close navigation" : "Open navigation"}
+              aria-label={drawerOpen ? t("closeNavigation") : t("openNavigation")}
               onClick={() => setMenuOpen((open) => !open)}
             >
               <MenuIcon open={drawerOpen} />
@@ -898,13 +908,13 @@ export function AppShell() {
                   disabled={signingOut || !session.csrf_token}
                   onClick={() => logout(session.csrf_token)}
                 >
-                  {signingOut ? "Signing out..." : "Sign out"}
+                  {signingOut ? t("signingOut") : t("signOut")}
                 </Button>
               </>
             ) : null}
             {!isLoginPage && !session && unauthenticated ? (
               <Link className="btn btn-secondary btn-sm" to="/login">
-                Sign in
+                {t("signIn")}
               </Link>
             ) : null}
             <LanguageToggle />
@@ -914,9 +924,9 @@ export function AppShell() {
 
         {logoutError ? (
           <div className="shell-notice">
-            <ApiErrorAlert title="Sign out failed" error={logoutError} />
+            <ApiErrorAlert title={t("signOutFailed")} error={logoutError} />
             <Button variant="secondary" size="sm" onClick={resetLogout}>
-              Dismiss
+              {t("dismiss")}
             </Button>
           </div>
         ) : null}

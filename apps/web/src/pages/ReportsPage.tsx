@@ -1251,7 +1251,8 @@ export function ReportsPage() {
                         <h2 id="schedules-heading">Scheduled reports</h2>
                         <p>
                           Store export schedules for this organization. The scheduler command
-                          generates due files on the server side.
+                          generates due files on the server side and emails a summary to the
+                          schedule owner when an SMTP relay is configured.
                         </p>
                       </div>
                     </div>

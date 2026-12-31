@@ -11,6 +11,7 @@ import { AiDraftsPage } from "./pages/AiDraftsPage";
 import { AssetsPage } from "./pages/AssetsPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { AuditsPage } from "./pages/AuditsPage";
+import { CompliancePage } from "./pages/CompliancePage";
 import { ControlsPage } from "./pages/ControlsPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EvidencePage } from "./pages/EvidencePage";
@@ -43,6 +44,7 @@ export function AppRoutes() {
         <Route path="my-work" element={<MyWorkPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="controls" element={<ControlsPage />} />
+        <Route path="compliance" element={<CompliancePage />} />
         <Route path="risks" element={<RisksPage />} />
         <Route path="evidence" element={<EvidencePage />} />
         <Route path="documents" element={<DocumentsPage />} />

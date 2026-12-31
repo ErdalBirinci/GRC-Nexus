@@ -7,6 +7,7 @@ import { Alert } from "../components/Alert";
 import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { useI18n } from "../i18n/useI18n";
 
 const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -22,6 +23,7 @@ function formatExpiresAt(value: string): string | null {
 }
 
 export function LoginPage() {
+  const { t } = useI18n();
   const sessionQuery = useAuthSession();
   const { logout, isPending, error } = useLogout();
   const session = sessionQuery.data;
@@ -32,21 +34,18 @@ export function LoginPage() {
     <>
       <header className="page-header">
         <div>
-          <p className="eyebrow">Phase 1 · Account</p>
-          <h1>Sign in</h1>
-          <p className="page-lede">
-            Use your organization account to open a secure GRC Nexus session. Access follows your
-            organization membership and permissions.
-          </p>
+          <p className="eyebrow">{t("loginEyebrow")}</p>
+          <h1>{t("loginTitle")}</h1>
+          <p className="page-lede">{t("loginLede")}</p>
         </div>
-        <span className="meta-chip">OIDC with PKCE</span>
+        <span className="meta-chip">{t("loginMetaChip")}</span>
       </header>
 
       {sessionQuery.isPending ? (
         <Card className="login-card">
           <div className="card-body">
             <p className="loading-note" role="status">
-              Checking sign-in state...
+              {t("loginChecking")}
             </p>
           </div>
         </Card>
@@ -55,9 +54,9 @@ export function LoginPage() {
       {sessionCheckError ? (
         <div className="login-notice">
           <ApiErrorAlert
-            title="Sign-in state could not be checked"
+            title={t("loginCheckFailed")}
             error={sessionQuery.error}
-            hint="Confirm that the API is running, then reload this page."
+            hint={t("loginCheckFailedHint")}
           />
         </div>
       ) : null}
@@ -66,31 +65,26 @@ export function LoginPage() {
         <Card className="login-card" aria-labelledby="oidc-sign-in-heading">
           <div className="card-header">
             <div>
-              <p className="card-kicker">Organization account</p>
+              <p className="card-kicker">{t("loginOrgAccount")}</p>
               <h2 id="oidc-sign-in-heading" className="card-title">
-                Continue with your identity provider
+                {t("loginContinueWithIdp")}
               </h2>
-              <p className="card-description">
-                You will go to your organization&apos;s OIDC provider, then return to GRC Nexus with
-                a secure session cookie.
-              </p>
+              <p className="card-description">{t("loginIdpDescription")}</p>
             </div>
           </div>
           <div className="card-body login-card-body">
             <div>
               <a className="btn btn-primary btn-md" href={authLoginUrl()}>
-                Sign in with OIDC
+                {t("loginSignInWithOidc")}
               </a>
             </div>
-            <p className="field-hint">
-              GRC Nexus does not store access or refresh tokens in the browser.
-            </p>
-            <Alert tone="info" title="Local development">
+            <p className="field-hint">{t("loginNoTokens")}</p>
+            <Alert tone="info" title={t("loginLocalDev")}>
               <p>
-                OIDC sign-in works only when the API runs with <code>AUTH_MODE=oidc</code>. In local{" "}
-                <code>AUTH_MODE=dev</code>, choose a Development identity on the{" "}
+                {t("loginLocalDevOidc")} <code>AUTH_MODE=oidc</code>. {t("loginLocalDevInLocal")}{" "}
+                <code>AUTH_MODE=dev</code>, {t("loginLocalDevChoose")}{" "}
                 <Link className="text-link" to="/administration/memberships">
-                  administration screens
+                  {t("loginAdministrationScreens")}
                 </Link>
                 .
               </p>
@@ -103,24 +97,24 @@ export function LoginPage() {
         <Card className="login-card" aria-labelledby="active-session-heading">
           <div className="card-header">
             <div>
-              <p className="card-kicker">Active session</p>
+              <p className="card-kicker">{t("loginActiveSession")}</p>
               <h2 id="active-session-heading" className="card-title">
-                Signed in
+                {t("loginSignedIn")}
               </h2>
               <p className="card-description">
-                You are signed in as <strong>{session.user.display_name}</strong>.
+                {t("loginSignedInAsPrefix")} <strong>{session.user.display_name}</strong>.
               </p>
             </div>
           </div>
           <div className="card-body login-card-body">
             <dl className="status-list">
               <div>
-                <dt>Email</dt>
+                <dt>{t("loginEmail")}</dt>
                 <dd>{session.user.email}</dd>
               </div>
               {expiresAt ? (
                 <div>
-                  <dt>Session expires</dt>
+                  <dt>{t("loginSessionExpires")}</dt>
                   <dd>
                     <time dateTime={session.expires_at}>{expiresAt}</time>
                   </dd>
@@ -128,7 +122,7 @@ export function LoginPage() {
               ) : null}
             </dl>
 
-            {error ? <ApiErrorAlert title="Sign out failed" error={error} /> : null}
+            {error ? <ApiErrorAlert title={t("signOutFailed")} error={error} /> : null}
 
             <div className="form-actions">
               <Button
@@ -136,16 +130,13 @@ export function LoginPage() {
                 onClick={() => logout(session.csrf_token)}
                 disabled={isPending || !session.csrf_token}
               >
-                {isPending ? "Signing out..." : "Sign out"}
+                {isPending ? t("signingOut") : t("signOut")}
               </Button>
               <Link className="btn btn-primary btn-md" to="/administration/memberships">
-                Open administration
+                {t("loginOpenAdministration")}
               </Link>
             </div>
-            <p className="field-hint">
-              Sign out ends this server session and clears the session cookie. Login and logout
-              actions are recorded in platform audit events.
-            </p>
+            <p className="field-hint">{t("loginSignOutHint")}</p>
           </div>
         </Card>
       ) : null}

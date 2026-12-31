@@ -16,7 +16,7 @@ export function getDevIdentity(): string | null {
     return fallbackIdentity;
   }
   try {
-    return window.sessionStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(STORAGE_KEY);
   } catch {
     storageUnavailable = true;
     return fallbackIdentity;
@@ -30,10 +30,11 @@ export function setDevIdentity(subject: string | null): void {
   }
   try {
     if (subject) {
-      window.sessionStorage.setItem(STORAGE_KEY, subject);
+      window.localStorage.setItem(STORAGE_KEY, subject);
     } else {
-      window.sessionStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(STORAGE_KEY);
     }
+    window.dispatchEvent(new Event("grc-nexus-dev-identity-change"));
   } catch {
     storageUnavailable = true;
   }

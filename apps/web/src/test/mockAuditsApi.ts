@@ -426,6 +426,7 @@ const defaultPermissions = [
   "action.read",
   "action.manage",
   "action.approve",
+  "report.export",
 ];
 
 export function stubAuditApi(options: AuditApiOptions = {}) {
@@ -1140,6 +1141,16 @@ export function stubAuditApi(options: AuditApiOptions = {}) {
         (link) => link.evidence.id !== actionEvidenceDeleteMatch[2],
       );
       return Promise.resolve(new Response(null, { status: 204 }));
+    }
+
+    const auditPackageMatch = path.match(new RegExp(`^${base}/audits/([^/]+)/package\\.zip$`));
+    if (auditPackageMatch && method === "GET") {
+      return Promise.resolve(
+        new Response(new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])]), {
+          status: 200,
+          headers: { "Content-Type": "application/zip" },
+        }),
+      );
     }
 
     return Promise.reject(new Error(`Unexpected request in test: ${method} ${path}`));

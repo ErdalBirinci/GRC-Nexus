@@ -6,14 +6,22 @@ import {
   assessmentStatuses,
   createVendor,
   createVendorAssessment,
+  createVendorQuestionnaire,
   fetchVendor,
+  fetchVendorQuestionnaire,
+  fetchVendorQuestionnaires,
   fetchVendors,
+  questionnaireAnswerOptions,
+  sendVendorQuestionnaire,
+  submitVendorQuestionnaire,
   updateVendor,
   vendorCategories,
   vendorCriticalities,
   vendorStatuses,
   type AssessmentRiskRating,
   type AssessmentStatus,
+  type QuestionnaireAnswerInput,
+  type QuestionnaireAnswerOption,
   type Vendor,
   type VendorAssessmentInput,
   type VendorCategory,
@@ -71,6 +79,12 @@ export function VendorsPage() {
   const [form, setForm] = useState<VendorInput>(emptyVendorInput);
   const [selectedVendorId, setSelectedVendorId] = useState("");
   const [assessmentForm, setAssessmentForm] = useState<VendorAssessmentInput>(emptyAssessmentInput);
+  const [questionnaireTitle, setQuestionnaireTitle] = useState("");
+  const [questionnaireDueDate, setQuestionnaireDueDate] = useState("");
+  const [selectedQuestionnaireId, setSelectedQuestionnaireId] = useState("");
+  const [questionnaireAnswers, setQuestionnaireAnswers] = useState<
+    Record<string, QuestionnaireAnswerOption>
+  >({});
   const limit = 25;
   const canRead = access.can("vendor.read");
   const canManage = access.can("vendor.manage");
@@ -124,6 +138,119 @@ export function VendorsPage() {
       await queryClient.invalidateQueries({ queryKey: ["vendors"] });
     },
   });
+
+  const questionnairesQuery = useQuery({
+    queryKey: [
+      "vendors",
+      "questionnaires",
+      access.organizationId,
+      selectedVendorId,
+      access.identity,
+    ],
+    queryFn: () => fetchVendorQuestionnaires(access.organizationId, selectedVendorId),
+    enabled: Boolean(access.organizationId && selectedVendorId && canRead),
+    retry: false,
+  });
+
+  const questionnaireDetailQuery = useQuery({
+    queryKey: [
+      "vendors",
+      "questionnaires",
+      "detail",
+      access.organizationId,
+      selectedVendorId,
+      selectedQuestionnaireId,
+      access.identity,
+    ],
+    queryFn: () =>
+      fetchVendorQuestionnaire(access.organizationId, selectedVendorId, selectedQuestionnaireId),
+    enabled: Boolean(
+      access.organizationId && selectedVendorId && selectedQuestionnaireId && canRead,
+    ),
+    retry: false,
+  });
+
+  const createQuestionnaireMutation = useMutation({
+    mutationFn: () =>
+      createVendorQuestionnaire(
+        access.organizationId,
+        selectedVendorId,
+        { title: questionnaireTitle.trim(), due_date: questionnaireDueDate || null },
+        access.csrfToken,
+      ),
+    onSuccess: async (created) => {
+      setQuestionnaireTitle("");
+      setQuestionnaireDueDate("");
+      setSelectedQuestionnaireId(created.id);
+      setQuestionnaireAnswers({});
+      await queryClient.invalidateQueries({ queryKey: ["vendors"] });
+    },
+  });
+
+  const sendQuestionnaireMutation = useMutation({
+    mutationFn: (questionnaireId: string) =>
+      sendVendorQuestionnaire(
+        access.organizationId,
+        selectedVendorId,
+        questionnaireId,
+        access.csrfToken,
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["vendors"] });
+    },
+  });
+
+  const submitQuestionnaireMutation = useMutation({
+    mutationFn: (answers: QuestionnaireAnswerInput[]) =>
+      submitVendorQuestionnaire(
+        access.organizationId,
+        selectedVendorId,
+        selectedQuestionnaireId,
+        answers,
+        access.csrfToken,
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["vendors"] });
+    },
+  });
+
+  const selectedQuestionnaire = questionnaireDetailQuery.data;
+  const storedQuestionnaireAnswers: Record<string, QuestionnaireAnswerOption> = {};
+  if (selectedQuestionnaire) {
+    for (const question of selectedQuestionnaire.questions) {
+      if (question.answer) {
+        storedQuestionnaireAnswers[question.code] = question.answer;
+      }
+    }
+  }
+  const selectedAnswers: Record<string, QuestionnaireAnswerOption> = {
+    ...storedQuestionnaireAnswers,
+    ...questionnaireAnswers,
+  };
+
+  const handleQuestionnaireCreate = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!questionnaireTitle.trim()) {
+      return;
+    }
+    createQuestionnaireMutation.mutate();
+  };
+
+  const handleQuestionnaireSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedQuestionnaire) {
+      return;
+    }
+    const answers: QuestionnaireAnswerInput[] = [];
+    for (const question of selectedQuestionnaire.questions) {
+      const answer = selectedAnswers[question.code];
+      if (!answer) {
+        return;
+      }
+      answers.push({ question_code: question.code, answer });
+    }
+    submitQuestionnaireMutation.mutate(answers);
+  };
 
   const startEdit = (vendor: Vendor) => {
     setEditing(vendor);
@@ -214,6 +341,7 @@ export function VendorsPage() {
                 access.setSelectedOrganizationId(event.target.value);
                 setOffset(0);
                 setSelectedVendorId("");
+                setSelectedQuestionnaireId("");
                 cancelEdit();
               }}
             >
@@ -580,7 +708,12 @@ export function VendorsPage() {
                                   aria-label={`Open ${vendor.vendor_code}`}
                                   onClick={() => {
                                     setSelectedVendorId(vendor.id);
+                                    setSelectedQuestionnaireId("");
+                                    setQuestionnaireAnswers({});
                                     assessmentMutation.reset();
+                                    createQuestionnaireMutation.reset();
+                                    sendQuestionnaireMutation.reset();
+                                    submitQuestionnaireMutation.reset();
                                   }}
                                 >
                                   Open
@@ -791,6 +924,183 @@ export function VendorsPage() {
                         <div className="form-actions">
                           <Button type="submit" disabled={assessmentMutation.isPending}>
                             {assessmentMutation.isPending ? "Saving..." : "Add assessment"}
+                          </Button>
+                        </div>
+                      </form>
+                    ) : null}
+
+                    <h3>Risk questionnaires</h3>
+                    {questionnairesQuery.isError ? (
+                      <ApiErrorAlert
+                        title="Questionnaires could not be loaded"
+                        error={questionnairesQuery.error}
+                      />
+                    ) : null}
+                    {questionnairesQuery.data && questionnairesQuery.data.length === 0 ? (
+                      <p className="empty-state">
+                        No risk questionnaires recorded for this vendor.
+                      </p>
+                    ) : null}
+                    {questionnairesQuery.data && questionnairesQuery.data.length > 0 ? (
+                      <ul className="report-item-list">
+                        {questionnairesQuery.data.map((questionnaire) => (
+                          <li key={questionnaire.id} className="report-item-row">
+                            <div>
+                              <p className="cell-primary">
+                                {questionnaire.title} · {labelFor(questionnaire.status)}
+                              </p>
+                              <p className="cell-subtle">
+                                {questionnaire.score !== null && questionnaire.risk_rating
+                                  ? `Score ${questionnaire.score}/100 · Rating ${labelFor(questionnaire.risk_rating)}`
+                                  : "Not scored yet"}
+                                {questionnaire.due_date ? ` · Due ${questionnaire.due_date}` : ""}
+                              </p>
+                            </div>
+                            <div className="table-actions">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-label={`Open questionnaire ${questionnaire.title}`}
+                                onClick={() => {
+                                  setSelectedQuestionnaireId(questionnaire.id);
+                                  submitQuestionnaireMutation.reset();
+                                  sendQuestionnaireMutation.reset();
+                                }}
+                              >
+                                {selectedQuestionnaireId === questionnaire.id ? "Selected" : "Open"}
+                              </Button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {selectedQuestionnaire ? (
+                      <div>
+                        <h4>{selectedQuestionnaire.title}</h4>
+                        <p className="field-hint">
+                          Status: {labelFor(selectedQuestionnaire.status)}
+                          {selectedQuestionnaire.score !== null && selectedQuestionnaire.risk_rating
+                            ? ` · Score ${selectedQuestionnaire.score}/100 · Rating ${labelFor(selectedQuestionnaire.risk_rating)}`
+                            : ""}
+                        </p>
+                        {sendQuestionnaireMutation.isError ? (
+                          <ApiErrorAlert
+                            title="Questionnaire could not be sent"
+                            error={sendQuestionnaireMutation.error}
+                          />
+                        ) : null}
+                        {canManage && selectedQuestionnaire.status === "draft" ? (
+                          <div className="form-actions">
+                            <Button
+                              size="sm"
+                              disabled={sendQuestionnaireMutation.isPending}
+                              onClick={() =>
+                                sendQuestionnaireMutation.mutate(selectedQuestionnaire.id)
+                              }
+                            >
+                              {sendQuestionnaireMutation.isPending
+                                ? "Sending..."
+                                : "Send questionnaire"}
+                            </Button>
+                          </div>
+                        ) : null}
+                        <form
+                          className="form-grid"
+                          aria-label="Questionnaire answers"
+                          onSubmit={handleQuestionnaireSubmit}
+                        >
+                          {selectedQuestionnaire.questions.map((question) => (
+                            <div key={question.code} className="field">
+                              <label htmlFor={`${fieldId}-${question.code}`}>{question.text}</label>
+                              <select
+                                id={`${fieldId}-${question.code}`}
+                                className="select"
+                                value={selectedAnswers[question.code] ?? ""}
+                                required
+                                disabled={!canManage || selectedQuestionnaire.status !== "sent"}
+                                onChange={(event) =>
+                                  setQuestionnaireAnswers({
+                                    ...questionnaireAnswers,
+                                    [question.code]: event.target
+                                      .value as QuestionnaireAnswerOption,
+                                  })
+                                }
+                              >
+                                <option value="" disabled>
+                                  Select an answer
+                                </option>
+                                {questionnaireAnswerOptions.map((option) => (
+                                  <option key={option} value={option}>
+                                    {labelFor(option)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ))}
+                          {submitQuestionnaireMutation.isError ? (
+                            <ApiErrorAlert
+                              title="Questionnaire could not be submitted"
+                              error={submitQuestionnaireMutation.error}
+                            />
+                          ) : null}
+                          {canManage && selectedQuestionnaire.status === "sent" ? (
+                            <div className="form-actions">
+                              <Button
+                                type="submit"
+                                disabled={submitQuestionnaireMutation.isPending}
+                              >
+                                {submitQuestionnaireMutation.isPending
+                                  ? "Submitting..."
+                                  : "Submit answers"}
+                              </Button>
+                            </div>
+                          ) : null}
+                        </form>
+                      </div>
+                    ) : null}
+                    {canManage ? (
+                      <form
+                        className="form-grid"
+                        aria-label="New vendor questionnaire"
+                        onSubmit={handleQuestionnaireCreate}
+                      >
+                        <h4>New questionnaire</h4>
+                        <div className="form-row">
+                          <div className="field">
+                            <label htmlFor={`${fieldId}-questionnaire-title`}>
+                              Questionnaire title
+                            </label>
+                            <input
+                              id={`${fieldId}-questionnaire-title`}
+                              className="input"
+                              maxLength={200}
+                              required
+                              value={questionnaireTitle}
+                              onChange={(event) => setQuestionnaireTitle(event.target.value)}
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`${fieldId}-questionnaire-due`}>Due date</label>
+                            <input
+                              id={`${fieldId}-questionnaire-due`}
+                              type="date"
+                              className="input"
+                              value={questionnaireDueDate}
+                              onChange={(event) => setQuestionnaireDueDate(event.target.value)}
+                            />
+                          </div>
+                        </div>
+                        {createQuestionnaireMutation.isError ? (
+                          <ApiErrorAlert
+                            title="Questionnaire could not be created"
+                            error={createQuestionnaireMutation.error}
+                          />
+                        ) : null}
+                        <div className="form-actions">
+                          <Button type="submit" disabled={createQuestionnaireMutation.isPending}>
+                            {createQuestionnaireMutation.isPending
+                              ? "Creating..."
+                              : "Create questionnaire"}
                           </Button>
                         </div>
                       </form>

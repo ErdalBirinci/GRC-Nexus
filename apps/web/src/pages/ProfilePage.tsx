@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuthSession } from "../app/useAuthSession";
 import { Alert } from "../components/Alert";
 import { Card } from "../components/Card";
+import { useI18n } from "../i18n/useI18n";
 
 function formatTimestamp(value: string): string {
   const date = new Date(value);
@@ -16,6 +17,7 @@ function formatTimestamp(value: string): string {
 }
 
 export function ProfilePage() {
+  const { t } = useI18n();
   const sessionQuery = useAuthSession();
   const session = sessionQuery.data;
 
@@ -23,29 +25,25 @@ export function ProfilePage() {
     <>
       <header className="page-header">
         <div>
-          <p className="eyebrow">Account</p>
-          <h1>Profile</h1>
-          <p className="page-lede">
-            Review the identity and session details for the signed-in account. Memberships and roles
-            are managed under Administration.
-          </p>
+          <p className="eyebrow">{t("profileEyebrow")}</p>
+          <h1>{t("profileTitle")}</h1>
+          <p className="page-lede">{t("profileLede")}</p>
         </div>
       </header>
 
       {sessionQuery.isError && !session ? (
-        <Alert tone="info" title="Sign in required">
+        <Alert tone="info" title={t("profileSignInRequired")}>
           <p>
             <Link className="text-link" to="/login">
-              Sign in
-            </Link>{" "}
-            to view your profile and session details.
+              {t("profileSignInPrompt")}
+            </Link>
           </p>
         </Alert>
       ) : null}
 
       {sessionQuery.isPending ? (
         <p className="loading-note" role="status">
-          Loading profile...
+          {t("profileLoading")}
         </p>
       ) : null}
 
@@ -54,48 +52,45 @@ export function ProfilePage() {
           <div className="card-header">
             <div>
               <h2 id="profile-details-heading" className="card-title">
-                Signed-in identity
+                {t("profileSignedInIdentity")}
               </h2>
-              <p className="card-description">
-                This read-only view uses the active session cookie. Change your display name, email
-                or role assignments through your identity provider or an organization administrator.
-              </p>
+              <p className="card-description">{t("profileDescription")}</p>
             </div>
           </div>
           <div className="card-body">
             <dl className="detail-list">
               <div>
-                <dt>Display name</dt>
+                <dt>{t("profileDisplayName")}</dt>
                 <dd>{session.user.display_name}</dd>
               </div>
               <div>
-                <dt>Email</dt>
+                <dt>{t("profileEmail")}</dt>
                 <dd>{session.user.email}</dd>
               </div>
               <div>
-                <dt>Identity subject</dt>
+                <dt>{t("profileIdentitySubject")}</dt>
                 <dd>{session.user.subject}</dd>
               </div>
               <div>
-                <dt>Session started</dt>
+                <dt>{t("profileSessionStarted")}</dt>
                 <dd>{formatTimestamp(session.created_at)}</dd>
               </div>
               <div>
-                <dt>Last seen</dt>
+                <dt>{t("profileLastSeen")}</dt>
                 <dd>{formatTimestamp(session.last_seen_at)}</dd>
               </div>
               <div>
-                <dt>Session expires</dt>
+                <dt>{t("profileSessionExpires")}</dt>
                 <dd>{formatTimestamp(session.expires_at)}</dd>
               </div>
             </dl>
             <p>
               <Link className="text-link" to="/notifications">
-                Open notifications
+                {t("profileOpenNotifications")}
               </Link>{" "}
-              or{" "}
+              {t("profileLinksOr")}{" "}
               <Link className="text-link" to="/my-work">
-                review your assigned work
+                {t("profileReviewWork")}
               </Link>
               .
             </p>

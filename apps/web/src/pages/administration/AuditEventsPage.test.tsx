@@ -16,6 +16,14 @@ describe("AuditEventsPage", () => {
     expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
   });
 
+  it("offers CSV and JSON exports for the audit trail", async () => {
+    stubAdminApi();
+    renderApp(["/administration/audit-events"]);
+
+    expect(await screen.findByRole("button", { name: "Export CSV" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+  });
+
   it("loads the next page with offset pagination", async () => {
     const fetchMock = stubAdminApi({ auditEvents: createAuditEvents(26) });
     const { user } = renderApp(["/administration/audit-events"]);

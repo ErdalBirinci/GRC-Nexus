@@ -83,7 +83,7 @@ describe("MembershipsPage", () => {
     await screen.findByText("Avery Admin");
     await user.selectOptions(screen.getByLabelText("Development identity"), "dev-acme-member");
 
-    expect(window.sessionStorage.getItem("grc-nexus-dev-identity")).toBe("dev-acme-member");
+    expect(window.localStorage.getItem("grc-nexus-dev-identity")).toBe("dev-acme-member");
     await waitFor(() => {
       const organizationCalls = fetchMock.mock.calls.filter(([input]) =>
         String(input).endsWith("/organizations"),

@@ -6,53 +6,59 @@ import { Alert } from "../components/Alert";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { StatusBadge } from "../components/StatusBadge";
+import type { MessageKey } from "../i18n/messages";
+import { useI18n } from "../i18n/useI18n";
 
 const deliveredScope = [
-  "Multi-tenant organizations, roles, permissions and OIDC sign-in",
-  "Controls, assessments, SoA and framework mappings",
-  "Risks, treatments, controls and risk acceptance",
-  "Evidence, documents, review and approval workflows",
-  "Audit plan approval, tests, findings and corrective actions",
-  "Dashboards, reports, scheduled exports and audit events",
-] as const;
+  "overviewScope1",
+  "overviewScope2",
+  "overviewScope3",
+  "overviewScope4",
+  "overviewScope5",
+  "overviewScope6",
+] as const satisfies readonly MessageKey[];
 
 const deliveryPlan = [
   {
-    phase: "Phase 0",
-    name: "Foundation",
-    summary: "API, database, migrations, logging and the web shell.",
+    phase: 0,
+    nameKey: "overviewPhase0Name",
+    summaryKey: "overviewPhase0Summary",
   },
   {
-    phase: "Phase 1",
-    name: "Tenancy, identity and access",
-    summary: "Organizations, memberships, roles, permissions and OIDC sessions.",
+    phase: 1,
+    nameKey: "overviewPhase1Name",
+    summaryKey: "overviewPhase1Summary",
   },
   {
-    phase: "Phase 2",
-    name: "Controls and assessments",
-    summary: "Frameworks, requirements, controls, assessments, SoA and mappings.",
+    phase: 2,
+    nameKey: "overviewPhase2Name",
+    summaryKey: "overviewPhase2Summary",
   },
   {
-    phase: "Phase 3",
-    name: "Risk management",
-    summary: "Risk register, treatments, control links and acceptances.",
+    phase: 3,
+    nameKey: "overviewPhase3Name",
+    summaryKey: "overviewPhase3Summary",
   },
   {
-    phase: "Phase 4",
-    name: "Evidence and documents",
-    summary: "Evidence versions, links, documents and approval requests.",
+    phase: 4,
+    nameKey: "overviewPhase4Name",
+    summaryKey: "overviewPhase4Summary",
   },
   {
-    phase: "Phase 5",
-    name: "Audits, findings and actions",
-    summary: "Audit plans with approval, tests, findings and corrective actions.",
+    phase: 5,
+    nameKey: "overviewPhase5Name",
+    summaryKey: "overviewPhase5Summary",
   },
   {
-    phase: "Phase 6",
-    name: "Dashboard and reports",
-    summary: "KPI dashboards, reports, schedules and exports.",
+    phase: 6,
+    nameKey: "overviewPhase6Name",
+    summaryKey: "overviewPhase6Summary",
   },
-] as const;
+] as const satisfies ReadonlyArray<{
+  phase: number;
+  nameKey: MessageKey;
+  summaryKey: MessageKey;
+}>;
 
 function CheckIcon() {
   return (
@@ -74,9 +80,9 @@ function CheckIcon() {
   );
 }
 
-function formatCheckedAt(timestamp: number): string {
+function formatCheckedAt(timestamp: number, fallback: string): string {
   if (!timestamp) {
-    return "Just now";
+    return fallback;
   }
   return new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
@@ -86,6 +92,7 @@ function formatCheckedAt(timestamp: number): string {
 }
 
 function HealthLoading() {
+  const { t } = useI18n();
   return (
     <div className="health-loading" role="status" aria-live="polite">
       <div className="skeleton-lines" aria-hidden="true">
@@ -93,12 +100,13 @@ function HealthLoading() {
         <div className="skeleton skeleton-line" />
         <div className="skeleton skeleton-line skeleton-line-short" />
       </div>
-      <span className="sr-only">Checking API and database...</span>
+      <span className="sr-only">{t("overviewCheckingAria")}</span>
     </div>
   );
 }
 
 export function OverviewPage() {
+  const { t } = useI18n();
   const healthQuery = useQuery({
     queryKey: ["health", "summary"],
     queryFn: fetchHealthSummary,
@@ -106,8 +114,7 @@ export function OverviewPage() {
 
   const { data, error, isError, isFetching, isPending, refetch, dataUpdatedAt } = healthQuery;
   const databaseAvailable = data?.database === "ok";
-  const errorMessage =
-    error instanceof ApiError ? error.message : "The health check could not be completed.";
+  const errorMessage = error instanceof ApiError ? error.message : t("overviewHealthErrorFallback");
   const errorRequestId = error instanceof ApiError ? error.requestId : null;
   const checking = isFetching || isPending;
 
@@ -115,32 +122,26 @@ export function OverviewPage() {
     <>
       <header className="page-header">
         <div>
-          <p className="eyebrow">Release candidate · 0.7.0-rc.1</p>
-          <h1>Platform status</h1>
-          <p className="page-lede">
-            This build checks the API and the database connection and summarizes the delivered GRC
-            modules for synthetic demo data.
-          </p>
+          <p className="eyebrow">{t("overviewEyebrow")}</p>
+          <h1>{t("overviewTitle")}</h1>
+          <p className="page-lede">{t("overviewLede")}</p>
         </div>
-        <span className="meta-chip">Synthetic data only</span>
+        <span className="meta-chip">{t("overviewMetaChip")}</span>
       </header>
 
-      <Alert tone="info" title="Synthetic data release candidate" className="mt-6">
-        All seven delivery phases are implemented with synthetic demo data. Do not use this build
-        for real company data.
+      <Alert tone="info" title={t("overviewAlertTitle")} className="mt-6">
+        {t("overviewAlertBody")}
       </Alert>
 
       <div className="overview-grid">
         <Card aria-labelledby="health-heading">
           <div className="card-header">
             <div>
-              <p className="card-kicker">Operational checks</p>
+              <p className="card-kicker">{t("overviewOperationalChecks")}</p>
               <h2 id="health-heading" className="card-title">
-                Platform health
+                {t("overviewHealthTitle")}
               </h2>
-              <p className="card-description">
-                Live results from the API liveness and readiness endpoints.
-              </p>
+              <p className="card-description">{t("overviewHealthDescription")}</p>
             </div>
             <Button
               variant="secondary"
@@ -148,7 +149,7 @@ export function OverviewPage() {
               onClick={() => void refetch()}
               disabled={checking}
             >
-              {checking ? "Checking..." : "Check again"}
+              {checking ? t("overviewChecking") : t("overviewCheckAgain")}
             </Button>
           </div>
 
@@ -156,16 +157,14 @@ export function OverviewPage() {
             {isPending ? <HealthLoading /> : null}
 
             {isError ? (
-              <Alert tone="danger" title="Health check failed">
+              <Alert tone="danger" title={t("overviewHealthFailed")}>
                 <p>{errorMessage}</p>
                 {errorRequestId ? (
                   <p className="request-id">
-                    Request ID: <code>{errorRequestId}</code>
+                    {t("overviewRequestId")} <code>{errorRequestId}</code>
                   </p>
                 ) : null}
-                <p className="alert-hint">
-                  Confirm that the API is running, then choose Check again.
-                </p>
+                <p className="alert-hint">{t("overviewHealthFailedHint")}</p>
               </Alert>
             ) : null}
 
@@ -173,47 +172,45 @@ export function OverviewPage() {
               <div aria-live="polite">
                 <div className="health-summary">
                   <StatusBadge tone={databaseAvailable ? "success" : "warning"}>
-                    {databaseAvailable ? "Ready" : "Degraded"}
+                    {databaseAvailable ? t("overviewReady") : t("overviewDegraded")}
                   </StatusBadge>
                   <h3>
                     {databaseAvailable
-                      ? "API and database are available."
-                      : "API is online. Database is unavailable."}
+                      ? t("overviewAvailableBoth")
+                      : t("overviewApiOnlineDbUnavailable")}
                   </h3>
                 </div>
                 <p className="health-note">
-                  {databaseAvailable
-                    ? "Readiness checks pass. The API can serve requests."
-                    : "Readiness checks fail until PostgreSQL recovers. Data remains stored in the database."}
+                  {databaseAvailable ? t("overviewReadyNote") : t("overviewDegradedNote")}
                 </p>
 
                 <dl className="status-list">
                   <div>
-                    <dt>API service</dt>
+                    <dt>{t("overviewApiService")}</dt>
                     <dd>
-                      <StatusBadge tone="success">Online</StatusBadge>
+                      <StatusBadge tone="success">{t("overviewOnline")}</StatusBadge>
                       <span>{data.api.service}</span>
                     </dd>
                   </div>
                   <div>
-                    <dt>Database</dt>
+                    <dt>{t("overviewDatabase")}</dt>
                     <dd>
                       <StatusBadge tone={databaseAvailable ? "success" : "warning"}>
-                        {databaseAvailable ? "Available" : "Unavailable"}
+                        {databaseAvailable ? t("overviewAvailable") : t("overviewUnavailable")}
                       </StatusBadge>
                     </dd>
                   </div>
                   <div>
-                    <dt>API version</dt>
+                    <dt>{t("overviewApiVersion")}</dt>
                     <dd>
                       <code className="version-code">{data.api.version}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>Last checked</dt>
+                    <dt>{t("overviewLastChecked")}</dt>
                     <dd>
                       <time dateTime={new Date(dataUpdatedAt).toISOString()}>
-                        {formatCheckedAt(dataUpdatedAt)}
+                        {formatCheckedAt(dataUpdatedAt, t("overviewJustNow"))}
                       </time>
                     </dd>
                   </div>
@@ -227,9 +224,9 @@ export function OverviewPage() {
           <Card aria-labelledby="scope-heading">
             <div className="card-header">
               <div>
-                <p className="card-kicker">Delivered now</p>
+                <p className="card-kicker">{t("overviewDeliveredNow")}</p>
                 <h2 id="scope-heading" className="card-title">
-                  Delivered scope
+                  {t("overviewDeliveredScope")}
                 </h2>
               </div>
             </div>
@@ -238,7 +235,7 @@ export function OverviewPage() {
                 {deliveredScope.map((item) => (
                   <li key={item}>
                     <CheckIcon />
-                    <span>{item}</span>
+                    <span>{t(item)}</span>
                   </li>
                 ))}
               </ul>
@@ -248,13 +245,11 @@ export function OverviewPage() {
           <Card aria-labelledby="plan-heading">
             <div className="card-header">
               <div>
-                <p className="card-kicker">Roadmap</p>
+                <p className="card-kicker">{t("overviewRoadmap")}</p>
                 <h2 id="plan-heading" className="card-title">
-                  Delivery plan
+                  {t("overviewPlanTitle")}
                 </h2>
-                <p className="card-description">
-                  Phases 0 to 6 are delivered for the release candidate.
-                </p>
+                <p className="card-description">{t("overviewPlanDescription")}</p>
               </div>
             </div>
             <div className="card-body">
@@ -262,11 +257,13 @@ export function OverviewPage() {
                 {deliveryPlan.map((item) => (
                   <li key={item.phase} className="roadmap-item">
                     <div>
-                      <p className="roadmap-name">{item.name}</p>
-                      <p className="roadmap-phase">{item.phase}</p>
-                      <p className="roadmap-phase">{item.summary}</p>
+                      <p className="roadmap-name">{t(item.nameKey)}</p>
+                      <p className="roadmap-phase">
+                        {t("overviewPhaseLabel", { number: item.phase })}
+                      </p>
+                      <p className="roadmap-phase">{t(item.summaryKey)}</p>
                     </div>
-                    <StatusBadge tone="success">Delivered</StatusBadge>
+                    <StatusBadge tone="success">{t("overviewDelivered")}</StatusBadge>
                   </li>
                 ))}
               </ol>

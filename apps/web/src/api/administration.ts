@@ -1,4 +1,10 @@
-import { apiRequest } from "./client";
+import {
+  API_BASE_URL,
+  ApiError,
+  apiErrorFromEnvelope,
+  apiRequest,
+} from "./client";
+import { getDevIdentity } from "./devIdentity";
 import { createResponseParser } from "./parse";
 
 export interface RoleRef {
@@ -395,6 +401,50 @@ export async function clearFailedEmailAddressSuppression(
     { method: "POST", csrfToken },
   );
   return parseFailedEmailAddress(raw);
+}
+
+export type AuditExportFormat = "csv" | "json";
+
+export async function exportAuditEvents(
+  organizationId: string,
+  format: AuditExportFormat,
+): Promise<Blob> {
+  const headers = new Headers({
+    Accept: format === "csv" ? "text/csv" : "application/json",
+  });
+  const devIdentity = getDevIdentity();
+  if (devIdentity) {
+    headers.set("X-Dev-User", devIdentity);
+  }
+
+  const path = `${organizationPath(organizationId)}/audit-events/export.${format}`;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { headers, credentials: "same-origin" });
+  } catch (error) {
+    throw new ApiError("The API is not reachable. Check that the backend is running.", {
+      status: null,
+      code: "network_error",
+      requestId: null,
+      cause: error,
+    });
+  }
+
+  const requestId = response.headers.get("X-Request-ID");
+  let data: unknown = null;
+  if (response.headers.get("content-type")?.includes("application/json")) {
+    try {
+      data = await response.json();
+    } catch {
+      // A JSON success body is not expected for exports; ignore parse errors.
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw apiErrorFromEnvelope(data, response.status, requestId);
+  }
+  return response.blob();
 }
 
 export async function fetchAuditEvents(

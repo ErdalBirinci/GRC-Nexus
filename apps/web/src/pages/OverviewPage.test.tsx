@@ -1,8 +1,12 @@
-import { screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { I18nProvider } from "../i18n/I18nProvider";
 import { stubHealthApi, type HealthApiOptions } from "../test/mockApi";
 import { renderApp } from "../test/renderApp";
+import { OverviewPage } from "./OverviewPage";
 
 describe("OverviewPage", () => {
   it("shows a clear loading state while health requests are pending", () => {
@@ -98,5 +102,27 @@ describe("OverviewPage", () => {
 
     expect(await screen.findByText("Health check failed")).toBeInTheDocument();
     expect(screen.getByText("The API returned an unexpected health response.")).toBeInTheDocument();
+  });
+
+  it("renders the overview in Turkish when Turkish is selected", async () => {
+    stubHealthApi();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    render(
+      <I18nProvider initialLocale="tr">
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <OverviewPage />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Platform durumu" })).toBeInTheDocument();
+    expect(await screen.findByText("Hazır")).toBeInTheDocument();
+    expect(screen.getByText("API ve veritabanı kullanılabilir.")).toBeInTheDocument();
+    expect(screen.getAllByText("Teslim edildi")).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "Tekrar kontrol et" })).toBeEnabled();
   });
 });

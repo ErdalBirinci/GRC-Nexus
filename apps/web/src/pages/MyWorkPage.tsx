@@ -16,23 +16,25 @@ import { Alert } from "../components/Alert";
 import { ApiErrorAlert } from "../components/ApiErrorAlert";
 import { Card } from "../components/Card";
 import { StatusBadge } from "../components/StatusBadge";
+import type { MessageKey } from "../i18n/messages";
+import { useI18n } from "../i18n/useI18n";
 
 type BadgeTone = "neutral" | "success" | "warning" | "info";
 
-const priorityLabels: Record<ActionPriority, string> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  critical: "Critical",
+const priorityLabelKeys: Record<ActionPriority, MessageKey> = {
+  low: "myWorkPriorityLow",
+  medium: "myWorkPriorityMedium",
+  high: "myWorkPriorityHigh",
+  critical: "myWorkPriorityCritical",
 };
 
-const statusLabels: Record<ActionStatus, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  blocked: "Blocked",
-  pending_approval: "Pending approval",
-  completed: "Completed",
-  cancelled: "Cancelled",
+const statusLabelKeys: Record<ActionStatus, MessageKey> = {
+  open: "myWorkStatusOpen",
+  in_progress: "myWorkStatusInProgress",
+  blocked: "myWorkStatusBlocked",
+  pending_approval: "myWorkStatusPendingApproval",
+  completed: "myWorkStatusCompleted",
+  cancelled: "myWorkStatusCancelled",
 };
 
 function formatDate(value: string): string {
@@ -70,18 +72,18 @@ function dueStateTone(action: ActionItem): BadgeTone {
   return "neutral";
 }
 
-function dueStateLabel(action: ActionItem): string {
+function dueStateLabelKey(action: ActionItem): MessageKey {
   switch (action.due_state) {
     case "overdue":
-      return "Overdue";
+      return "myWorkDueOverdue";
     case "due_soon":
-      return "Due soon";
+      return "myWorkDueDueSoon";
     case "not_set":
-      return "No due date";
+      return "myWorkDueNotSet";
     case "not_applicable":
-      return "Closed";
+      return "myWorkDueNotApplicable";
     default:
-      return "Scheduled";
+      return "myWorkDueScheduled";
   }
 }
 
@@ -90,6 +92,7 @@ function isOpen(action: ActionItem): boolean {
 }
 
 export function MyWorkPage() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [identity, setIdentityState] = useState(() => getDevIdentity() ?? "");
   const [selectedOrganizationId, setSelectedOrganizationId] = useState("");
@@ -146,25 +149,21 @@ export function MyWorkPage() {
     <>
       <header className="page-header">
         <div>
-          <p className="eyebrow">Phase 6 · Personal workspace</p>
-          <h1>My Work</h1>
-          <p className="page-lede">
-            Your assigned corrective actions, due dates and quick links to the registers you work
-            with.
-          </p>
+          <p className="eyebrow">{t("myWorkEyebrow")}</p>
+          <h1>{t("myWorkTitle")}</h1>
+          <p className="page-lede">{t("myWorkLede")}</p>
         </div>
-        <span className="meta-chip">Synthetic demo data</span>
+        <span className="meta-chip">{t("myWorkMetaChip")}</span>
       </header>
 
-      <Alert tone="info" title="Synthetic demo data" className="mt-6">
-        This workspace lists synthetic corrective actions assigned to your membership. Update
-        progress and evidence in the action center.
+      <Alert tone="info" title={t("myWorkAlertTitle")} className="mt-6">
+        {t("myWorkAlertBody")}
       </Alert>
 
       <Card className="admin-context-card">
         <div className="card-body admin-context-row">
           <div className="field">
-            <label htmlFor="my-work-organization">Organization</label>
+            <label htmlFor="my-work-organization">{t("myWorkOrganization")}</label>
             <select
               id="my-work-organization"
               className="select"
@@ -173,7 +172,7 @@ export function MyWorkPage() {
               onChange={(event) => setSelectedOrganizationId(event.target.value)}
             >
               {organizations.length === 0 ? (
-                <option value="">No organization available</option>
+                <option value="">{t("myWorkNoOrganization")}</option>
               ) : null}
               {organizations.map((organization) => (
                 <option key={organization.id} value={organization.id}>
@@ -184,27 +183,27 @@ export function MyWorkPage() {
           </div>
           {session ? (
             <div className="admin-session">
-              <p className="card-kicker">Session</p>
+              <p className="card-kicker">{t("myWorkSession")}</p>
               <p className="admin-session-user">
-                Signed in as <strong>{session.user.display_name}</strong>
+                {t("myWorkSignedInAs")} <strong>{session.user.display_name}</strong>
               </p>
             </div>
           ) : sessionQuery.isPending ? (
             <div className="admin-session">
               <p className="field-hint" role="status">
-                Checking sign-in state...
+                {t("loginChecking")}
               </p>
             </div>
           ) : (
             <div className="field">
-              <label htmlFor="my-work-dev-identity">Development identity</label>
+              <label htmlFor="my-work-dev-identity">{t("myWorkDevIdentity")}</label>
               <select
                 id="my-work-dev-identity"
                 className="select"
                 value={identity}
                 onChange={(event) => handleIdentityChange(event.target.value)}
               >
-                <option value="">Not set</option>
+                <option value="">{t("myWorkNotSet")}</option>
                 {devIdentityOptions.map((subject) => (
                   <option key={subject} value={subject}>
                     {subject}
@@ -212,11 +211,11 @@ export function MyWorkPage() {
                 ))}
               </select>
               <p className="field-hint">
-                Local and test only.{" "}
+                {t("myWorkDevHintBefore")}{" "}
                 <Link className="text-link" to="/login">
-                  Sign in through OIDC
+                  {t("myWorkDevHintLink")}
                 </Link>{" "}
-                for cookie sessions.
+                {t("myWorkDevHintAfter")}
               </p>
             </div>
           )}
@@ -226,9 +225,9 @@ export function MyWorkPage() {
       {organizationsQuery.isError ? (
         <div className="admin-section">
           <ApiErrorAlert
-            title="Organization access failed"
+            title={t("myWorkOrgAccessFailed")}
             error={organizationsQuery.error}
-            hint="Sign in through OIDC, or choose a local development identity when the API runs in dev mode."
+            hint={t("myWorkOrgAccessHint")}
           />
         </div>
       ) : null}
@@ -237,22 +236,18 @@ export function MyWorkPage() {
         <>
           {permissionsQuery.isPending ? (
             <p className="loading-note" role="status">
-              Loading work permissions...
+              {t("myWorkLoadingPermissions")}
             </p>
           ) : null}
           {permissionsQuery.isError ? (
             <div className="admin-section">
-              <ApiErrorAlert
-                title="Work permissions could not be loaded"
-                error={permissionsQuery.error}
-              />
+              <ApiErrorAlert title={t("myWorkPermissionsFailed")} error={permissionsQuery.error} />
             </div>
           ) : null}
           {permissionsQuery.isSuccess && !canReadActions ? (
             <div className="admin-section">
-              <Alert tone="info" title="My Work access required">
-                This screen needs the action.read permission. Ask an organization administrator for
-                access.
+              <Alert tone="info" title={t("myWorkAccessRequiredTitle")}>
+                {t("myWorkAccessRequiredBody")}
               </Alert>
             </div>
           ) : null}
@@ -262,34 +257,34 @@ export function MyWorkPage() {
               <section className="admin-section" aria-labelledby="my-work-links-heading">
                 <div className="admin-section-header">
                   <div>
-                    <h2 id="my-work-links-heading">Quick links</h2>
-                    <p>Open the registers behind your assigned work.</p>
+                    <h2 id="my-work-links-heading">{t("myWorkQuickLinks")}</h2>
+                    <p>{t("myWorkQuickLinksHint")}</p>
                   </div>
                 </div>
                 <Card>
                   <div className="card-body">
                     <div className="report-export-row">
                       <Link className="btn btn-secondary btn-sm" to="/actions">
-                        Action center
+                        {t("myWorkActionCenter")}
                       </Link>
                       {canReadReports ? (
                         <Link className="btn btn-secondary btn-sm" to="/reports">
-                          Executive dashboard
+                          {t("myWorkExecutiveDashboard")}
                         </Link>
                       ) : null}
                       {canReadAudits ? (
                         <Link className="btn btn-secondary btn-sm" to="/audits">
-                          Audits
+                          {t("myWorkAudits")}
                         </Link>
                       ) : null}
                       {canReadEvidence ? (
                         <Link className="btn btn-secondary btn-sm" to="/evidence">
-                          Evidence
+                          {t("myWorkEvidence")}
                         </Link>
                       ) : null}
                       {canReadDocuments ? (
                         <Link className="btn btn-secondary btn-sm" to="/documents">
-                          Documents
+                          {t("myWorkDocuments")}
                         </Link>
                       ) : null}
                     </div>
@@ -300,42 +295,36 @@ export function MyWorkPage() {
               <section className="admin-section" aria-labelledby="my-work-actions-heading">
                 <div className="admin-section-header">
                   <div>
-                    <h2 id="my-work-actions-heading">My assigned actions</h2>
-                    <p>
-                      Open actions assigned to you. Overdue and due-soon items are highlighted from
-                      the due date and status.
-                    </p>
+                    <h2 id="my-work-actions-heading">{t("myWorkAssignedActions")}</h2>
+                    <p>{t("myWorkAssignedHint")}</p>
                   </div>
                 </div>
 
-                <div className="report-metric-grid" aria-label="My work summary">
+                <div className="report-metric-grid" aria-label={t("myWorkSummaryAria")}>
                   <div className="report-metric">
-                    <p className="report-metric-label">Open assigned actions</p>
+                    <p className="report-metric-label">{t("myWorkOpenAssigned")}</p>
                     <p className="report-metric-value">{openAssigned.length}</p>
                   </div>
                   <div className="report-metric">
-                    <p className="report-metric-label">Overdue</p>
+                    <p className="report-metric-label">{t("myWorkOverdue")}</p>
                     <p className="report-metric-value">{overdueCount}</p>
                   </div>
                   <div className="report-metric">
-                    <p className="report-metric-label">Due soon</p>
+                    <p className="report-metric-label">{t("myWorkDueSoon")}</p>
                     <p className="report-metric-value">{dueSoonCount}</p>
                   </div>
                 </div>
 
                 {actionsQuery.isPending ? (
                   <p className="loading-note" role="status">
-                    Loading assigned actions...
+                    {t("myWorkLoadingActions")}
                   </p>
                 ) : null}
                 {actionsQuery.isError ? (
-                  <ApiErrorAlert
-                    title="Assigned actions could not be loaded"
-                    error={actionsQuery.error}
-                  />
+                  <ApiErrorAlert title={t("myWorkActionsFailed")} error={actionsQuery.error} />
                 ) : null}
                 {actionsQuery.isSuccess && openAssigned.length === 0 ? (
-                  <p className="empty-state">No assigned actions.</p>
+                  <p className="empty-state">{t("myWorkNoActions")}</p>
                 ) : null}
                 {openAssigned.length > 0 ? (
                   <ul className="report-item-list">
@@ -346,7 +335,7 @@ export function MyWorkPage() {
                             {action.action_code}
                             {action.finding
                               ? ` · ${action.finding.finding_code}`
-                              : " · Manual action"}
+                              : ` · ${t("myWorkManualAction")}`}
                           </p>
                           <p className="cell-primary">
                             <Link className="text-link" to="/actions">
@@ -354,18 +343,21 @@ export function MyWorkPage() {
                             </Link>
                           </p>
                           <p className="cell-subtle">
-                            Due {formatDate(action.due_date)} · Progress {action.progress_percent}%
+                            {t("myWorkDueLine", {
+                              date: formatDate(action.due_date),
+                              progress: action.progress_percent,
+                            })}
                           </p>
                         </div>
                         <div className="report-item-meta">
                           <StatusBadge tone={priorityTone(action.priority)}>
-                            {priorityLabels[action.priority]}
+                            {t(priorityLabelKeys[action.priority])}
                           </StatusBadge>
                           <StatusBadge tone={statusTone(action.status)}>
-                            {statusLabels[action.status]}
+                            {t(statusLabelKeys[action.status])}
                           </StatusBadge>
                           <StatusBadge tone={dueStateTone(action)}>
-                            {dueStateLabel(action)}
+                            {t(dueStateLabelKey(action))}
                           </StatusBadge>
                         </div>
                       </li>

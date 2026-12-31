@@ -264,3 +264,152 @@ export async function createVendorAssessment(
   );
   return parseAssessment(raw);
 }
+
+export const questionnaireStatuses = ["draft", "sent", "completed"] as const;
+export type QuestionnaireStatus = (typeof questionnaireStatuses)[number];
+
+export const questionnaireAnswerOptions = ["yes", "partial", "no", "not_applicable"] as const;
+export type QuestionnaireAnswerOption = (typeof questionnaireAnswerOptions)[number];
+
+export interface QuestionnaireQuestion {
+  code: string;
+  text: string;
+  answer: QuestionnaireAnswerOption | null;
+  score: number | null;
+}
+
+export interface VendorQuestionnaire {
+  id: string;
+  vendor_id: string;
+  title: string;
+  status: QuestionnaireStatus;
+  due_date: string | null;
+  sent_at: string | null;
+  completed_at: string | null;
+  score: number | null;
+  risk_rating: AssessmentRiskRating | null;
+  created_by: VendorMembershipRef;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VendorQuestionnaireDetail extends VendorQuestionnaire {
+  questions: QuestionnaireQuestion[];
+}
+
+export interface VendorQuestionnaireInput {
+  title: string;
+  due_date: string | null;
+}
+
+export interface QuestionnaireAnswerInput {
+  question_code: string;
+  answer: QuestionnaireAnswerOption;
+}
+
+function parseQuestionnaire(value: unknown): VendorQuestionnaire {
+  const record = parser.record(value);
+  return {
+    id: parser.string(record, "id"),
+    vendor_id: parser.string(record, "vendor_id"),
+    title: parser.string(record, "title"),
+    status: oneOf(record.status, questionnaireStatuses),
+    due_date: parser.nullableString(record, "due_date"),
+    sent_at: parser.nullableString(record, "sent_at"),
+    completed_at: parser.nullableString(record, "completed_at"),
+    score: record.score === null ? null : parser.number(record, "score"),
+    risk_rating:
+      record.risk_rating === null ? null : oneOf(record.risk_rating, assessmentRiskRatings),
+    created_by: parseMembershipRef(record.created_by),
+    created_at: parser.string(record, "created_at"),
+    updated_at: parser.string(record, "updated_at"),
+  };
+}
+
+function parseQuestionnaireDetail(value: unknown): VendorQuestionnaireDetail {
+  const record = parser.record(value);
+  const questions = record.questions;
+  if (!Array.isArray(questions)) {
+    throw parser.fail();
+  }
+  return {
+    ...parseQuestionnaire(record),
+    questions: questions.map((item) => {
+      const question = parser.record(item);
+      return {
+        code: parser.string(question, "code"),
+        text: parser.string(question, "text"),
+        answer:
+          question.answer === null ? null : oneOf(question.answer, questionnaireAnswerOptions),
+        score: question.score === null ? null : parser.number(question, "score"),
+      };
+    }),
+  };
+}
+
+export async function fetchVendorQuestionnaires(
+  organizationId: string,
+  vendorId: string,
+): Promise<VendorQuestionnaire[]> {
+  const raw = await apiRequest<unknown>(
+    `/vendors/${encodeURIComponent(vendorId)}/questionnaires?${vendorQuery(organizationId)}`,
+  );
+  return parser.items(raw).map(parseQuestionnaire);
+}
+
+export async function fetchVendorQuestionnaire(
+  organizationId: string,
+  vendorId: string,
+  questionnaireId: string,
+): Promise<VendorQuestionnaireDetail> {
+  const raw = await apiRequest<unknown>(
+    `/vendors/${encodeURIComponent(vendorId)}/questionnaires/${encodeURIComponent(
+      questionnaireId,
+    )}?${vendorQuery(organizationId)}`,
+  );
+  return parseQuestionnaireDetail(raw);
+}
+
+export async function createVendorQuestionnaire(
+  organizationId: string,
+  vendorId: string,
+  input: VendorQuestionnaireInput,
+  csrfToken: string | null,
+): Promise<VendorQuestionnaireDetail> {
+  const raw = await apiRequest<unknown>(
+    `/vendors/${encodeURIComponent(vendorId)}/questionnaires?${vendorQuery(organizationId)}`,
+    { method: "POST", body: JSON.stringify(input), csrfToken },
+  );
+  return parseQuestionnaireDetail(raw);
+}
+
+export async function sendVendorQuestionnaire(
+  organizationId: string,
+  vendorId: string,
+  questionnaireId: string,
+  csrfToken: string | null,
+): Promise<VendorQuestionnaireDetail> {
+  const raw = await apiRequest<unknown>(
+    `/vendors/${encodeURIComponent(vendorId)}/questionnaires/${encodeURIComponent(
+      questionnaireId,
+    )}/send?${vendorQuery(organizationId)}`,
+    { method: "POST", csrfToken },
+  );
+  return parseQuestionnaireDetail(raw);
+}
+
+export async function submitVendorQuestionnaire(
+  organizationId: string,
+  vendorId: string,
+  questionnaireId: string,
+  answers: QuestionnaireAnswerInput[],
+  csrfToken: string | null,
+): Promise<VendorQuestionnaireDetail> {
+  const raw = await apiRequest<unknown>(
+    `/vendors/${encodeURIComponent(vendorId)}/questionnaires/${encodeURIComponent(
+      questionnaireId,
+    )}/submit?${vendorQuery(organizationId)}`,
+    { method: "POST", body: JSON.stringify({ answers }), csrfToken },
+  );
+  return parseQuestionnaireDetail(raw);
+}

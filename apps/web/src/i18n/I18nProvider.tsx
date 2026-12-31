@@ -7,10 +7,17 @@ const STORAGE_KEY = "grc-nexus-locale";
 
 function storedLocale(): Locale {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "tr" ? "tr" : "en";
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (stored === "tr" || stored === "en") {
+      return stored;
+    }
   } catch {
-    return "en";
+    // Storage can be unavailable in private or embedded contexts.
   }
+  if (typeof navigator !== "undefined" && navigator.language?.toLowerCase().startsWith("tr")) {
+    return "tr";
+  }
+  return "en";
 }
 
 export function I18nProvider({

@@ -1,4 +1,5 @@
-import { apiRequest } from "./client";
+import { API_BASE_URL, ApiError, apiErrorFromEnvelope, apiRequest } from "./client";
+import { getDevIdentity } from "./devIdentity";
 import { createResponseParser } from "./parse";
 
 export const auditTypes = ["internal", "external", "supplier", "certification"] as const;
@@ -767,4 +768,40 @@ export async function fetchAuditEvidenceOptions(organizationId: string): Promise
     `${organizationPath(organizationId)}/action-evidence-options`,
   );
   return parser.items(raw).map(parseEvidenceRef);
+}
+
+export async function exportAuditPackage(organizationId: string, auditId: string): Promise<Blob> {
+  const headers = new Headers({ Accept: "application/zip" });
+  const devIdentity = getDevIdentity();
+  if (devIdentity) {
+    headers.set("X-Dev-User", devIdentity);
+  }
+  const path = `${organizationPath(organizationId)}/audits/${encodeURIComponent(auditId)}/package.zip`;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      headers,
+      credentials: "same-origin",
+    });
+  } catch (error) {
+    throw new ApiError("The API is not reachable. Check that the backend is running.", {
+      status: null,
+      code: "network_error",
+      requestId: null,
+      cause: error,
+    });
+  }
+  const requestId = response.headers.get("X-Request-ID");
+  if (!response.ok) {
+    let data: unknown = null;
+    if (response.headers.get("content-type")?.includes("application/json")) {
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+    }
+    throw apiErrorFromEnvelope(data, response.status, requestId);
+  }
+  return response.blob();
 }

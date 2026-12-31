@@ -1,7 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { fetchAuditEvents } from "../../api/administration";
+import {
+  exportAuditEvents,
+  fetchAuditEvents,
+  type AuditExportFormat,
+} from "../../api/administration";
 import { ApiErrorAlert } from "../../components/ApiErrorAlert";
 import { Button } from "../../components/Button";
 import { useAdminContext } from "./AdminContext";
@@ -18,6 +22,24 @@ function formatTimestamp(value: string): string {
     return value;
   }
   return dateTimeFormatter.format(date);
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  if (typeof URL.createObjectURL !== "function") {
+    return;
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    // Download is unavailable in some embedded and test environments.
+  }
 }
 
 function formatMetadata(metadata: Record<string, unknown>): string {
@@ -44,6 +66,13 @@ export function AuditEventsPage() {
     retry: false,
   });
 
+  const exportMutation = useMutation({
+    mutationFn: (format: AuditExportFormat) => exportAuditEvents(organizationId, format),
+    onSuccess: (blob, format) => {
+      downloadBlob(blob, `grc-nexus-audit-events-synthetic-demo.${format}`);
+    },
+  });
+
   const items = auditQuery.data?.items ?? [];
   const hasNextPage = auditQuery.data?.items.length === PAGE_SIZE;
   const rangeStart = auditQuery.data ? auditQuery.data.offset + 1 : 0;
@@ -58,7 +87,29 @@ export function AuditEventsPage() {
             tenant view.
           </p>
         </div>
+        <div className="table-actions">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={exportMutation.isPending || !organizationId}
+            onClick={() => exportMutation.mutate("csv")}
+          >
+            {exportMutation.isPending ? "Exporting..." : "Export CSV"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={exportMutation.isPending || !organizationId}
+            onClick={() => exportMutation.mutate("json")}
+          >
+            Export JSON
+          </Button>
+        </div>
       </div>
+
+      {exportMutation.isError ? (
+        <ApiErrorAlert title="Audit events could not be exported" error={exportMutation.error} />
+      ) : null}
 
       {auditQuery.isPending ? (
         <p className="loading-note" role="status">

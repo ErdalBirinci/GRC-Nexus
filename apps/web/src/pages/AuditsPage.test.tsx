@@ -233,6 +233,38 @@ describe("AuditsPage", () => {
     expect(screen.queryByRole("button", { name: "Reopen finding" })).not.toBeInTheDocument();
   });
 
+  it("downloads the audit package archive for the selected audit", async () => {
+    const { fetchMock } = stubAuditApi();
+    const createObjectURL = vi.fn(() => "blob:audit-package");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    const { user } = renderApp(["/audits"]);
+
+    await user.click(await screen.findByRole("button", { name: "Open audit ACME-AUD-001" }));
+    expect(
+      await screen.findByRole("heading", {
+        name: "ACME-AUD-001 — Synthetic access and backup audit",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download audit package (ZIP)" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input]) =>
+        String(input).endsWith(`/audits/${auditTestIds.auditId}/package.zip`),
+      );
+      expect(call).toBeDefined();
+      expect(clickSpy).toHaveBeenCalled();
+    });
+    const anchor = clickSpy.mock.instances[0] as unknown as HTMLAnchorElement;
+    expect(anchor.download).toBe("grc-nexus-audit-ACME-AUD-001-package-synthetic-demo.zip");
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:audit-package");
+  });
+
   it("explains when the audit program permission is missing", async () => {
     stubAuditApi({ permissions: ["organization.read", "action.read", "action.manage"] });
     renderApp(["/audits"]);

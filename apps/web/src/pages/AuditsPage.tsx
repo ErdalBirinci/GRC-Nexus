@@ -13,6 +13,7 @@ import {
   createFinding,
   createFindingAction,
   decideAuditApproval,
+  exportAuditPackage,
   fetchAudit,
   fetchAuditEvidenceOptions,
   fetchAudits,
@@ -45,6 +46,24 @@ import { Card } from "../components/Card";
 import { StatusBadge } from "../components/StatusBadge";
 
 type BadgeTone = "neutral" | "success" | "warning" | "info";
+
+function downloadBlob(blob: Blob, filename: string) {
+  if (typeof URL.createObjectURL !== "function") {
+    return;
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    // Download is unavailable in some embedded and test environments.
+  }
+}
 
 const auditTypeLabels: Record<AuditType, string> = {
   internal: "Internal",
@@ -840,6 +859,10 @@ interface AuditDetailPanelProps {
   findingActionError: unknown;
   approvalPending: boolean;
   approvalError: unknown;
+  canExport: boolean;
+  exportPending: boolean;
+  exportError: unknown;
+  onExportPackage: () => void;
   onResubmitPlan: () => void;
   onApprovalDecision: (payload: AuditApprovalInput) => void;
   onStatusChange: (status: AuditStatus) => void;
@@ -891,6 +914,10 @@ function AuditDetailPanel({
   findingActionError,
   approvalPending,
   approvalError,
+  canExport,
+  exportPending,
+  exportError,
+  onExportPackage,
   onResubmitPlan,
   onApprovalDecision,
   onStatusChange,
@@ -953,9 +980,22 @@ function AuditDetailPanel({
             {formatDate(audit.planned_start)} to {formatDate(audit.planned_end)}
           </p>
         </div>
-        <StatusBadge tone={auditStatusTone(audit.status)}>
-          {auditStatusLabels[audit.status]}
-        </StatusBadge>
+        <div className="form-actions">
+          {canExport ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              disabled={exportPending}
+              onClick={onExportPackage}
+            >
+              {exportPending ? "Preparing package..." : "Download audit package (ZIP)"}
+            </Button>
+          ) : null}
+          <StatusBadge tone={auditStatusTone(audit.status)}>
+            {auditStatusLabels[audit.status]}
+          </StatusBadge>
+        </div>
       </div>
 
       <Card>
@@ -985,6 +1025,9 @@ function AuditDetailPanel({
           ) : null}
           {approvalError ? (
             <ApiErrorAlert title="Audit approval was not saved" error={approvalError} />
+          ) : null}
+          {exportError ? (
+            <ApiErrorAlert title="Audit package could not be downloaded" error={exportError} />
           ) : null}
           {canManage && audit.status === "planned" && audit.approval_status === "pending" ? (
             <form
@@ -1410,6 +1453,7 @@ export function AuditsPage() {
   });
   const permissions = permissionsQuery.data ?? [];
   const canRead = permissions.includes("audit_program.read");
+  const canExport = canRead && permissions.includes("report.export");
   const canManage = permissions.includes("audit_program.manage");
   const canClose = permissions.includes("finding.close");
   const canManageActions =
@@ -1506,6 +1550,14 @@ export function AuditsPage() {
     mutationFn: (variables: { findingId: string; payload: FindingUpdateInput }) =>
       updateFinding(organizationId, variables.findingId, variables.payload, csrfToken),
     onSuccess: invalidate,
+  });
+
+  const exportPackageMutation = useMutation({
+    mutationFn: (variables: { auditId: string; auditCode: string }) =>
+      exportAuditPackage(organizationId, variables.auditId),
+    onSuccess: (blob, variables) => {
+      downloadBlob(blob, `grc-nexus-audit-${variables.auditCode}-package-synthetic-demo.zip`);
+    },
   });
 
   const createFindingActionMutation = useMutation({
@@ -1787,6 +1839,15 @@ export function AuditsPage() {
                   findingActionError={createFindingActionMutation.error}
                   approvalPending={decideApprovalMutation.isPending}
                   approvalError={decideApprovalMutation.error}
+                  canExport={canExport}
+                  exportPending={exportPackageMutation.isPending}
+                  exportError={exportPackageMutation.error}
+                  onExportPackage={() =>
+                    exportPackageMutation.mutate({
+                      auditId: selectedAudit.id,
+                      auditCode: selectedAudit.audit_code,
+                    })
+                  }
                   onResubmitPlan={() =>
                     updateAuditMutation.mutate({
                       auditId: selectedAudit.id,
