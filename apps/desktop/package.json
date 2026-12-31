@@ -1,7 +1,7 @@
 {
   "name": "grc-nexus-desktop",
   "productName": "GRC Nexus",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "GRC Nexus desktop app for Windows (local synthetic demo).",
   "author": "GRC Nexus",
@@ -13,6 +13,7 @@
     "dist": "electron-builder --win nsis portable --x64"
   },
   "dependencies": {
+    "electron-updater": "^6.6.2",
     "embedded-postgres": "17.12.0-beta.19"
   },
   "devDependencies": {
@@ -32,11 +33,39 @@
       "main.mjs",
       "server.mjs",
       "package.json",
+      "build/icon.png",
       "**/node_modules/embedded-postgres/**",
       "**/node_modules/pg/**",
-      "**/node_modules/@embedded-postgres/**"
+      "**/node_modules/@embedded-postgres/**",
+      "**/node_modules/electron-updater/**",
+      "**/node_modules/builder-util-runtime/**",
+      "**/node_modules/argparse/**",
+      "**/node_modules/debug/**",
+      "**/node_modules/fs-extra/**",
+      "**/node_modules/graceful-fs/**",
+      "**/node_modules/js-yaml/**",
+      "**/node_modules/jsonfile/**",
+      "**/node_modules/lazy-val/**",
+      "**/node_modules/lodash.escaperegexp/**",
+      "**/node_modules/lodash.isequal/**",
+      "**/node_modules/ms/**",
+      "**/node_modules/sax/**",
+      "**/node_modules/semver/**",
+      "**/node_modules/tiny-typed-emitter/**",
+      "**/node_modules/universalify/**"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ErdalBirinci",
+        "repo": "GRC-Nexus"
+      }
     ],
     "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      },
       {
         "from": "resources/api",
         "to": "api"
