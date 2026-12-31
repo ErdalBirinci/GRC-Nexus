@@ -482,7 +482,9 @@ function ActionCard({
           </form>
         ) : null}
 
-        <h4>Closure approval</h4>
+        {action.closure_requested_by || action.closure_decided_by || isAwaitingApproval ? (
+          <h4>Closure approval</h4>
+        ) : null}
         {action.closure_requested_by && action.closure_requested_at ? (
           <p className="field-hint">
             Closure requested by {action.closure_requested_by.display_name} on{" "}

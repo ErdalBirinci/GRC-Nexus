@@ -1,0 +1,73 @@
+{
+  "name": "grc-nexus-desktop",
+  "productName": "GRC Nexus",
+  "version": "0.7.0",
+  "private": true,
+  "description": "GRC Nexus desktop app for Windows (local synthetic demo).",
+  "author": "GRC Nexus",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable --x64"
+  },
+  "dependencies": {
+    "embedded-postgres": "17.12.0-beta.19"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "test.grcnexus.desktop",
+    "productName": "GRC Nexus",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "server.mjs",
+      "package.json",
+      "**/node_modules/embedded-postgres/**",
+      "**/node_modules/pg/**",
+      "**/node_modules/@embedded-postgres/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/api",
+        "to": "api"
+      },
+      {
+        "from": "resources/web",
+        "to": "web"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "GRC-Nexus-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "GRC-Nexus-${version}-portable.exe"
+    }
+  }
+}

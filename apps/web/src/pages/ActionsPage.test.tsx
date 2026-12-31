@@ -60,6 +60,10 @@ describe("ActionsPage", () => {
 
     // Update progress and status as an audit manager.
     const card = actionCardFor("Configure synthetic backup failure alert");
+    // Actions without closure data do not show an empty closure approval section.
+    expect(
+      within(card).queryByRole("heading", { name: "Closure approval" }),
+    ).not.toBeInTheDocument();
     const updateForm = within(card).getByRole("form", { name: "Update action" });
     await user.selectOptions(within(updateForm).getByLabelText("Status"), "in_progress");
     const progressInput = within(updateForm).getByLabelText("Progress percent");
