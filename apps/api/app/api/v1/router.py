@@ -8,6 +8,7 @@ from app.modules.assets import router as assets_router
 from app.modules.audit import router as audit_router
 from app.modules.audits import router as audits_router
 from app.modules.automations import router as automations_router
+from app.modules.compliance import router as compliance_router
 from app.modules.documents import router as documents_router
 from app.modules.evidence import router as evidence_router
 from app.modules.governance import router as governance_router
@@ -34,6 +35,7 @@ api_router.include_router(bounce_router.router)
 api_router.include_router(organizations_router.router)
 api_router.include_router(identity_router.router)
 api_router.include_router(isms_router.router)
+api_router.include_router(compliance_router.router)
 api_router.include_router(assets_router.router)
 api_router.include_router(risks_router.router)
 api_router.include_router(vendors_router.router)

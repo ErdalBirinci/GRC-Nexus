@@ -6,9 +6,16 @@ Operator command::
 
 The command needs DATABASE_ADMIN_URL and writes files under REPORT_EXPORT_DIR
 (default: ./var/report-schedules). It never loads synthetic seed data.
+
+After each successful export the scheduler emails a short plain-text summary to the
+schedule creator when email delivery is enabled (SMTP_HOST and EMAIL_FROM from the
+API settings). Set REPORT_EMAIL_DELIVERY_ENABLED=false to skip email delivery. A
+missing or failing relay never discards the export: the run is recorded with
+``email_status`` set to ``skipped``, ``sent`` or ``failed``.
 """
 
 import asyncio
+import html
 import logging
 import os
 import re
@@ -26,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.audit import AuditAction, record_audit_event
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine, create_session_factory
+from app.core.email import EmailSender, OutboundEmail, SmtpEmailSender
 from app.core.logging import configure_logging
 from app.core.tenant_context import CurrentUser, TenantContext, set_current_tenant_setting
 from app.modules.identity.models import (
@@ -76,6 +84,72 @@ def export_file_path(
     if "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError("Unsafe report export filename.")
     return export_dir / str(tenant_id) / str(schedule_id) / filename
+
+
+def report_email_delivery_enabled() -> bool:
+    raw = os.environ.get("REPORT_EMAIL_DELIVERY_ENABLED", "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def build_report_email(
+    context: TenantContext,
+    schedule: ReportSchedule,
+    *,
+    filename: str,
+    row_count: int,
+) -> OutboundEmail:
+    """Build the plain summary email sent to the schedule creator after an export."""
+
+    recipient = context.user.email
+    report_type = schedule.report_type.replace("_", " ")
+    lines = [
+        f"Hello {context.user.display_name},",
+        "",
+        f'The scheduled report "{schedule.name}" was generated for '
+        f"{context.organization_name}.",
+        "",
+        f"Report type: {report_type}",
+        f"Format: {schedule.format.upper()}",
+        f"Rows: {row_count}",
+        f"File: {filename}",
+        "",
+        "The export file stays on the GRC Nexus server. This message does not attach it.",
+        "",
+        "Synthetic demo data only. Do not use for real company data.",
+    ]
+    text_body = "\n".join(lines)
+    html_body = "<br>".join(html.escape(line) for line in lines)
+    return OutboundEmail(
+        recipient=recipient,
+        subject=f"GRC Nexus scheduled report: {schedule.name}",
+        text_body=text_body,
+        html_body=f"<p>{html_body}</p>",
+        headers=(("X-Data-Classification", "synthetic-demo"),),
+    )
+
+
+async def _deliver_report_email(
+    email_sender: EmailSender | None,
+    context: TenantContext,
+    schedule: ReportSchedule,
+    *,
+    filename: str,
+    row_count: int,
+    schedule_id: uuid.UUID,
+) -> str:
+    """Send the report email and return ``skipped``, ``sent`` or ``failed``."""
+
+    if email_sender is None:
+        return "skipped"
+    message = build_report_email(context, schedule, filename=filename, row_count=row_count)
+    try:
+        await email_sender.send(message)
+    except Exception:  # noqa: BLE001 - email failure must not discard the export
+        logger.warning(
+            "Scheduled report email delivery failed: schedule=%s", schedule_id
+        )
+        return "failed"
+    return "sent"
 
 
 def write_export_file(path: Path, content: bytes) -> None:
@@ -258,6 +332,7 @@ async def _run_schedule(
     *,
     export_dir: Path,
     run_now: datetime,
+    email_sender: EmailSender | None = None,
 ) -> bool | None:
     """Run one schedule. Return True/False for success/failure, None when skipped."""
 
@@ -299,6 +374,14 @@ async def _run_schedule(
             )
             schedule.last_run_at = run_now
             schedule.next_run_at = compute_next_run_at(schedule.cadence, schedule.hour_utc, run_now)
+            email_status = await _deliver_report_email(
+                email_sender,
+                context,
+                schedule,
+                filename=filename,
+                row_count=row_count,
+                schedule_id=schedule.id,
+            )
             await record_audit_event(
                 session,
                 context=context,
@@ -311,14 +394,16 @@ async def _run_schedule(
                     "report_type": schedule.report_type,
                     "report_format": schedule.format,
                     "row_count": row_count,
+                    "email_status": email_status,
                 },
             )
             await session.flush()
             logger.info(
-                "Scheduled report export succeeded: schedule=%s rows=%s path=%s",
+                "Scheduled report export succeeded: schedule=%s rows=%s path=%s email_status=%s",
                 schedule.id,
                 row_count,
                 path,
+                email_status,
             )
             return True
     except Exception as exc:  # noqa: BLE001 - one failed export must not stop the batch
@@ -344,6 +429,7 @@ async def run_due_schedules(
     *,
     export_dir: Path,
     now: datetime | None = None,
+    email_sender: EmailSender | None = None,
 ) -> SchedulerResult:
     reference = now or datetime.now(UTC)
     if reference.tzinfo is None:
@@ -361,6 +447,7 @@ async def run_due_schedules(
                 schedule_id,
                 export_dir=export_dir,
                 run_now=reference,
+                email_sender=email_sender,
             )
             if outcome is None:
                 continue
@@ -376,12 +463,18 @@ async def _run(settings: Settings) -> SchedulerResult:
     if not settings.database_admin_url:
         raise SchedulerConfigError("DATABASE_ADMIN_URL is required for scheduled reporting.")
     engine = create_engine(settings, admin=True)
+    email_sender: EmailSender | None = None
+    if report_email_delivery_enabled() and settings.smtp_host.strip():
+        email_sender = SmtpEmailSender(settings)
     try:
         return await run_due_schedules(
             create_session_factory(engine),
             export_dir=export_directory_from_env(),
+            email_sender=email_sender,
         )
     finally:
+        if email_sender is not None:
+            await email_sender.aclose()
         await engine.dispose()
 
 

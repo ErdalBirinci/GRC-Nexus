@@ -31,6 +31,12 @@ from app.modules.audits.models import (
 )
 from app.modules.automations.catalog import get_template as get_workflow_template
 from app.modules.automations.models import AutomationWorkflow
+from app.modules.compliance.catalog import (
+    COMPLIANCE_FRAMEWORK_SPECS,
+    COMPLIANCE_OBLIGATION_SPECS,
+    SYNTHETIC_OBLIGATION_NOTES,
+    obligation_framework_effective_from,
+)
 from app.modules.identity.models import (
     MembershipRole,
     OrganizationMembership,
@@ -47,6 +53,7 @@ from app.modules.isms.models import (
     ControlAssessment,
     ControlRequirementMapping,
     ControlStatusHistory,
+    CrossFrameworkMapping,
     Framework,
     Requirement,
     SoAEntry,
@@ -1356,6 +1363,43 @@ def _phase15_records() -> tuple[dict[str, object], ...]:
     return tuple(records)
 
 
+def _phase16_records() -> tuple[dict[str, object], ...]:
+    records: list[dict[str, object]] = []
+    for framework in COMPLIANCE_FRAMEWORK_SPECS:
+        records.append(
+            {
+                "kind": "obligation_framework",
+                "code": framework.code,
+                "name": framework.name,
+                "publisher": framework.publisher,
+                "version": framework.version,
+                "jurisdiction": framework.jurisdiction,
+                "source_url": framework.source_url,
+                "effective_from": framework.effective_from.isoformat(),
+            }
+        )
+    for obligation in COMPLIANCE_OBLIGATION_SPECS:
+        records.append(
+            {
+                "kind": "obligation",
+                "framework": obligation.framework_code,
+                "requirement_code": obligation.requirement_code,
+                "title": obligation.title,
+                "description": obligation.description,
+                "source_reference": obligation.source_reference,
+                "mappings": [
+                    {
+                        "iso_requirement": mapping.requirement_code,
+                        "relationship": mapping.relationship,
+                        "rationale": mapping.rationale,
+                    }
+                    for mapping in obligation.mappings
+                ],
+            }
+        )
+    return tuple(records)
+
+
 def _iso27001_requirement_specs() -> tuple[tuple[str, str, str, str, str], ...]:
     """Return (requirement_code, title, description, source_reference, applicability_notes)."""
     specs: list[tuple[str, str, str, str, str]] = [
@@ -1566,6 +1610,12 @@ PHASE15_DEMO_SEED = SeedManifest(
     synthetic_only=True,
     records=_phase15_records(),
 )
+PHASE16_DEMO_SEED = SeedManifest(
+    name="phase16-compliance-mapping",
+    version="phase16.1",
+    synthetic_only=True,
+    records=_phase16_records(),
+)
 SEED_MANIFESTS = (
     FOUNDATION_SEED,
     PHASE1_DEMO_SEED,
@@ -1583,6 +1633,7 @@ SEED_MANIFESTS = (
     PHASE13_DEMO_SEED,
     PHASE14_DEMO_SEED,
     PHASE15_DEMO_SEED,
+    PHASE16_DEMO_SEED,
 )
 
 
@@ -2634,6 +2685,107 @@ async def _apply_phase15_demo(session: AsyncSession) -> int:
     return await _apply_role_grants(session, PHASE15_ROLE_PERMISSION_GRANTS)
 
 
+async def _apply_phase16_demo(session: AsyncSession) -> int:
+    created = 0
+    frameworks: dict[str, Framework] = {}
+    for spec in COMPLIANCE_FRAMEWORK_SPECS:
+        framework = Framework(
+            id=_seed_uuid(f"phase16:framework:{spec.code}"),
+            tenant_id=None,
+            code=spec.code,
+            name=spec.name,
+            publisher=spec.publisher,
+            version=spec.version,
+            jurisdiction=spec.jurisdiction,
+            source_url=spec.source_url,
+            license_notes=SYNTHETIC_OBLIGATION_NOTES,
+            effective_from=spec.effective_from,
+            effective_to=spec.effective_to,
+            status="active",
+        )
+        session.add(framework)
+        frameworks[spec.code] = framework
+        created += 1
+    await session.flush()
+
+    obligations: dict[str, Requirement] = {}
+    for obligation in COMPLIANCE_OBLIGATION_SPECS:
+        framework = frameworks[obligation.framework_code]
+        requirement = Requirement(
+            id=_seed_uuid(f"phase16:requirement:{obligation.requirement_code}"),
+            tenant_id=None,
+            framework_id=framework.id,
+            requirement_code=obligation.requirement_code,
+            title=obligation.title,
+            description_or_summary=obligation.description,
+            source_reference=obligation.source_reference,
+            applicability_notes=SYNTHETIC_OBLIGATION_NOTES,
+            effective_from=obligation_framework_effective_from(obligation.framework_code),
+            status="active",
+        )
+        session.add(requirement)
+        obligations[obligation.requirement_code] = requirement
+        created += 1
+    await session.flush()
+
+    iso_rows = (
+        await session.execute(
+            select(Requirement.id, Requirement.requirement_code)
+            .join(Framework, Framework.id == Requirement.framework_id)
+            .where(
+                Framework.code == ISO27001_FRAMEWORK[0],
+                Requirement.tenant_id.is_(None),
+            )
+        )
+    ).all()
+    iso_ids = {requirement_code: requirement_id for requirement_id, requirement_code in iso_rows}
+    required_iso_codes = {
+        mapping.requirement_code
+        for obligation in COMPLIANCE_OBLIGATION_SPECS
+        for mapping in obligation.mappings
+    }
+    missing_iso_codes = sorted(required_iso_codes - set(iso_ids))
+    if missing_iso_codes:
+        raise RuntimeError(
+            "Compliance seed requires the ISO/IEC 27001:2022 catalog. Missing: "
+            + ", ".join(missing_iso_codes)
+        )
+
+    admin_subjects = {
+        org_key: subject
+        for org_key, subject, role_name in MEMBERSHIP_SPECS
+        if role_name == "Organization Administrator"
+    }
+    reviewed_at = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    for org_key, _name, slug in ORGANIZATION_SPECS:
+        organization_id = _seed_uuid(f"organization:{slug}")
+        admin_membership_id = _seed_uuid(f"membership:{org_key}:{admin_subjects[org_key]}")
+        for obligation in COMPLIANCE_OBLIGATION_SPECS:
+            target = obligations[obligation.requirement_code]
+            for mapping in obligation.mappings:
+                session.add(
+                    CrossFrameworkMapping(
+                        id=_seed_uuid(
+                            "phase16:mapping:"
+                            f"{org_key}:{obligation.requirement_code}:{mapping.requirement_code}"
+                        ),
+                        tenant_id=organization_id,
+                        source_requirement_id=iso_ids[mapping.requirement_code],
+                        target_requirement_id=target.id,
+                        relationship=mapping.relationship,
+                        rationale=mapping.rationale,
+                        status="approved",
+                        created_by_membership_id=admin_membership_id,
+                        reviewed_by_membership_id=admin_membership_id,
+                        reviewed_at=reviewed_at,
+                        review_note="Synthetic seed mapping reviewed by the demo administrator.",
+                    )
+                )
+                created += 1
+    await session.flush()
+    return created
+
+
 async def _apply_phase14_demo(session: AsyncSession) -> int:
     code, name, publisher, version, jurisdiction, source_url, license_notes = ISO27001_FRAMEWORK
     effective_from = date(2022, 10, 25)
@@ -2691,6 +2843,7 @@ _SEED_APPLIERS: dict[str, SeedApplier] = {
     PHASE13_DEMO_SEED.name: _apply_phase13_demo,
     PHASE14_DEMO_SEED.name: _apply_phase14_demo,
     PHASE15_DEMO_SEED.name: _apply_phase15_demo,
+    PHASE16_DEMO_SEED.name: _apply_phase16_demo,
 }
 
 

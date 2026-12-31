@@ -9,6 +9,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Index,
+    Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -24,6 +26,8 @@ VENDOR_CRITICALITIES = "'low', 'medium', 'high', 'critical'"
 VENDOR_STATUSES = "'active', 'inactive', 'under_review', 'terminated'"
 ASSESSMENT_RATINGS = "'low', 'medium', 'high', 'critical'"
 ASSESSMENT_STATUSES = "'planned', 'in_progress', 'completed'"
+QUESTIONNAIRE_STATUSES = "'draft', 'sent', 'completed'"
+QUESTIONNAIRE_ANSWERS = "'yes', 'partial', 'no', 'not_applicable'"
 
 
 class Vendor(Base):
@@ -129,6 +133,122 @@ class VendorAssessment(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     assessed_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     next_review_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class VendorQuestionnaire(Base):
+    __tablename__ = "vendor_questionnaires"
+    __table_args__ = (
+        CheckConstraint("btrim(title) <> ''", name="title_not_blank"),
+        CheckConstraint(f"status IN ({QUESTIONNAIRE_STATUSES})", name="status_valid"),
+        CheckConstraint(
+            f"risk_rating IS NULL OR risk_rating IN ({ASSESSMENT_RATINGS})",
+            name="risk_rating_valid",
+        ),
+        CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100)", name="score_range"),
+        CheckConstraint("(status = 'draft') = (sent_at IS NULL)", name="draft_not_sent"),
+        CheckConstraint(
+            "(status = 'completed') = (completed_at IS NOT NULL)",
+            name="completed_timestamp_valid",
+        ),
+        CheckConstraint(
+            "(completed_at IS NULL) = (score IS NULL)", name="score_matches_completion"
+        ),
+        CheckConstraint(
+            "(completed_at IS NULL) = (risk_rating IS NULL)",
+            name="rating_matches_completion",
+        ),
+        CheckConstraint(
+            "completed_at IS NULL OR completed_at >= sent_at", name="completion_after_send"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_vendor_questionnaires_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "vendor_id"],
+            ["vendors.tenant_id", "vendors.id"],
+            ondelete="CASCADE",
+            name="fk_vendor_questionnaires_tenant_vendor",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "created_by_membership_id"],
+            ["organization_memberships.tenant_id", "organization_memberships.id"],
+            ondelete="RESTRICT",
+            name="fk_vendor_questionnaires_tenant_creator",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_vendor_questionnaires_tenant_id_id"),
+        Index("ix_vendor_questionnaires_tenant_vendor", "tenant_id", "vendor_id"),
+        Index("ix_vendor_questionnaires_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    vendor_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="draft", server_default="draft"
+    )
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    risk_rating: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class VendorQuestionnaireAnswer(Base):
+    __tablename__ = "vendor_questionnaire_answers"
+    __table_args__ = (
+        CheckConstraint("btrim(question_text) <> ''", name="question_text_not_blank"),
+        CheckConstraint(f"answer IN ({QUESTIONNAIRE_ANSWERS})", name="answer_valid"),
+        CheckConstraint(
+            "(answer = 'not_applicable') = (score IS NULL)", name="score_matches_answer"
+        ),
+        CheckConstraint("score IS NULL OR (score >= 0 AND score <= 2)", name="score_range"),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["organizations.id"],
+            ondelete="RESTRICT",
+            name="fk_vendor_questionnaire_answers_tenant_id",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "questionnaire_id"],
+            ["vendor_questionnaires.tenant_id", "vendor_questionnaires.id"],
+            ondelete="CASCADE",
+            name="fk_vendor_questionnaire_answers_tenant_questionnaire",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "questionnaire_id",
+            "question_code",
+            name="uq_vendor_questionnaire_answers_question",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_vendor_questionnaire_answers_tenant_id_id"),
+        Index(
+            "ix_vendor_questionnaire_answers_tenant_questionnaire",
+            "tenant_id",
+            "questionnaire_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    questionnaire_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    question_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    question_text: Mapped[str] = mapped_column(String(500), nullable=False)
+    answer: Mapped[str] = mapped_column(String(20), nullable=False)
+    score: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

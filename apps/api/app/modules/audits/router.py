@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.core.tenant_context import TenantContext, get_tenant_context
-from app.modules.audits import service
+from app.modules.audits import package, service
 from app.modules.audits.schemas import (
     ActionClosureApprovalCreate,
     ActionCommentCreate,
@@ -62,6 +62,25 @@ async def get_audit(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AuditDetailRead:
     return await service.get_audit(session, context, audit_id)
+
+
+@router.get("/audits/{audit_id}/package.zip")
+async def export_audit_package(
+    audit_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(get_tenant_context)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    filename, content = await package.export_audit_package(session, context, audit_id)
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Data-Classification": "synthetic-demo",
+        },
+    )
 
 
 @router.patch("/audits/{audit_id}", response_model=AuditDetailRead)

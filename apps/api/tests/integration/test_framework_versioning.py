@@ -264,7 +264,11 @@ async def test_framework_versions_and_cross_mapping_approval(
     mappings = await client.get(
         f"{acme_base}/cross-framework-mappings",
         headers=member,
-        params={**acme_params, "status": "approved"},
+        params={
+            **acme_params,
+            "status": "approved",
+            "source_requirement_id": source_id,
+        },
     )
     assert mappings.status_code == 200, mappings.text
     assert mappings.json()["total"] == 1

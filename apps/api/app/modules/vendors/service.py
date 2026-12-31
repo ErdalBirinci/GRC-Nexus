@@ -1,6 +1,7 @@
 """Vendor risk register queries and mutations."""
 
 import uuid
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import cast
 
@@ -14,11 +15,26 @@ from app.core.members import require_active_membership
 from app.core.permissions import PermissionCode
 from app.core.tenant_context import TenantContext, restore_tenant_context
 from app.modules.identity.models import OrganizationMembership, User
-from app.modules.vendors.models import Vendor, VendorAssessment
+from app.modules.vendors.models import (
+    Vendor,
+    VendorAssessment,
+    VendorQuestionnaire,
+    VendorQuestionnaireAnswer,
+)
+from app.modules.vendors.questionnaire import (
+    ANSWER_SCORES,
+    QUESTIONNAIRE_QUESTIONS,
+    QUESTIONS_BY_CODE,
+    add_one_year,
+    score_answers,
+)
 from app.modules.vendors.schemas import (
     AssessmentRiskRating,
     AssessmentStatus,
     MembershipRef,
+    QuestionnaireAnswerOption,
+    QuestionnaireQuestionRead,
+    QuestionnaireStatus,
     VendorAssessmentCreate,
     VendorAssessmentRead,
     VendorCategory,
@@ -26,6 +42,10 @@ from app.modules.vendors.schemas import (
     VendorCriticality,
     VendorDetailRead,
     VendorListResponse,
+    VendorQuestionnaireCreate,
+    VendorQuestionnaireDetailRead,
+    VendorQuestionnaireRead,
+    VendorQuestionnaireSubmit,
     VendorRead,
     VendorStatus,
     VendorUpdate,
@@ -38,6 +58,9 @@ class VendorAuditAction(StrEnum):
     VENDOR_CREATED = "vendor.created"
     VENDOR_UPDATED = "vendor.updated"
     VENDOR_ASSESSMENT_CREATED = "vendor.assessment_created"
+    VENDOR_QUESTIONNAIRE_CREATED = "vendor.questionnaire_created"
+    VENDOR_QUESTIONNAIRE_SENT = "vendor.questionnaire_sent"
+    VENDOR_QUESTIONNAIRE_COMPLETED = "vendor.questionnaire_completed"
 
 
 async def _membership_refs(
@@ -407,6 +430,268 @@ async def create_vendor_assessment(
         next_review_at=assessment.next_review_at,
         created_at=assessment.created_at,
     )
+    await session.commit()
+    await restore_tenant_context(session, context)
+    return result
+
+
+async def _get_questionnaire(
+    session: AsyncSession,
+    context: TenantContext,
+    vendor_id: uuid.UUID,
+    questionnaire_id: uuid.UUID,
+) -> VendorQuestionnaire:
+    vendor = await _get_vendor(session, context, vendor_id)
+    questionnaire = await session.scalar(
+        select(VendorQuestionnaire).where(
+            VendorQuestionnaire.id == questionnaire_id,
+            VendorQuestionnaire.vendor_id == vendor.id,
+            VendorQuestionnaire.tenant_id == context.organization_id,
+        )
+    )
+    if questionnaire is None:
+        raise AppError(404, "not_found", "The requested vendor questionnaire was not found.")
+    return questionnaire
+
+
+def _questionnaire_read(
+    questionnaire: VendorQuestionnaire, creator: MembershipRef
+) -> VendorQuestionnaireRead:
+    return VendorQuestionnaireRead(
+        id=questionnaire.id,
+        vendor_id=questionnaire.vendor_id,
+        title=questionnaire.title,
+        status=QuestionnaireStatus(questionnaire.status),
+        due_date=questionnaire.due_date,
+        sent_at=questionnaire.sent_at,
+        completed_at=questionnaire.completed_at,
+        score=questionnaire.score,
+        risk_rating=(
+            AssessmentRiskRating(questionnaire.risk_rating)
+            if questionnaire.risk_rating is not None
+            else None
+        ),
+        created_by=creator,
+        created_at=questionnaire.created_at,
+        updated_at=questionnaire.updated_at,
+    )
+
+
+async def _questionnaire_reads(
+    session: AsyncSession, questionnaires: list[VendorQuestionnaire]
+) -> list[VendorQuestionnaireRead]:
+    creator_refs = await _membership_refs(
+        session, {item.created_by_membership_id for item in questionnaires}
+    )
+    return [
+        _questionnaire_read(item, creator_refs[item.created_by_membership_id])
+        for item in questionnaires
+    ]
+
+
+async def _questionnaire_detail(
+    session: AsyncSession, questionnaire: VendorQuestionnaire
+) -> VendorQuestionnaireDetailRead:
+    creator_refs = await _membership_refs(session, {questionnaire.created_by_membership_id})
+    base = _questionnaire_read(questionnaire, creator_refs[questionnaire.created_by_membership_id])
+    stored_answers = {
+        answer.question_code: answer
+        for answer in await session.scalars(
+            select(VendorQuestionnaireAnswer).where(
+                VendorQuestionnaireAnswer.tenant_id == questionnaire.tenant_id,
+                VendorQuestionnaireAnswer.questionnaire_id == questionnaire.id,
+            )
+        )
+    }
+    questions: list[QuestionnaireQuestionRead] = []
+    for question in QUESTIONNAIRE_QUESTIONS:
+        stored = stored_answers.get(question.code)
+        questions.append(
+            QuestionnaireQuestionRead(
+                code=question.code,
+                text=question.text,
+                answer=(
+                    QuestionnaireAnswerOption(stored.answer) if stored is not None else None
+                ),
+                score=stored.score if stored is not None else None,
+            )
+        )
+    return VendorQuestionnaireDetailRead(**base.model_dump(), questions=questions)
+
+
+async def list_vendor_questionnaires(
+    session: AsyncSession, context: TenantContext, vendor_id: uuid.UUID
+) -> list[VendorQuestionnaireRead]:
+    context.require(PermissionCode.VENDOR_READ)
+    vendor = await _get_vendor(session, context, vendor_id)
+    questionnaires = list(
+        await session.scalars(
+            select(VendorQuestionnaire)
+            .where(
+                VendorQuestionnaire.tenant_id == vendor.tenant_id,
+                VendorQuestionnaire.vendor_id == vendor.id,
+            )
+            .order_by(VendorQuestionnaire.created_at.desc(), VendorQuestionnaire.id)
+        )
+    )
+    return await _questionnaire_reads(session, questionnaires)
+
+
+async def create_vendor_questionnaire(
+    session: AsyncSession,
+    context: TenantContext,
+    vendor_id: uuid.UUID,
+    payload: VendorQuestionnaireCreate,
+) -> VendorQuestionnaireDetailRead:
+    context.require(PermissionCode.VENDOR_MANAGE)
+    vendor = await _get_vendor(session, context, vendor_id)
+    questionnaire = VendorQuestionnaire(
+        tenant_id=context.organization_id,
+        vendor_id=vendor.id,
+        title=payload.title,
+        status=QuestionnaireStatus.DRAFT.value,
+        due_date=payload.due_date,
+        created_by_membership_id=context.membership_id,
+    )
+    session.add(questionnaire)
+    await session.flush()
+    await session.refresh(questionnaire)
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, VendorAuditAction.VENDOR_QUESTIONNAIRE_CREATED),
+        entity_type="vendor_questionnaire",
+        entity_id=questionnaire.id,
+        metadata={
+            "vendor_id": str(vendor.id),
+            "vendor_code": vendor.vendor_code,
+            "title": questionnaire.title,
+        },
+    )
+    result = await _questionnaire_detail(session, questionnaire)
+    await session.commit()
+    await restore_tenant_context(session, context)
+    return result
+
+
+async def get_vendor_questionnaire(
+    session: AsyncSession,
+    context: TenantContext,
+    vendor_id: uuid.UUID,
+    questionnaire_id: uuid.UUID,
+) -> VendorQuestionnaireDetailRead:
+    context.require(PermissionCode.VENDOR_READ)
+    questionnaire = await _get_questionnaire(session, context, vendor_id, questionnaire_id)
+    return await _questionnaire_detail(session, questionnaire)
+
+
+async def send_vendor_questionnaire(
+    session: AsyncSession,
+    context: TenantContext,
+    vendor_id: uuid.UUID,
+    questionnaire_id: uuid.UUID,
+) -> VendorQuestionnaireDetailRead:
+    context.require(PermissionCode.VENDOR_MANAGE)
+    questionnaire = await _get_questionnaire(session, context, vendor_id, questionnaire_id)
+    if questionnaire.status != QuestionnaireStatus.DRAFT.value:
+        raise AppError(409, "conflict", "Only a draft questionnaire can be sent.")
+    questionnaire.status = QuestionnaireStatus.SENT.value
+    questionnaire.sent_at = datetime.now(UTC)
+    await session.flush()
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, VendorAuditAction.VENDOR_QUESTIONNAIRE_SENT),
+        entity_type="vendor_questionnaire",
+        entity_id=questionnaire.id,
+        metadata={"vendor_id": str(questionnaire.vendor_id), "title": questionnaire.title},
+    )
+    await session.refresh(questionnaire)
+    result = await _questionnaire_detail(session, questionnaire)
+    await session.commit()
+    await restore_tenant_context(session, context)
+    return result
+
+
+async def submit_vendor_questionnaire(
+    session: AsyncSession,
+    context: TenantContext,
+    vendor_id: uuid.UUID,
+    questionnaire_id: uuid.UUID,
+    payload: VendorQuestionnaireSubmit,
+) -> VendorQuestionnaireDetailRead:
+    context.require(PermissionCode.VENDOR_MANAGE)
+    questionnaire = await _get_questionnaire(session, context, vendor_id, questionnaire_id)
+    if questionnaire.status != QuestionnaireStatus.SENT.value:
+        raise AppError(409, "conflict", "Only a sent questionnaire can be completed.")
+    provided = {item.question_code: item.answer for item in payload.answers}
+    unknown = sorted(set(provided) - set(QUESTIONS_BY_CODE))
+    if unknown:
+        raise AppError(
+            422,
+            "validation_error",
+            f"Unknown questionnaire question code: {unknown[0]}.",
+        )
+    missing = [code for code in QUESTIONS_BY_CODE if code not in provided]
+    if missing:
+        raise AppError(
+            422,
+            "validation_error",
+            "All questionnaire questions must be answered.",
+        )
+    score, rating = score_answers(provided)
+    completed_at = datetime.now(UTC)
+    completed_date = completed_at.date()
+    next_review_at = add_one_year(completed_date)
+    for question in QUESTIONNAIRE_QUESTIONS:
+        option = provided[question.code]
+        session.add(
+            VendorQuestionnaireAnswer(
+                tenant_id=questionnaire.tenant_id,
+                questionnaire_id=questionnaire.id,
+                question_code=question.code,
+                question_text=question.text,
+                answer=option.value,
+                score=ANSWER_SCORES[option],
+            )
+        )
+    questionnaire.status = QuestionnaireStatus.COMPLETED.value
+    questionnaire.completed_at = completed_at
+    questionnaire.score = score
+    questionnaire.risk_rating = rating
+    vendor = await _get_vendor(session, context, vendor_id)
+    assessment = VendorAssessment(
+        tenant_id=context.organization_id,
+        vendor_id=vendor.id,
+        assessment_date=completed_date,
+        risk_rating=rating,
+        status=AssessmentStatus.COMPLETED.value,
+        summary=(
+            f"Synthetic vendor questionnaire '{questionnaire.title}' completed with score "
+            f"{score}/100 (risk rating: {rating})."
+        ),
+        assessed_by_membership_id=context.membership_id,
+        next_review_at=next_review_at,
+    )
+    session.add(assessment)
+    vendor.next_review_at = next_review_at
+    await session.flush()
+    await record_audit_event(
+        session,
+        context=context,
+        action=cast(AuditAction, VendorAuditAction.VENDOR_QUESTIONNAIRE_COMPLETED),
+        entity_type="vendor_questionnaire",
+        entity_id=questionnaire.id,
+        metadata={
+            "vendor_id": str(vendor.id),
+            "score": score,
+            "risk_rating": rating,
+            "assessment_id": str(assessment.id),
+            "next_review_at": next_review_at.isoformat(),
+        },
+    )
+    await session.refresh(questionnaire)
+    result = await _questionnaire_detail(session, questionnaire)
     await session.commit()
     await restore_tenant_context(session, context)
     return result

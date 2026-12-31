@@ -224,3 +224,77 @@ class VendorAssessmentCreate(BaseModel):
         if self.next_review_at is not None and self.next_review_at < self.assessment_date:
             raise ValueError("Next review date must not be before the assessment date.")
         return self
+
+
+class QuestionnaireStatus(StrEnum):
+    DRAFT = "draft"
+    SENT = "sent"
+    COMPLETED = "completed"
+
+
+class QuestionnaireAnswerOption(StrEnum):
+    YES = "yes"
+    PARTIAL = "partial"
+    NO = "no"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class QuestionnaireQuestionRead(BaseModel):
+    code: str
+    text: str
+    answer: QuestionnaireAnswerOption | None = None
+    score: int | None = None
+
+
+class VendorQuestionnaireCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    due_date: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        return _strip_required(value, "Title")
+
+
+class QuestionnaireAnswerInput(BaseModel):
+    question_code: str = Field(min_length=1, max_length=32)
+    answer: QuestionnaireAnswerOption
+
+    @field_validator("question_code")
+    @classmethod
+    def clean_question_code(cls, value: str) -> str:
+        return _strip_required(value, "Question code").upper()
+
+
+class VendorQuestionnaireSubmit(BaseModel):
+    answers: list[QuestionnaireAnswerInput] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_unique_questions(self) -> "VendorQuestionnaireSubmit":
+        codes = [item.question_code for item in self.answers]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Each questionnaire question must be answered once.")
+        return self
+
+
+class VendorQuestionnaireRead(BaseModel):
+    id: uuid.UUID
+    vendor_id: uuid.UUID
+    title: str
+    status: QuestionnaireStatus
+    due_date: date | None
+    sent_at: datetime | None
+    completed_at: datetime | None
+    score: int | None
+    risk_rating: AssessmentRiskRating | None
+    created_by: MembershipRef
+    created_at: datetime
+    updated_at: datetime
+
+
+class VendorQuestionnaireDetailRead(VendorQuestionnaireRead):
+    questions: list[QuestionnaireQuestionRead]
+
+
+class VendorQuestionnaireListResponse(BaseModel):
+    items: list[VendorQuestionnaireRead]

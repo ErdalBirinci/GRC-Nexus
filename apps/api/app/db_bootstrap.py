@@ -68,6 +68,8 @@ TABLE_GRANTS = {
     "report_schedule_runs": "SELECT, INSERT, UPDATE",
     "vendors": "SELECT, INSERT, UPDATE",
     "vendor_assessments": "SELECT, INSERT, UPDATE",
+    "vendor_questionnaires": "SELECT, INSERT, UPDATE",
+    "vendor_questionnaire_answers": "SELECT, INSERT, UPDATE",
     "ai_drafts": "SELECT, INSERT",
     "integrations": "SELECT, INSERT, UPDATE",
     "integration_sync_runs": "SELECT, INSERT, UPDATE",

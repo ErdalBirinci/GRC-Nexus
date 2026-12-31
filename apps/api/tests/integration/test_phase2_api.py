@@ -57,7 +57,10 @@ async def test_framework_catalog_shows_source_version_and_tenant_scope(
     assert frameworks.status_code == 200
     items = frameworks.json()["items"]
     assert {item["code"] for item in items} == {
+        "gdpr-obligations",
         "iso-27001-2022",
+        "kvkk-obligations",
+        "nis2-obligations",
         "synthetic-baseline",
         "synthetic-cloud",
     }
@@ -73,12 +76,15 @@ async def test_framework_catalog_shows_source_version_and_tenant_scope(
     assert "No copyrighted standard text" in baseline["license_notes"]
     assert baseline["requirement_count"] == 4
 
+    frameworks_map = phase1_data["frameworks"]
+    assert isinstance(frameworks_map, dict)
     requirements = await rls_client.get(
         f"/api/v1/organizations/{org_a}/requirements",
         headers=headers("dev-acme-member"),
+        params={"framework_id": str(frameworks_map["iso-27001-2022"])},
     )
     assert requirements.status_code == 200
-    assert requirements.json()["total"] == 122
+    assert requirements.json()["total"] == 116
     req_items = requirements.json()["items"]
     assert len(req_items) == 25
     assert all(item["framework_code"] == "iso-27001-2022" for item in req_items)
@@ -347,11 +353,11 @@ async def test_soa_entries_update_export_and_permissions(
         f"/api/v1/organizations/{org_a}/soa", headers=headers("dev-acme-member")
     )
     assert all_soa.status_code == 200
-    assert all_soa.json()["total"] == 122
+    assert all_soa.json()["total"] == 146
     first_soa = all_soa.json()["items"][0]
-    assert first_soa["requirement"]["requirement_code"] == "10.1"
-    assert first_soa["requirement"]["framework_code"] == "iso-27001-2022"
-    assert first_soa["requirement"]["framework_version"] == "2022"
+    assert first_soa["requirement"]["requirement_code"] == "GDPR-ART25"
+    assert first_soa["requirement"]["framework_code"] == "gdpr-obligations"
+    assert first_soa["requirement"]["framework_version"] == "2016/679"
     assert first_soa["applicability"] == "not_assessed"
     assert first_soa["approval_status"] == "draft"
 
@@ -717,8 +723,8 @@ async def test_requirements_and_soa_search_filter_and_pagination(
         soa_base, headers=headers("dev-acme-member"), params={"applicability": "not_assessed"}
     )
     assert soa_not_assessed.status_code == 200
-    assert soa_not_assessed.json()["total"] == 119
-    assert soa_not_assessed.json()["items"][0]["requirement"]["requirement_code"] == "10.1"
+    assert soa_not_assessed.json()["total"] == 143
+    assert soa_not_assessed.json()["items"][0]["requirement"]["requirement_code"] == "GDPR-ART25"
     soa_not_assessed_baseline = await rls_client.get(
         soa_base,
         headers=headers("dev-acme-member"),
@@ -735,7 +741,7 @@ async def test_requirements_and_soa_search_filter_and_pagination(
         soa_base, headers=headers("dev-acme-member"), params={"approval_status": "draft"}
     )
     assert soa_draft.status_code == 200
-    assert soa_draft.json()["total"] == 120
+    assert soa_draft.json()["total"] == 144
     soa_draft_baseline = await rls_client.get(
         soa_base,
         headers=headers("dev-acme-member"),
